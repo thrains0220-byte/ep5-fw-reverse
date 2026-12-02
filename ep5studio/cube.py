@@ -122,11 +122,17 @@ def sample_cube(cube: Cube, rgb: np.ndarray) -> np.ndarray:
 
 
 def compile_rgb17(cube: Cube) -> bytes:
+    return compile_rgb_grid(cube, 17)
+
+
+def compile_rgb_grid(cube: Cube, side: int) -> bytes:
     if not isinstance(cube, Cube):
         raise TypeError("expected Cube")
-    if cube.side == 17:
+    if side not in (17, 33):
+        raise ValueError("expected a 17- or 33-point output grid")
+    if cube.side == side:
         sampled = cube.values  # exact legacy round-to-even, no resampling round-off
     else:
-        b, g, r = np.indices((17, 17, 17), dtype=np.float64)
-        sampled = sample_cube(cube, np.stack((r, g, b), axis=-1) / 16.0)
+        b, g, r = np.indices((side, side, side), dtype=np.float64)
+        sampled = sample_cube(cube, np.stack((r, g, b), axis=-1) / (side - 1))
     return np.rint(sampled * 65535).astype("<u2").tobytes()

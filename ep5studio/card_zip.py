@@ -8,7 +8,7 @@ import stat
 import zlib
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile, ZipInfo
 
-from .cube import compile_rgb17, parse_cube
+from .cube import compile_rgb_grid, parse_cube
 from .project import Binding, Project, SLOT_SPECS, SLOTS, short_label
 from .recipe_fx import fx_sidecars, fx_sidecars_v2
 from .wire import pack_index, pack_lut, unpack_index, unpack_lut
@@ -17,7 +17,7 @@ from .wire import pack_index, pack_lut, unpack_index, unpack_lut
 METADATA = {"CATALOG.JSON", "Caduceus-LICENSE.txt", "Caduceus-NOTICE.txt"}
 CARD_PATH = re.compile(r"EP5LUT/(?:B0[23]/)?(?:INDEX\.EP5|FX\.EP5|L[0-9]{7}\.LUT)")
 FX_ENCODERS = {b"EP5FXP01": fx_sidecars, b"EP5FXP02": fx_sidecars_v2}
-MAX_BYTES = 4 * 1024 * 1024
+MAX_BYTES = 10 * 1024 * 1024  # 42 maximum-size tables, plus index and catalog.
 
 
 def prefix(bank):
@@ -35,7 +35,7 @@ def encode_fx(encode, number, bank, index):
 def verify_card(content):
     """Read bounded, regular data files only; verify every row against its LUT, catalog and FX."""
     if len(content) > MAX_BYTES:
-        raise ValueError("Card ZIP exceeds 4 MiB")
+        raise ValueError("Card ZIP exceeds 10 MiB")
     try:
         with ZipFile(BytesIO(content)) as archive:
             infos = archive.infolist()
@@ -87,13 +87,13 @@ def verify_card(content):
     return files, catalog
 
 
-def edit_card(source, output, edits):
+def edit_card(source, output, edits, *, grid_size=17):
     """(bank, replacement slot ID or None, label, raw cube, title, grain, source filename)."""
     source, output = Path(source), Path(output)
     if not edits or output.suffix.lower() != ".zip" or output.exists() or output.resolve() == source.resolve():
         raise ValueError("Choose at least one change and a new .zip output")
     if source.stat().st_size > MAX_BYTES:
-        raise ValueError("Card ZIP exceeds 4 MiB")
+        raise ValueError("Card ZIP exceeds 10 MiB")
     content = source.read_bytes()
     files, catalog = verify_card(content)
     changes = []
@@ -128,7 +128,7 @@ def edit_card(source, output, edits):
         number = old_number if old_number is not None and old_number not in occupied else next(
             n for n in range(1, 17) if n not in occupied)
         cube = parse_cube(raw)
-        table = compile_rgb17(cube)
+        table = compile_rgb_grid(cube, grid_size)
         look_id = sha256(raw).hexdigest()
         spec = SLOTS[slot]
         entry = dict(key=f"personal-{slot}-{look_id[:12]}", name=cube.title or title, recipe=None, label=label,

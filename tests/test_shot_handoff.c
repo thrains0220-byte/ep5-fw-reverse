@@ -97,6 +97,12 @@ static void test_frame_ownership(struct ep5_lut_preload *cache, struct ep5_shot_
     next = ep5_capture_begin(&state, cache, 2, 1, recipe, active);
     assert(cache->pinned == black);
     assert(ep5_capture_ready(&state, next, NULL, NULL, NULL, NULL) == EP5_CAPTURE_BYPASS && !cache->pinned);
+    f.encoding = EP5_BT601_FULL_VYUY;
+    f.available = f.can_submit = 1;
+    memcpy(src, (uint8_t[]){128,180,128,77}, sizeof src);
+    next = ep5_capture_begin(&state, cache, 2, 1, recipe, active);
+    assert(ep5_capture_ready(&state, next, &io, NULL, NULL, NULL) == EP5_PHOTO_STYLED);
+    assert(!memcmp(src, (uint8_t[]){128,0,128,0}, sizeof src) && !cache->pinned);
     state.last=UINT32_MAX;
     assert(!ep5_capture_begin(&state, cache, 2, 1, recipe, active));
 }
@@ -107,7 +113,7 @@ int main(void)
     struct ep5_camera_choice active = {.mount = 41, .revision = 132, .bank = 2,
         .look = {.picture_mode = 101, .variant = 1, .amount_q8 = 256, .number = 1, .look_crc = 3}};
     struct ep5_lut_preload cache = {.sync = {NULL, noop, noop}, .medium = 62,
-        .desired = active.look, .published = {black, 256, 1, 3}};
+        .desired = active.look, .published = {black, 256, 1, 3, EP5_LUT_VALUES}};
     struct ep5_shot_recipe recipe;
     assert(ep5_shot_prepare(&recipe, &active, NULL, 62, 0) == 0);
     uint8_t src[] = {170,128,200,128};
@@ -134,6 +140,10 @@ int main(void)
     assert(ep5_shot_develop(&cache, 46, &recipe, &active, &image, EP5_BT601_FULL_YUYV,
                             NULL, NULL, NULL) == EP5_PHOTO_STYLED);
     assert(!memcmp(src, (uint8_t[]){0,128,0,128}, sizeof src) && !cache.pinned);
+    memcpy(src, (uint8_t[]){128,170,128,200}, sizeof src);
+    assert(ep5_shot_develop(&cache, 47, &recipe, &active, &image, EP5_BT601_FULL_UYVY,
+                            NULL, NULL, NULL) == EP5_PHOTO_STYLED);
+    assert(!memcmp(src, (uint8_t[]){128,0,128,0}, sizeof src) && !cache.pinned);
     image.capacity--;
     assert(ep5_shot_develop(&cache, 47, NULL, NULL, &image, EP5_BT601_FULL_YUYV,
                             NULL, NULL, NULL) == EP5_PHOTO_INVALID);

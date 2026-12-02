@@ -80,13 +80,13 @@ class TargetKernelTests(unittest.TestCase):
         self.assertFalse(report["physical_camera_test"])
         self.assertTrue(report["plain_mn103_instruction_set"])
         cases = {case["name"]: case for case in report["cases"]}
-        self.assertTrue({"identity", "warm_negative", "capacity", "stride", "width_overflow",
+        self.assertTrue({"identity", "warm_negative", "cross33", "capacity", "stride", "width_overflow",
                          "extent_overflow", "lut_count"}.issubset(cases))
         for name, case in cases.items():
             self.assertTrue(case["matches_host"], name)
             self.assertTrue(case["guard_bytes_preserved"], name)
             self.assertGreater(case["instructions"], 0, name)
-            self.assertEqual(case["result"], 0 if name in ("identity", "warm_negative") else -1)
+            self.assertEqual(case["result"], 0 if name in ("identity", "warm_negative", "cross33") else -1)
 
 
 if __name__ == "__main__":

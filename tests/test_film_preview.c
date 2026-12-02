@@ -23,7 +23,7 @@ static int present(void *ctx, uint32_t token, const struct ep5_image *finished)
 }
 static void noop(void *ctx) { (void)ctx; }
 
-static void exercise(unsigned width, unsigned height, unsigned amount)
+static void exercise(unsigned width, unsigned height, unsigned amount, unsigned encoding)
 {
     static uint16_t photo_lut[EP5_LUT_VALUES], preview_lut[EP5_LUT_VALUES];
     for (size_t i = 0; i < EP5_LUT_VALUES; ++i)
@@ -46,51 +46,52 @@ static void exercise(unsigned width, unsigned height, unsigned amount)
     struct ep5_image photo = {expected, dst_bytes, width, height, dst_pitch};
     struct ep5_photo_style style = {.medium=27, .choice={105,1,amount,2,0x988u}};
     struct ep5_lut_preload loader = {.sync={NULL,noop,noop}, .medium=27,
-        .desired=style.choice, .published={photo_lut,amount,2,0x988u}};
+        .desired=style.choice, .published={photo_lut,amount,2,0x988u,EP5_LUT_VALUES}};
     struct display state = {.token=8};
     struct ep5_preview_sink sink = {&state, current, present};
     /* A real shot owns the photograph's LUT while the preview is running. */
     struct ep5_look_selection pin;
     assert(ep5_lut_preload_acquire(&loader, 27, 40, &style.choice, &pin));
-    assert(ep5_preview_render(&src,&dst,preview_lut,EP5_LUT_VALUES,EP5_BT601_FULL_YUYV,
+    assert(ep5_preview_render(&src,&dst,preview_lut,EP5_LUT_VALUES,encoding,
                               amount,8,&sink) == EP5_PREVIEW_PRESENTED);
     assert(state.presented == 1 && loader.shot == 40 && loader.pinned == photo_lut);
     assert(ep5_lut_preload_release(&loader,40));
-    assert(ep5_photo_render(&loader, 41, &style, &photo, EP5_BT601_FULL_YUYV, NULL, NULL, NULL)
+    assert(ep5_photo_render(&loader, 41, &style, &photo, encoding, NULL, NULL, NULL)
            == (amount ? EP5_PHOTO_STYLED : EP5_PHOTO_STOCK));
     assert(memcmp(expected, pixels, dst_bytes) == 0 && memcmp(input, reference, src_bytes) == 0);
 
     memset(pixels, 0xa9, dst_bytes);
     state = (struct display){.token=9};
-    assert(ep5_preview_render(&src,&dst,preview_lut,EP5_LUT_VALUES,EP5_BT601_FULL_YUYV,
+    assert(ep5_preview_render(&src,&dst,preview_lut,EP5_LUT_VALUES,encoding,
                               amount,8,&sink) == EP5_PREVIEW_DROPPED);
     for (size_t i = 0; i < dst_bytes; ++i) assert(pixels[i] == 0xa9);
     state = (struct display){.token=8,.stop_at=3};
-    assert(ep5_preview_render(&src,&dst,preview_lut,EP5_LUT_VALUES,EP5_BT601_FULL_YUYV,
+    assert(ep5_preview_render(&src,&dst,preview_lut,EP5_LUT_VALUES,encoding,
                               amount,8,&sink) == EP5_PREVIEW_DROPPED);
     assert(state.checks == 3 && state.presented == 0);
     for (size_t i = 2u*dst_pitch; i < dst_bytes; ++i) assert(pixels[i] == 0xa9);
     state = (struct display){.token=8,.shutter_at_swap=1};
-    assert(ep5_preview_render(&src,&dst,preview_lut,EP5_LUT_VALUES,EP5_BT601_FULL_YUYV,
+    assert(ep5_preview_render(&src,&dst,preview_lut,EP5_LUT_VALUES,encoding,
                               amount,8,&sink) == EP5_PREVIEW_DROPPED);
     assert(state.checks == height && state.presented == 0);
     struct ep5_image alias = src;
     ++alias.data; --alias.capacity;
-    assert(ep5_preview_render(&src,&alias,preview_lut,EP5_LUT_VALUES,EP5_BT601_FULL_YUYV,
+    assert(ep5_preview_render(&src,&alias,preview_lut,EP5_LUT_VALUES,encoding,
                               amount,8,&sink) == EP5_PREVIEW_INVALID);
-    assert(ep5_preview_render(&src,&dst,(const uint16_t *)dst.data,EP5_LUT_VALUES,EP5_BT601_FULL_YUYV,
+    assert(ep5_preview_render(&src,&dst,(const uint16_t *)dst.data,EP5_LUT_VALUES,encoding,
                               amount,8,&sink) == EP5_PREVIEW_INVALID);
     dst.capacity = row - 1;
-    assert(ep5_preview_render(&src,&dst,preview_lut,EP5_LUT_VALUES,EP5_BT601_FULL_YUYV,
+    assert(ep5_preview_render(&src,&dst,preview_lut,EP5_LUT_VALUES,encoding,
                               amount,8,&sink) == EP5_PREVIEW_INVALID);
     assert(memcmp(input, reference, src_bytes) == 0);
     free(input); free(reference); free(pixels); free(expected);
 }
 int main(void)
 {
-    exercise(320,240,0);
-    exercise(320,240,256);
-    exercise(640,480,192);
-    exercise(720,480,256);
+    exercise(320,240,0,EP5_BT601_FULL_YUYV);
+    exercise(320,240,256,EP5_BT601_FULL_YUYV);
+    exercise(640,480,192,EP5_BT601_FULL_UYVY);
+    exercise(720,480,256,EP5_BT601_FULL_VYUY);
+    exercise(12,7,128,EP5_BT601_FULL_YVYU);
     return 0;
 }

@@ -23,7 +23,7 @@ struct ep5_lut_job {
     struct ep5_look_cache *cache;
     struct ep5_lut_menu_slot *index_slots;
     void *file;
-    uint32_t crc, expected_crc, bytes, slot_seen, number_seen;
+    uint32_t crc, expected_crc, bytes, table_bytes, slot_seen, number_seen;
     uint32_t look_crc[16];
     uint32_t bound_crc;
     uint16_t generation, picture_mode, amount, number, rows, row_index;

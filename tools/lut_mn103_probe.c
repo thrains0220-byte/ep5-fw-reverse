@@ -10,9 +10,9 @@
 #define PIXELS 0x12000000u
 #define LUT 0x13000000u
 
-static uint8_t code[65536], stack_ram[65536], config[32], pixels[65536], lut[29478];
+static uint8_t code[65536], stack_ram[65536], config[32], pixels[65536], lut[33u*33u*33u*6u];
 static uint8_t stop_bytes[8] = {0xcb, 0xcb, 0xcb, 0xcb, 0xcb, 0xcb, 0xcb, 0xcb};
-static uint32_t code_size, pixel_size;
+static uint32_t code_size, pixel_size, lut_size;
 static int reached_stop;
 uint64_t emu_ns;
 
@@ -27,7 +27,7 @@ uint8_t *mem_host(uint32_t address, uint32_t length)
     if (within(address, length, STACK, sizeof stack_ram)) return stack_ram + (address - STACK);
     if (within(address, length, CONFIG, sizeof config)) return config + (address - CONFIG);
     if (within(address, length, PIXELS, pixel_size)) return pixels + (address - PIXELS);
-    if (within(address, length, LUT, sizeof lut)) return lut + (address - LUT);
+    if (within(address, length, LUT, lut_size)) return lut + (address - LUT);
     if (within(address, length, DONE, sizeof stop_bytes)) return stop_bytes + (address - DONE);
     return NULL;
 }
@@ -80,8 +80,9 @@ int main(int argc, char **argv)
     if (argc != 6) return 2;
     code_size = load_file(argv[1], code, sizeof code);
     pixel_size = load_file(argv[3], pixels, sizeof pixels);
+    lut_size = load_file(argv[2], lut, sizeof lut);
     if (!code_size || code_size >= DONE - CODE || !pixel_size ||
-        load_file(argv[2], lut, sizeof lut) != sizeof lut ||
+        (lut_size != 29478 && lut_size != sizeof lut) ||
         load_file(argv[4], config, sizeof config) != sizeof config) return 2;
     cpus[0].running = 1;
     cpus[0].irq_level = 7;

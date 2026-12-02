@@ -26,7 +26,20 @@ def identity():
 
 
 def table(data):
-    return (C.c_uint16 * 14739).from_buffer_copy(data)
+    return (C.c_uint16 * (len(data) // 2)).from_buffer_copy(data)
+
+
+# Indices into a canonical [Y0, U, Y1, V] pair, in packed memory order.
+PACKINGS = {1: (0, 1, 2, 3), 16: (1, 0, 3, 2),
+            17: (0, 3, 2, 1), 18: (3, 0, 1, 2)}
+
+
+def pack_frame(data, width, height, stride, order):
+    packed = bytearray(data)
+    for y in range(height):
+        for pos in range(y * stride, y * stride + 2 * width, 4):
+            packed[pos:pos + 4] = bytes(data[pos + i] for i in order)
+    return packed
 
 
 def descriptor(address=0x12340000, chroma=0, fmt=0x302, pitch=8, width=4, height=2, x=2, y=1):
@@ -87,6 +100,12 @@ class FilmTests(unittest.TestCase):
         data = bytearray(v for cb in range(256) for cr in range(256)
                          for v in ((cb * 17 + cr) % 256, cb, (cr * 73 + cb) % 256, cr))
         before = bytes(data)
+        from array import array
+        identity33 = array("H", (round(v * 65535 / 32) for b in range(33) for g in range(33)
+                                 for r in range(33) for v in (r, g, b)))
+        self.assertEqual(self.apply(data, width=512, height=256, stride=1024, lut=identity33.tobytes(),
+                                    values=len(identity33)), 0)
+        self.assertEqual(bytes(data), before)
         self.assertEqual(self.apply(data, width=512, height=256, stride=1024), 0)
         self.assertEqual(data, before)
 
@@ -125,11 +144,29 @@ class FilmTests(unittest.TestCase):
         self.assertEqual(self.apply(data, amount=0, lut=warm_negative()), 0)
         self.assertEqual(data, original)
         for changes in (dict(width=3), dict(width=0), dict(height=0), dict(stride=7),
-                        dict(capacity=19), dict(amount=257), dict(encoding=0), dict(values=1),
+                        dict(capacity=19), dict(amount=257), dict(encoding=0), dict(encoding=2),
+                        dict(encoding=0x302), dict(values=1),
                         dict(width=0xffffffff), dict(height=0xffffffff, stride=0xfffffff0)):
             data = bytearray(original)
             self.assertEqual(self.apply(data, **changes), -1, changes)
             self.assertEqual(data, original)
+
+    def test_packed_orders_match_yuyv_lut_with_odd_stride(self):
+        width, height, stride = 8, 4, 19
+        source = bytes((i * 71 + 19) % 256 for i in range(stride * height))
+        lut = warm_negative()
+        reference = bytearray(source)
+        self.assertEqual(self.apply(reference, width, height, stride, lut=lut, amount=191), 0)
+        self.assertNotEqual(reference, source)
+        for y in range(height):
+            padding = slice(y * stride + width * 2, (y + 1) * stride)
+            self.assertEqual(reference[padding], source[padding])
+        for encoding, order in PACKINGS.items():
+            with self.subTest(encoding=encoding):
+                data = pack_frame(source, width, height, stride, order)
+                self.assertEqual(self.apply(data, width, height, stride, lut=lut,
+                                            encoding=encoding, amount=191), 0)
+                self.assertEqual(data, pack_frame(reference, width, height, stride, order))
 
     def test_cancellation_distinguishes_untouched_and_discard_required(self):
         data = bytearray([100, 128, 160, 128] * 20)

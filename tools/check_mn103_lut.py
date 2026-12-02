@@ -102,6 +102,9 @@ def validate_target():
     identity = struct.pack("<14739H", *(round(c * 65535 / 16)
                            for b in range(17) for g in range(17) for r in range(17) for c in (r, g, b)))
     looks = {"identity": identity, "warm_negative": warm_negative()}
+    looks["cross33"] = struct.pack("<107811H", *(round(c * 65535 / 32)
+                                  for b in range(33) for g in range(33) for r in range(33)
+                                  for c in (min(r, g), min(g, b), min(b, r))))
     cases = []
     # Two rows, 128 pixels each, with leading/trailing and per-row canaries.
     original = bytearray([0xa5] * 816)
@@ -113,11 +116,12 @@ def validate_target():
                       ("stride", {"stride": 383}), ("width_overflow", {"width": 0xaaaaaaab}),
                       ("extent_overflow", {"height": 0xffffffff, "stride": 0xfffffffc}),
                       ("lut_count", {"values": 1})]
+    specifications.append(("cross33", {"values": len(looks["cross33"]) // 2}))
     for name, overrides in specifications:
         settings = dict(capacity=800, width=128, height=2, stride=392, values=14739)
         settings.update(overrides)
         lut = looks.get(name, identity)
-        table = (ctypes.c_uint16 * 14739).from_buffer_copy(lut)
+        table = (ctypes.c_uint16 * (len(lut) // 2)).from_buffer_copy(lut)
         expected = bytearray(original)
         expected_array = (ctypes.c_uint8 * len(expected)).from_buffer(expected)
         pointer = ctypes.cast(ctypes.byref(expected_array, 16), ctypes.POINTER(ctypes.c_uint8))

@@ -39,12 +39,13 @@ class CardEditing(unittest.TestCase):
         first = self.work / "first.zip"
         subprocess.run([sys.executable, str(ROOT / "tools/custom_sd_card.py"), str(first),
                         "--add-srgb-cube", f"Travel={cube}"], cwd=self.work, check=True, capture_output=True)
-        source, _ = verify_card(BASE.read_bytes())
+        default_card = ROOT / "looks/EP5-Caduceus29-OneCard-FX2.zip"
+        source, _ = verify_card(default_card.read_bytes())
         files, data = verify_card(first.read_bytes())
         self.assertEqual([len(b["looks"]) for b in data["banks"]], [14, 14, 2])
         changed = {k for k in source if source[k] != files[k]}
         self.assertEqual(changed, {"CATALOG.JSON", "EP5LUT/B03/INDEX.EP5", "EP5LUT/B03/FX.EP5"})
-        self.assertEqual(data["card_edits"][-1]["parent_sha256"], sha256(BASE.read_bytes()).hexdigest())
+        self.assertEqual(data["card_edits"][-1]["parent_sha256"], sha256(default_card.read_bytes()).hexdigest())
         second = self.work / "second.zip"
         subprocess.run([sys.executable, str(ROOT / "tools/custom_sd_card.py"), str(second), "--card", str(first),
                         "--replace-srgb-cube", "1", "12", f"Warm={cube}"], check=True, capture_output=True)

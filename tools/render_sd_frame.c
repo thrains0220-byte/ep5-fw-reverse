@@ -7,7 +7,7 @@
 #include <string.h>
 #include "film_shot.h"
 
-static uint16_t first[EP5_LUT_VALUES], second[EP5_LUT_VALUES], adjusted[EP5_LUT_VALUES];
+static uint16_t first[EP5_LUT33_VALUES], second[EP5_LUT33_VALUES], adjusted[EP5_LUT33_VALUES];
 static void noop(void *ctx) { (void)ctx; }
 static void *card_open(void *ctx, const char *path)
 {
@@ -187,7 +187,7 @@ int main(int argc, char **argv)
     }
     struct host_capture frame = {token, {pixels, bytes, width, height, width * 2u}, 0};
     const struct ep5_capture_backend backend = {&frame, host_claim, host_submit, host_discard};
-    struct ep5_photo_workspace work = {adjusted, EP5_LUT_VALUES, ring, scratch};
+    struct ep5_photo_workspace work = {adjusted, EP5_LUT33_VALUES, ring, scratch};
     int result = ep5_capture_ready(&sequence, token, &backend, &work, progress, &stop);
     fprintf(stderr, "{\"result\":%d,\"preload\":%d,\"released\":%s,\"look_crc\":%u,\"preset\":%d,\"wheel\":%s}\n",
             result, status, loader.pinned == NULL ? "true" : "false", (unsigned)shutter.look.look_crc, preset,

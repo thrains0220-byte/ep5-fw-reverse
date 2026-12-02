@@ -18,12 +18,19 @@ struct ep5_look_io {
 };
 struct ep5_look_cache {
     uint16_t *active, *staging;
+    size_t capacity_bytes;
 };
 struct ep5_look_selection {
     const uint16_t *table;
     uint16_t amount_q8, number;
     uint32_t look_crc;
+    uint32_t values;
 };
+/* EP5LUT01 carries the grid side in its header. */
+static inline unsigned ep5_table_bytes(unsigned side)
+{
+    return side == 17 ? 2u * EP5_LUT_VALUES : side == 33 ? 2u * EP5_LUT33_VALUES : 0;
+}
 enum ep5_look_result { EP5_LOOK_BAD=-1, EP5_LOOK_STOCK=0, EP5_LOOK_APPLY=1 };
 
 /* Two aligned nonoverlapping writable arrays owned by the caller for the whole

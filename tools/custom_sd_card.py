@@ -88,7 +88,11 @@ def main():
     p.add_argument("--replace-srgb-cube", action="append", nargs=3, default=[],
                    metavar=("BANK", "SLOT", "LABEL=FILE"),
                    help="replace an existing ART slot (1-14 in ART order, or its slot ID)")
+    p.add_argument("--grid-size", type=int, choices=(17, 33), default=17,
+                   help="grid size for new or replaced looks on the SD card")
     args = p.parse_args()
+    if args.grid_size != 17 and (args.reference or args.list_slots):
+        p.error("--grid-size 33 requires a card edit")
     edits = []
     source_zip = args.card or ROOT / "looks/EP5-Caduceus29-OneCard-FX2.zip"
 
@@ -104,7 +108,7 @@ def main():
             if args.out or args.reference or args.street_bw or args.add_srgb_cube or args.replace_srgb_cube:
                 raise ValueError("--list-slots accepts only an optional --card")
             if source_zip.stat().st_size > MAX_BYTES:
-                raise ValueError("Card ZIP exceeds 4 MiB")
+                raise ValueError("Card ZIP exceeds the allowed size")
             _, catalog = verify_card(source_zip.read_bytes())
             for n, bank in enumerate(catalog["banks"], 1):
                 looks = {e["slot"]: e for e in bank["looks"]}
@@ -131,7 +135,7 @@ def main():
                 raise ValueError("Use --card for replacements or a different bank")
             print(personal_card(args.reference, args.out, [e[2:6] for e in edits]))
         else:
-            print(edit_card(source_zip, args.out, edits))
+            print(edit_card(source_zip, args.out, edits, grid_size=args.grid_size))
     except (ValueError, OSError) as err:
         p.exit(1, f"{err}\n")
 

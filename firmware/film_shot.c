@@ -55,14 +55,14 @@ int ep5_shot_develop(struct ep5_lut_preload *loader, uint32_t shot,
 {
     struct ep5_photo_style style;
     struct ep5_wheel_edit wheel;
-    if (!loader || !shot || !ep5_image_valid(image) || encoding != EP5_BT601_FULL_YUYV)
+    if (!loader || !shot || !ep5_image_valid(image) || !ep5_film_layout(encoding))
         return EP5_PHOTO_INVALID;
     if (!recipe_matches(recipe, current)) return EP5_PHOTO_STOCK;
     make_style(&style, &wheel, recipe, current);
     return ep5_photo_render(loader, shot, &style, image, encoding, work, progress, context);
 }
 
-enum capture_phase { CAPTURE_IDLE, CAPTURE_WAITING, CAPTURE_PROCESSING };
+enum capture_phase { CAPTURE_IDLE, CAPTURE_WAITING, CAPTURE_PROCESSING, CAPTURE_DRAINING };
 
 uint32_t ep5_capture_begin(struct ep5_capture_sequence *sequence, struct ep5_lut_preload *loader,
                            uint32_t width, uint32_t height,
@@ -120,7 +120,7 @@ int ep5_capture_ready(struct ep5_capture_sequence *sequence, uint32_t token,
         result = EP5_PHOTO_INVALID;
         if (frame.width == sequence->width && frame.height == sequence->height && ep5_image_valid(&frame)) {
             result = EP5_PHOTO_STOCK;
-            if (sequence->owner && encoding == EP5_BT601_FULL_YUYV)
+            if (sequence->owner && ep5_film_layout(encoding))
                 result = ep5_photo_render_pinned(&sequence->look, &sequence->style, &frame, encoding,
                                                  work, progress, context);
         }
@@ -132,4 +132,75 @@ int ep5_capture_ready(struct ep5_capture_sequence *sequence, uint32_t token,
     release_table(sequence);
     sequence->phase = CAPTURE_IDLE;
     return result;
+}
+
+static uint32_t art_word(const uint8_t *bytes)
+{
+    return (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 |
+           (uint32_t)bytes[2] << 16 | (uint32_t)bytes[3] << 24;
+}
+
+#define ART_CAPTURE_TAG_BIT 0x80000000u
+#define ART_STILL_PACKET 0x605f4510u
+
+static int art_reply_matches(const struct ep5_capture_sequence *sequence, const uint8_t *reply,
+                             size_t bytes)
+{
+    return sequence && sequence->last && sequence->last < ART_CAPTURE_TAG_BIT && reply &&
+           bytes == 12 && art_word(reply + 4) == (sequence->last | ART_CAPTURE_TAG_BIT) &&
+           art_word(reply + 8) == ART_STILL_PACKET;
+}
+
+int ep5_capture_art_tag_request(const struct ep5_capture_sequence *sequence, uint8_t *request,
+                                size_t bytes)
+{
+    if (!sequence || !awaiting(sequence, sequence->last) || sequence->last >= ART_CAPTURE_TAG_BIT ||
+        !request || bytes != 16 || art_word(request) != 0xb3u ||
+        art_word(request + 4) != 1 || art_word(request + 8) != 1 ||
+        art_word(request + 12) != ART_STILL_PACKET)
+        return 0;
+    const uint32_t tag = sequence->last | ART_CAPTURE_TAG_BIT;
+    for (unsigned i = 0; i < 4; ++i)
+        request[4 + i] = (uint8_t)(tag >> (8 * i));
+    return 1;
+}
+
+int ep5_capture_art_wait(struct ep5_capture_sequence *sequence, uint8_t reply[12],
+                         int (*receive)(void *, uint8_t *, uint32_t), void *context,
+                         uint32_t timeout, unsigned max_reads)
+{
+    if (!sequence || !awaiting(sequence, sequence->last) || sequence->last >= ART_CAPTURE_TAG_BIT ||
+        !reply || !receive || !timeout || timeout == UINT32_MAX || !max_reads)
+        return EP5_ART_WAIT_INVALID;
+    for (unsigned attempt = 0; attempt < max_reads; ++attempt) {
+        const int received = receive(context, reply, timeout);
+        if (received < 0) break;
+        if (art_reply_matches(sequence, reply, (size_t)received)) return EP5_ART_WAIT_MATCHED;
+    }
+    sequence->phase = CAPTURE_DRAINING;
+    release_table(sequence);
+    return EP5_ART_WAIT_UNCONFIRMED;
+}
+
+int ep5_capture_art_drain(struct ep5_capture_sequence *sequence, const uint8_t *reply, size_t bytes)
+{
+    if (!sequence || sequence->phase != CAPTURE_DRAINING || !art_reply_matches(sequence, reply, bytes))
+        return 0;
+    sequence->phase = CAPTURE_IDLE;
+    return 1;
+}
+
+int ep5_capture_art_reply(struct ep5_capture_sequence *sequence, const uint8_t *reply, size_t bytes,
+                          const struct ep5_capture_backend *backend,
+                          const struct ep5_photo_workspace *work,
+                          int (*progress)(void *, uint32_t, uint32_t), void *context)
+{
+    if (!art_reply_matches(sequence, reply, bytes) || !awaiting(sequence, sequence->last))
+        return EP5_CAPTURE_IGNORED;
+    const uint32_t token = sequence->last;
+    if (reply[0] || reply[1]) {
+        ep5_capture_cancel_pending(sequence, token);
+        return EP5_CAPTURE_ART_FAILED;
+    }
+    return ep5_capture_ready(sequence, token, backend, work, progress, context);
 }

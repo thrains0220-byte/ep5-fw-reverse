@@ -1,0 +1,217 @@
+{
+  "main_sha256": "dfe255e4d5a43329712c1fdfd6861ee1f3ef54a268b6096628bf045d8cc590df",
+  "cpu_source_revision": "6adb3bef36239859ae3fcd94b0dbb7db6de6ffa1",
+  "physical_camera_test": false,
+  "scope": "Bounded stock instruction segments inside REC JPG prim, before hardware I/O",
+  "settings_offsets": {
+    "ucExpose": 87,
+    "ucType": 107,
+    "shSv": 70
+  },
+  "driver_input_geometry_fields": [
+    "input memory width (pixels)",
+    "input used width",
+    "input used height"
+  ],
+  "source_evidence": {
+    "context_handle_offset": 28,
+    "lookup_calls": {
+      "direct": [
+        "0x7e26b511",
+        "0x7e23d708"
+      ],
+      "conversion": [
+        "0x7e26b511",
+        "0x7e23d708"
+      ],
+      "orf": [
+        "0x7e26b511",
+        "0x7e23d708"
+      ],
+      "raw_edit": [
+        "0x7e26b511",
+        "0x7e23d708"
+      ]
+    },
+    "note": "Shared resolver and handle field. This does not establish the live pixel format."
+  },
+  "raw_edit_conversion": {
+    "source": 301989888,
+    "destination": 335544320,
+    "input_geometry": [
+      4640,
+      4624,
+      3472
+    ],
+    "output_geometry": [
+      4608,
+      3456
+    ],
+    "scope": "Stock RAW-edit fallback caller and still-conversion descriptor setup",
+    "modeled": "Two resolved addresses; no live conversion, submission or file output"
+  },
+  "executed": [
+    "common geometry builder prologue and ROM geometry stores",
+    "settings predicate and branch",
+    "stock geometry table lookup and allocation size",
+    "conversion descriptor setup",
+    "JPEG submission descriptor through driver entry",
+    "stock release call arguments after conversion error and after successful JPEG return"
+  ],
+  "models": [
+    "synthetic shot, controls, geometry selector and resolved input address 0x12000000",
+    "allocator returns a different synthetic buffer in each positive case",
+    "separate experiments supply conversion status 0x1234 or 0 and JPEG return 0",
+    "synchronization, logging and config services modeled or skipped; release stops at pool entry"
+  ],
+  "not_tested": [
+    "which camera modes reach the routine",
+    "actual conversion, pixel layout or colour range",
+    "cache ownership and timing",
+    "LUT execution on camera",
+    "encoded image or SD installation"
+  ],
+  "null_fields": "No observation for this field in this run. A measured zero-byte request is retained.",
+  "cases": [
+    {
+      "ucExpose": 0,
+      "ucType": 0,
+      "shSv": 2304,
+      "geometry_row": 0,
+      "intermediate_branch": false,
+      "requested_bytes": null,
+      "conversion_output": null,
+      "driver_source": 301989888,
+      "output_geometry": [
+        4608,
+        3456
+      ],
+      "driver_input_geometry": [
+        4640,
+        4624,
+        3472
+      ],
+      "release_after_conversion_error": null,
+      "release_after_jpeg_return": null
+    },
+    {
+      "ucExpose": 0,
+      "ucType": 0,
+      "shSv": 2305,
+      "geometry_row": 0,
+      "intermediate_branch": true,
+      "requested_bytes": 31850496,
+      "conversion_output": 352387072,
+      "driver_source": 352387072,
+      "output_geometry": [
+        4608,
+        3456
+      ],
+      "driver_input_geometry": [
+        4608,
+        4608,
+        3456
+      ],
+      "release_after_conversion_error": 352387072,
+      "release_after_jpeg_return": 352387072
+    },
+    {
+      "ucExpose": 0,
+      "ucType": 0,
+      "shSv": 2305,
+      "geometry_row": 1,
+      "intermediate_branch": true,
+      "requested_bytes": 0,
+      "conversion_output": null,
+      "driver_source": null,
+      "output_geometry": null,
+      "driver_input_geometry": null,
+      "release_after_conversion_error": null,
+      "release_after_jpeg_return": null
+    },
+    {
+      "ucExpose": 74,
+      "ucType": 0,
+      "shSv": 2305,
+      "geometry_row": 0,
+      "intermediate_branch": false,
+      "requested_bytes": null,
+      "conversion_output": null,
+      "driver_source": 301989888,
+      "output_geometry": [
+        4608,
+        3456
+      ],
+      "driver_input_geometry": [
+        4640,
+        4624,
+        3472
+      ],
+      "release_after_conversion_error": null,
+      "release_after_jpeg_return": null
+    },
+    {
+      "ucExpose": 0,
+      "ucType": 64,
+      "shSv": 2305,
+      "geometry_row": 0,
+      "intermediate_branch": false,
+      "requested_bytes": null,
+      "conversion_output": null,
+      "driver_source": 301989888,
+      "output_geometry": [
+        4608,
+        3456
+      ],
+      "driver_input_geometry": [
+        4640,
+        4624,
+        3472
+      ],
+      "release_after_conversion_error": null,
+      "release_after_jpeg_return": null
+    },
+    {
+      "ucExpose": 96,
+      "ucType": 0,
+      "shSv": 1537,
+      "geometry_row": 0,
+      "intermediate_branch": true,
+      "requested_bytes": 31850496,
+      "conversion_output": 352649216,
+      "driver_source": 352649216,
+      "output_geometry": [
+        4608,
+        3456
+      ],
+      "driver_input_geometry": [
+        4608,
+        4608,
+        3456
+      ],
+      "release_after_conversion_error": 352649216,
+      "release_after_jpeg_return": 352649216
+    },
+    {
+      "ucExpose": 96,
+      "ucType": 0,
+      "shSv": 1536,
+      "geometry_row": 0,
+      "intermediate_branch": false,
+      "requested_bytes": null,
+      "conversion_output": null,
+      "driver_source": 301989888,
+      "output_geometry": [
+        4608,
+        3456
+      ],
+      "driver_input_geometry": [
+        4640,
+        4624,
+        3472
+      ],
+      "release_after_conversion_error": null,
+      "release_after_jpeg_return": null
+    }
+  ]
+}

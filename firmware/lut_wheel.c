@@ -194,12 +194,13 @@ static void adjust(const struct ep5_wheel_values *v, uint16_t rgb[3])
 int ep5_wheel_bake(const struct ep5_wheel_values *v, const uint16_t *base, size_t base_words,
                    uint16_t *dest, size_t dest_words, unsigned first, unsigned count)
 {
-    if (!ep5_wheel_valid(v) || !dest || dest_words < EP5_LUT_VALUES ||
+    size_t words = base && base_words == EP5_LUT33_VALUES ? EP5_LUT33_VALUES : EP5_LUT_VALUES;
+    if (!ep5_wheel_valid(v) || !dest || dest_words < words ||
         (base ? base_words < EP5_LUT_VALUES : base_words != 0) ||
-        first > EP5_WHEEL_NODES || count > EP5_WHEEL_NODES-first)
+        first > words / 3 || count > words / 3 - first)
         return 0;
     uintptr_t a=(uintptr_t)base, b=(uintptr_t)dest;
-    if (base && a!=b && (a>b ? a-b : b-a) < EP5_LUT_VALUES*sizeof *base)
+    if (base && a!=b && (a>b ? a-b : b-a) < words*sizeof *base)
         return 0;
     int changed = 0;
     for (unsigned axis = 0; axis < 3; ++axis)

@@ -95,9 +95,9 @@ static void prepare_tent(const uint8_t *row, uint8_t *out, uint32_t width, int h
     out[width - 1u] = (uint8_t)((total + LIGHT_WEIGHT / 2u) / LIGHT_WEIGHT);
 }
 
-static void prepare_light(const struct ep5_image *image, uint8_t *ring, uint32_t y)
+static void prepare_light(const struct ep5_image *image, uint8_t *ring, uint32_t y, unsigned y0)
 {
-    prepare_tent(image->data + (size_t)y * image->stride, light_row(ring, image->width, y),
+    prepare_tent(image->data + (size_t)y * image->stride + y0, light_row(ring, image->width, y),
                  image->width, 1);
 }
 
@@ -117,6 +117,7 @@ static uint8_t clip(int value)
 struct clarity_grid {
     uint8_t *ring, *row;
     uint32_t step, cols, rows, prepared;
+    unsigned y0;
 };
 
 static uint32_t min_u32(uint32_t a, uint32_t b)
@@ -135,7 +136,7 @@ static void make_clarity_row(const struct ep5_image *image, struct clarity_grid 
         uint32_t width = min_u32(image->width - left, g->step);
         uint32_t sum = 0, count = width * height;
         for (uint32_t y = 0; y < height; ++y) {
-            const uint8_t *p = image->data + (size_t)(top + y) * image->stride + 2u * (size_t)left;
+            const uint8_t *p = image->data + (size_t)(top + y) * image->stride + 2u * (size_t)left + g->y0;
             for (uint32_t x = 0; x < width; ++x) sum += p[2u * x];
         }
         g->row[col] = (uint8_t)((sum + count / 2u) / count);
@@ -198,12 +199,12 @@ static unsigned halo_strength(unsigned y, unsigned field, unsigned amount)
                       scale / 2u) / scale);
 }
 
-static void tint_halo(uint8_t *pair, unsigned halo, unsigned tint)
+static void tint_halo(uint8_t *pair, const struct ep5_film_layout *layout, unsigned halo, unsigned tint)
 {
     /* Denominators for a negative Cb and positive Cr offset. */
     static const uint8_t cb[] = {24, 10, 36}, cr[] = {10, 13, 7};
-    pair[1] = clip(pair[1] - (int)((halo + cb[tint] / 2u) / cb[tint]));
-    pair[3] = clip(pair[3] + (int)((halo + cr[tint] / 2u) / cr[tint]));
+    pair[layout->cb] = clip(pair[layout->cb] - (int)((halo + cb[tint] / 2u) / cb[tint]));
+    pair[layout->cr] = clip(pair[layout->cr] + (int)((halo + cr[tint] / 2u) / cr[tint]));
 }
 
 static uint8_t add_grain(uint8_t y, unsigned amount, uint32_t *state)
@@ -231,9 +232,10 @@ int ep5_film_fx_apply(const struct ep5_image *image, unsigned encoding,
     uint32_t grain_state;
     uint8_t *ring = scratch;
     struct clarity_grid clarity = {0};
+    const struct ep5_film_layout *layout = ep5_film_layout(encoding);
     int spatial_light;
 
-    if (!ep5_image_valid(image) || !valid_settings(settings) || encoding != EP5_BT601_FULL_YUYV)
+    if (!ep5_image_valid(image) || !valid_settings(settings) || !layout)
         return EP5_FILM_INVALID;
     spatial_light = settings->halation || settings->bloom;
     if (spatial_light || settings->clarity) {
@@ -244,6 +246,7 @@ int ep5_film_fx_apply(const struct ep5_image *image, unsigned encoding,
     if (!spatial_light && !settings->grain && !settings->clarity) return 0;
     grain_state = settings->seed;
     if (settings->clarity) {
+        clarity.y0 = layout->y0;
         clarity.step = clarity_step(image->width);
         clarity.cols = (image->width - 1u) / clarity.step + 1u;
         clarity.rows = (image->height - 1u) / clarity.step + 1u;
@@ -252,7 +255,7 @@ int ep5_film_fx_apply(const struct ep5_image *image, unsigned encoding,
     }
     if (spatial_light) {
         for (uint32_t y = 0; y < image->height && y <= LIGHT_RADIUS; ++y)
-            prepare_light(image, ring, y);
+            prepare_light(image, ring, y, layout->y0);
     }
     for (uint32_t y = 0; y < image->height; ++y) {
         const uint8_t *rows[LIGHT_ROWS];
@@ -265,33 +268,34 @@ int ep5_film_fx_apply(const struct ep5_image *image, unsigned encoding,
         }
         if (settings->clarity) build_clarity_field(image, &clarity, y);
         for (uint32_t x = 0; x < image->width; x += 2, p += 4) {
+            uint8_t *luma = p + layout->y0;
             int delta_a = 0, delta_b = 0;
             if (settings->clarity) {
-                delta_a = clarity_delta(&clarity, x, p[0], settings->clarity);
-                delta_b = clarity_delta(&clarity, x + 1u, p[2], settings->clarity);
+                delta_a = clarity_delta(&clarity, x, luma[0], settings->clarity);
+                delta_b = clarity_delta(&clarity, x + 1u, luma[2], settings->clarity);
             }
             if (spatial_light) {
                 unsigned field_a = spread_light(rows, x);
                 unsigned field_b = spread_light(rows, x + 1u);
-                unsigned halo_a = halo_strength(p[0], field_a, settings->halation);
-                unsigned halo_b = halo_strength(p[2], field_b, settings->halation);
+                unsigned halo_a = halo_strength(luma[0], field_a, settings->halation);
+                unsigned halo_b = halo_strength(luma[2], field_b, settings->halation);
                 unsigned halo = (halo_a + halo_b + 1u) / 2u;
-                delta_a += (int)bloom_lift(p[0], field_a, settings->bloom) + (int)((halo_a + 8u) / 16u);
-                delta_b += (int)bloom_lift(p[2], field_b, settings->bloom) + (int)((halo_b + 8u) / 16u);
-                if (halo) tint_halo(p, halo, settings->halo_tint);
+                delta_a += (int)bloom_lift(luma[0], field_a, settings->bloom) + (int)((halo_a + 8u) / 16u);
+                delta_b += (int)bloom_lift(luma[2], field_b, settings->bloom) + (int)((halo_b + 8u) / 16u);
+                if (halo) tint_halo(p, layout, halo, settings->halo_tint);
             }
-            p[0] = clip(p[0] + delta_a);
-            p[2] = clip(p[2] + delta_b);
+            luma[0] = clip(luma[0] + delta_a);
+            luma[2] = clip(luma[2] + delta_b);
             if (settings->grain) {
-                p[0] = add_grain(p[0], settings->grain, &grain_state);
-                p[2] = add_grain(p[2], settings->grain, &grain_state);
+                luma[0] = add_grain(luma[0], settings->grain, &grain_state);
+                luma[2] = add_grain(luma[2], settings->grain, &grain_state);
             }
         }
         if (progress && (((y + 1u) % 16u == 0) || y + 1u == image->height) &&
             !progress(context, y + 1u, image->height))
             return EP5_FILM_DISCARD;
         if (spatial_light && LIGHT_RADIUS < image->height - 1u - y)
-            prepare_light(image, ring, y + LIGHT_RADIUS + 1u);
+            prepare_light(image, ring, y + LIGHT_RADIUS + 1u, layout->y0);
     }
     return 0;
 }

@@ -4,14 +4,16 @@ import zlib
 from .project import SLOTS
 
 TABLE_BYTES = 17 ** 3 * 3 * 2
+TABLE_BYTES_BY_SIDE = {17: TABLE_BYTES, 33: 33 ** 3 * 3 * 2}
 LUT_HEADER = struct.Struct("<8sHHIII")
 INDEX_HEADER = struct.Struct("<8sHHII")
 SLOT_RECORD = struct.Struct("<HBBHHI16s")
 
 def pack_lut(number, table):
-    if type(number) is not int or not 1 <= number <= 16 or len(table) != TABLE_BYTES:
-        raise ValueError("风格编号或 17³ 数据长度无效")
-    return LUT_HEADER.pack(b"EP5LUT01", 17, 1, number, len(table), zlib.crc32(table)) + table
+    side = next((s for s, n in TABLE_BYTES_BY_SIDE.items() if len(table) == n), None)
+    if type(number) is not int or not 1 <= number <= 16 or side is None:
+        raise ValueError("风格编号或 RGB16 色表长度无效")
+    return LUT_HEADER.pack(b"EP5LUT01", side, 1, number, len(table), zlib.crc32(table)) + table
 
 
 def unpack_lut(data):
@@ -19,8 +21,8 @@ def unpack_lut(data):
         raise ValueError("风格数据头被截断")
     magic, side, encoding, number, size, crc = LUT_HEADER.unpack_from(data)
     table = data[LUT_HEADER.size:]
-    if (magic != b"EP5LUT01" or side != 17 or encoding != 1 or not 1 <= number <= 16
-            or size != TABLE_BYTES or len(table) != size or zlib.crc32(table) != crc):
+    if (magic != b"EP5LUT01" or encoding != 1 or not 1 <= number <= 16
+            or size != TABLE_BYTES_BY_SIDE.get(side) or len(table) != size or zlib.crc32(table) != crc):
         raise ValueError("风格数据版本、尺寸或 CRC 校验失败")
     return number, table
 

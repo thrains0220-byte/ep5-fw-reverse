@@ -28,8 +28,8 @@ class SDPhotoTests(unittest.TestCase):
         self.folder = self.card / "EP5LUT"
         self.folder.mkdir()
 
-    def setup_card(self, transform=False):
-        axis = np.rint(np.arange(17) * (65535 / 16)).astype("<u2")
+    def setup_card(self, transform=False, side=17):
+        axis = np.rint(np.arange(side) * (65535 / (side - 1))).astype("<u2")
         b, g, r = np.meshgrid(axis, axis, axis, indexing="ij")
         data = np.stack((b, r, g) if transform else (r, g, b), axis=-1).astype("<u2").tobytes()
         key = "a" * 64
@@ -60,6 +60,20 @@ class SDPhotoTests(unittest.TestCase):
         path.write_bytes(data)
         bad, out = self.render(row, fx=(100, 100, 100))
         self.assertEqual((bad["result"], bad["preload"], out), (0, 4, self.pixels))
+
+    def test_33_grid_is_loaded_pinned_and_rendered(self):
+        row = self.setup_card(side=33)
+        result, out = self.render(row)
+        self.assertTrue(result["released"])
+        self.assertEqual((result["result"], out), (1, self.pixels))
+        row = self.setup_card(transform=True, side=33)
+        result, out = self.render(row)
+        self.assertEqual(result["result"], 1)
+        self.assertNotEqual(out, self.pixels)
+        path = self.folder / "L0000001.LUT"
+        path.write_bytes(path.read_bytes()[:-2])
+        result, out = self.render(row)
+        self.assertEqual((result["result"], result["preload"], out), (0, 4, self.pixels))
 
     def test_mid_colour_and_mid_fx_cancel_never_publish_partial_frame(self):
         row = self.setup_card(True)

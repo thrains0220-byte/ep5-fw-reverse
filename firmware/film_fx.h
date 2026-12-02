@@ -17,7 +17,7 @@ struct ep5_film_fx_settings {
 size_t ep5_film_fx_scratch_bytes(uint32_t width,
                                 const struct ep5_film_fx_settings *settings);
 
-/* In-place full-range BT.601 YUYV. Scratch and other inputs must not overlap
+/* In-place full-range BT.601 packed 4:2:2. Scratch and other inputs must not overlap
  * the image or each other. Use the film.h ownership and encoding contract.
  * INVALID leaves the image untouched. CANCELLED leaves the image untouched.
  * DISCARD means processing was cancelled after writing rows. */

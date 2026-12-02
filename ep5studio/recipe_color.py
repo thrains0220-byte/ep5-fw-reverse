@@ -136,12 +136,16 @@ class RecipeReference:
                 raise RuntimeError(result.stderr.decode(errors="replace"))
             return np.frombuffer(result.stdout, dtype="<f4").reshape(pixels.shape)
 
-    def cube(self, name):
-        """Sample 17 exact normalized grid planes by interpolating adjacent RGB8 patches."""
-        coords = grid(17) * 255
+    def cube(self, name, side=17):
+        """Sample the reference at normalized nodes using adjacent RGB8 patches."""
+        if side not in (17, 33):
+            raise ValueError("Expected a 17- or 33-point photo LUT")
+        coords = grid(side) * 255
         levels = np.unique(np.stack([np.floor(coords[..., 0]), np.ceil(coords[..., 0])])).astype(np.uint8)
         lattice = np.stack(np.meshgrid(levels, levels, levels, indexing="ij"), axis=-1)
-        samples = self.render8(name, lattice.reshape(-1, 3)).reshape(lattice.shape)
+        patches = lattice.reshape(-1, 3)
+        batches = [self.render8(name, patches[i:i + 100_000]) for i in range(0, len(patches), 100_000)]
+        samples = np.concatenate(batches).reshape(lattice.shape)
         low = np.searchsorted(levels, np.floor(coords))
         high = np.searchsorted(levels, np.ceil(coords))
         frac = coords - np.floor(coords)
@@ -150,4 +154,4 @@ class RecipeReference:
             idx = np.where(offset, high, low)
             weight = np.prod(np.where(offset, frac, 1 - frac), axis=-1)
             values += weight[..., None] * samples[idx[..., 0], idx[..., 1], idx[..., 2]]
-        return Cube(self.looks[name]["name"] + " Reference", 17, np.clip(values, 0, 1))
+        return Cube(self.looks[name]["name"] + " Reference", side, np.clip(values, 0, 1))

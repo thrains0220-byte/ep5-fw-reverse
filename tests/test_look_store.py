@@ -27,11 +27,12 @@ class IO(c.Structure):
 
 
 class Cache(c.Structure):
-    _fields_ = [("active", c.c_void_p), ("staging", c.c_void_p)]
+    _fields_ = [("active", c.c_void_p), ("staging", c.c_void_p), ("capacity_bytes", c.c_size_t)]
 
 
 class Selection(c.Structure):
-    _fields_ = [("table", c.c_void_p), ("amount", c.c_uint16), ("number", c.c_uint16), ("look_crc", c.c_uint32)]
+    _fields_ = [("table", c.c_void_p), ("amount", c.c_uint16), ("number", c.c_uint16),
+                ("look_crc", c.c_uint32), ("values", c.c_uint32)]
 
 
 def files(slots=(("pin-hole-ii", 171),), table=TABLE):
@@ -124,6 +125,19 @@ class StoreTests(unittest.TestCase):
                 self.assertEqual(self.selection.look_crc, zlib.crc32(TABLE))
                 words = c.cast(self.selection.table, c.POINTER(c.c_uint16))
                 self.assertEqual(words[:N], list(struct.unpack("<"+"H"*N, TABLE)))
+
+    def test_large_table_requires_two_disjoint_large_buffers(self):
+        words = 33**3 * 3
+        data = bytes.fromhex("3412") * words
+        card = files(table=data)
+        self.assertEqual(self.load(card)[0], -1)
+        a, b = (c.c_uint16 * words)(), (c.c_uint16 * words)()
+        size = len(data)
+        self.assertEqual(self.init(c.addressof(a), size, c.addressof(a) + 2*N, size), -1)
+        self.assertEqual(self.init(c.addressof(a), size, c.addressof(b), size), 0)
+        self.assertEqual(self.load(card)[0], 1)
+        self.assertEqual(self.selection.values, words)
+        self.assertEqual(c.string_at(self.selection.table, size), data)
 
     def test_stale_same_number_mixed_with_other_pack_falls_back_without_overwriting_active(self):
         card = files(); self.assertEqual(self.load(card)[0],1)

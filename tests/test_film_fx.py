@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_film import Image, PROGRESS
+from test_film import Image, PACKINGS, PROGRESS, pack_frame
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +60,24 @@ class FilmFxTests(unittest.TestCase):
         result = bytearray(original)
         self.assertEqual(self.apply(result, 8, 4, 24, Settings()), 0)
         self.assertEqual(result, original)
+
+    def test_packed_orders_match_all_spatial_reads_and_seeded_grain(self):
+        # Multiple light/clarity ring wraps and partial clarity blocks at both edges.
+        width, height, stride = 194, 35, 393
+        rand = random.Random(601)
+        source = bytes(rand.randrange(256) for _ in range(stride * height))
+        settings = Settings(grain=67, halation=100, bloom=85, seed=41, halo_tint=2, clarity=53)
+        reference = bytearray(source)
+        self.assertEqual(self.apply(reference, width, height, stride, settings), 0)
+        self.assertNotEqual(reference, source)
+        for y in range(height):
+            padding = slice(y * stride + width * 2, (y + 1) * stride)
+            self.assertEqual(reference[padding], source[padding])
+        for encoding, order in PACKINGS.items():
+            with self.subTest(encoding=encoding):
+                data = pack_frame(source, width, height, stride, order)
+                self.assertEqual(self.apply(data, width, height, stride, settings, encoding=encoding), 0)
+                self.assertEqual(data, pack_frame(reference, width, height, stride, order))
 
     def test_seeded_grain_preserves_chroma_and_extreme_luma(self):
         width, height, stride = 32, 24, 68

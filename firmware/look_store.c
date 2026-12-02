@@ -82,29 +82,35 @@ static int index_rows(const struct ep5_look_io *io, void *f, int target, struct 
     }
     return (crc^0xffffffffu)==u32(h+16) && eof(io,f);
 }
-static int table_read(const struct ep5_look_io *io, void *f, const struct wanted *w, uint16_t *stage)
+static unsigned table_read(const struct ep5_look_io *io, void *f, const struct wanted *w,
+                           uint16_t *stage, size_t capacity)
 {
     uint8_t h[24], *bytes=(uint8_t *)stage; uint32_t crc=0xffffffffu;
-    if (!exact(io,f,h,sizeof h) || !magic(h,"EP5LUT01") || u16(h+8)!=17 || u16(h+10)!=1 ||
-        u32(h+12)!=w->number || u32(h+16)!=TABLE_BYTES || u32(h+20)!=w->crc) return 0;
-    for (unsigned i=0; i<TABLE_BYTES;) {
-        unsigned n=TABLE_BYTES-i; if (n>2048) n=2048;
+    if (!exact(io,f,h,sizeof h) || !magic(h,"EP5LUT01")) return 0;
+    unsigned size = ep5_table_bytes(u16(h+8));
+    if (!size || size > capacity || u16(h+10)!=1 ||
+        u32(h+12)!=w->number || u32(h+16)!=size || u32(h+20)!=w->crc) return 0;
+    for (unsigned i=0; i<size;) {
+        unsigned n=size-i; if (n>2048) n=2048;
         if (!exact(io,f,bytes+i,n)) return 0;
         crc=crc_step(crc,bytes+i,n); i+=n;
     }
     if ((crc^0xffffffffu)!=w->crc || !eof(io,f)) return 0;
     /* Wire bytes are little endian; expose native uint16_t in original red-fastest order. */
-    for (unsigned i=0; i<EP5_LUT_VALUES; ++i) stage[i]=u16(bytes+2*i);
-    return 1;
+    for (unsigned i=0; i<size/2; ++i) stage[i]=u16(bytes+2*i);
+    return size / 2;
 }
 int ep5_look_cache_init(struct ep5_look_cache *cache, void *a, size_t an, void *b, size_t bn)
 {
     uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
     if (!cache) return EP5_LOOK_BAD;
     cache->active=cache->staging=NULL;
+    cache->capacity_bytes=0;
+    size_t size = an >= ep5_table_bytes(33) && bn >= ep5_table_bytes(33) ? ep5_table_bytes(33) : TABLE_BYTES;
     if (!a || !b || an<TABLE_BYTES || bn<TABLE_BYTES || ((x|y)&1u) ||
-        x>UINTPTR_MAX-(TABLE_BYTES-1) || y>UINTPTR_MAX-(TABLE_BYTES-1) ||
-        (x>=y?x-y:y-x)<TABLE_BYTES) return EP5_LOOK_BAD;
+        x>UINTPTR_MAX-(size-1) || y>UINTPTR_MAX-(size-1) ||
+        (x>=y?x-y:y-x)<size) return EP5_LOOK_BAD;
+    cache->capacity_bytes=size;
     cache->active=a; cache->staging=b;
     return EP5_LOOK_STOCK;
 }
@@ -112,7 +118,7 @@ int ep5_look_load(const struct ep5_look_io *io, struct ep5_look_cache *cache, ui
                   uint8_t v, struct ep5_look_selection *selection)
 {
     if (!selection) return EP5_LOOK_BAD;
-    selection->table=NULL; selection->amount_q8=selection->number=0; selection->look_crc=0;
+    *selection=(struct ep5_look_selection){0};
     int target=slot(m,v);
     if (target<0) return EP5_LOOK_STOCK;
     if (!io || !io->open || !io->read || !io->close || !cache || !cache->active || !cache->staging)
@@ -127,11 +133,12 @@ int ep5_look_load(const struct ep5_look_io *io, struct ep5_look_cache *cache, ui
     path[13]=(char)('0'+(w.number>=10)); path[14]=(char)('0'+(w.number%10));
     f=io->open(io->ctx,path);
     if (!f) return EP5_LOOK_BAD;
-    ok=table_read(io,f,&w,cache->staging);
-    if (io->close(io->ctx,f)!=0 || !ok) return EP5_LOOK_BAD;
+    unsigned values=table_read(io,f,&w,cache->staging,cache->capacity_bytes);
+    if (io->close(io->ctx,f)!=0 || !values) return EP5_LOOK_BAD;
     uint16_t *old=cache->active;
     cache->active=cache->staging; cache->staging=old;
     selection->table=cache->active; selection->number=w.number; selection->amount_q8=w.amount;
     selection->look_crc=w.crc;
+    selection->values=values;
     return EP5_LOOK_APPLY;
 }

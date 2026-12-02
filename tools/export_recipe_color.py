@@ -159,12 +159,16 @@ def main():
     p.add_argument("--out", type=Path, default=ROOT / "build/recipe-color")
     p.add_argument("--look", choices=tuple(RECIPES), action="append", help="default: export all three")
     p.add_argument("--archive", type=Path, help="also export a Studio SD data ZIP")
+    p.add_argument("--cube-size", type=int, choices=(17, 33), default=17,
+                   help="grid size for standalone .cube export (SD banks use 17)")
     p.add_argument("--release-library", action="store_true", help="generate all 29 v3 colour looks as three Studio banks")
     p.add_argument("--combine-banks", action="store_true", help="combine existing verified release banks from --out")
     effects = p.add_mutually_exclusive_group()
     effects.add_argument("--with-fx", action="store_true", help="include legacy FX.EP5 texture presets")
     effects.add_argument("--with-fx-v2", action="store_true", help="include FX.EP5 v2 presets with clarity")
     args = p.parse_args()
+    if args.cube_size == 33 and (args.archive or args.release_library or args.combine_banks):
+        p.error("33-point export requires standalone .cube output")
     try:
         fx = None
         if args.with_fx or args.with_fx_v2:
@@ -186,7 +190,7 @@ def main():
             p.error("--archive requires a .zip path")
         cubes = {}
         for name in dict.fromkeys(args.look or RECIPES):
-            cube = source.cube(name)
+            cube = source.cube(name, args.cube_size)
             target = args.out / (name + "-Tone.cube")
             atomic_write(target, cube_text(cube, "sRGB display in/out. WB, contrast, H/S/M tone and HSL. Spatial effects excluded.",
                                            attribution=f"Caduceus web preview {REVISION}, library_v2/{RECIPES[name]}."))

@@ -27,12 +27,12 @@ int ep5_preview_render(const struct ep5_image *source, struct ep5_image *backsta
 {
     size_t src_size = span(source), dst_size = span(backstage);
     if (!src_size || !dst_size || source->width != backstage->width ||
-        source->height != backstage->height || encoding != EP5_BT601_FULL_YUYV ||
+        source->height != backstage->height || !ep5_film_layout(encoding) ||
         amount > 256 || !token || !sink || !sink->current || !sink->present ||
         overlaps(source->data, src_size, backstage->data, dst_size))
         return EP5_PREVIEW_INVALID;
     if (table) {
-        if (values != EP5_LUT_VALUES || ((uintptr_t)table & 1u) ||
+        if ((values != EP5_LUT_VALUES && values != EP5_LUT33_VALUES) || ((uintptr_t)table & 1u) ||
             values * sizeof(*table) - 1u > UINTPTR_MAX - (uintptr_t)table ||
             overlaps(table, values * sizeof(*table), backstage->data, dst_size))
             return EP5_PREVIEW_INVALID;

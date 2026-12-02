@@ -31,12 +31,44 @@ void ep5_lut_sample16(const uint16_t *lut, const uint16_t rgb[3], uint16_t out[3
     }
 }
 
+void ep5_lut33_sample16(const uint16_t *lut, const uint16_t rgb[3], uint16_t out[3])
+{
+    unsigned step[3] = {3u, 99u, 3267u}, frac[3];
+    size_t base = 0;
+    for (unsigned c = 0; c < 3; ++c) {
+        unsigned cell = rgb[c] >> 11;
+        base += cell * step[c];
+        frac[c] = ((rgb[c] & 2047u) << 5) + cell;
+    }
+    /* Traverse the cell along the axes in descending fractional order. */
+    for (unsigned i = 1; i < 3; ++i) {
+        unsigned j = i, f = frac[i], s = step[i];
+        while (j && f > frac[j - 1]) {
+            frac[j] = frac[j - 1];
+            step[j] = step[j - 1];
+            --j;
+        }
+        frac[j] = f;
+        step[j] = s;
+    }
+    const uint16_t *a = lut + base, *b = a + step[0], *c = b + step[1], *d = c + step[2];
+    for (unsigned k = 0; k < 3; ++k) {
+        /* Weights sum to 65535, including at the upper endpoint. */
+        uint32_t sum = (uint32_t)a[k] * (65535u - frac[0])
+                     + (uint32_t)b[k] * (frac[0] - frac[1])
+                     + (uint32_t)c[k] * (frac[1] - frac[2])
+                     + (uint32_t)d[k] * frac[2] + 32767u;
+        out[k] = (uint16_t)((sum + 1u + (sum >> 16)) >> 16);
+    }
+}
+
 int ep5_lut_rgb8(uint8_t *pixels, size_t capacity, uint32_t width,
                  uint32_t height, size_t stride, const uint16_t *lut,
                  size_t values)
 {
     size_t row_bytes, required;
-    if (!pixels || !lut || !width || !height || values != EP5_LUT_VALUES)
+    if (!pixels || !lut || !width || !height ||
+        (values != EP5_LUT_VALUES && values != EP5_LUT33_VALUES))
         return -1;
     row_bytes = (size_t)width * 3u;
     if (row_bytes / 3u != width || stride < row_bytes)
@@ -52,7 +84,8 @@ int ep5_lut_rgb8(uint8_t *pixels, size_t capacity, uint32_t width,
         for (uint32_t x = 0; x < width; ++x, pixel += 3) {
             uint16_t rgb[3], out[3];
             for (unsigned c = 0; c < 3; ++c) rgb[c] = (uint16_t)(pixel[c] * 257u);
-            ep5_lut_sample16(lut, rgb, out);
+            if (values == EP5_LUT33_VALUES) ep5_lut33_sample16(lut, rgb, out);
+            else ep5_lut_sample16(lut, rgb, out);
             for (unsigned c = 0; c < 3; ++c) pixel[c] = (uint8_t)((out[c] + 128u) / 257u);
         }
     }

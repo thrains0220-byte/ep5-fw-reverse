@@ -12,6 +12,8 @@ python tools/compare_capture_frame.py frame.yuv same-shot.jpg --width 4608 --hei
 
 这些阈值是保守的工程判据。内容几乎相同的相邻曝光仍可能相互匹配，可靠的同帧来源要由原始导出记录确定。从 JPEG 在电脑上重建的 YUV 只能检验转换过程。E‑P5 原生帧格式仍待有来源的配对输入核实。合成回归覆盖全部 16 种格式、有行填充、灰阶、弱色彩、错帧和局部不对应。
 
+胶片处理核心、拍照交接和预览现已支持上述四种字节顺序下的全范围 BT.601 数据，调用方显式指定格式。视频范围或 BT.709 的候选尚未接入这套渲染代码。比较器的结果也不会自动配置相机。主 JPEG 有一路直接使用与 ORF 链路共用的源句柄，格式判定应针对已显影的像素。[原厂路径与实拍文件对照](T2_NATIVE_PATHS.md#直接输入与显影后图像的区别)
+
 ```powershell
 python -m unittest discover -s tests -p test_compare_capture_frame.py -v
 ```

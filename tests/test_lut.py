@@ -94,6 +94,19 @@ class KernelTests(unittest.TestCase):
         for got, expected in zip(output, (64 * 128 / 255, 128 * 192 / 255, 64 * 192 / 255)):
             self.assertLessEqual(abs(got - expected), 1)
 
+    def test_full_33_grid_preserves_tetrahedral_faces_and_endpoints(self):
+        from array import array
+        from itertools import permutations
+        table = array("H")
+        for b in range(33):
+            for g in range(33):
+                for r in range(33):
+                    table.extend(round(v * 65535 / 32) for v in (min(r, g), min(g, b), min(b, r)))
+        cases = list(permutations((1, 3, 7))) + [(251, 251, 252), (0, 255, 255), (255, 255, 255)]
+        pixels = bytes(v for rgb in cases for v in rgb)
+        expect = bytes(v for r, g, b in cases for v in (min(r, g), min(g, b), min(b, r)))
+        self.assertEqual(self.apply(pixels, len(cases), lut=table.tobytes()), (0, expect))
+
     def test_full_resolution_identity_and_experimental_look(self):
         width, height = 4608, 3456
         pixels = bytearray(bytes(range(256)) * (width * height * 3 // 256))

@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "lut_job.h"
 
-#define TABLE_BYTES (2u * EP5_LUT_VALUES)
 #define ROW_BYTES 28u
 
 enum state {
@@ -56,7 +55,7 @@ static int label_ok(const uint8_t *p)
 }
 static void finish(struct ep5_lut_job *j, int status)
 {
-    j->result.table = 0; j->result.amount_q8 = j->result.number = 0; j->result.look_crc = 0;
+    j->result = (struct ep5_look_selection){0};
     j->status = (uint8_t)status;
     j->state = j->file ? CLEANUP : TERMINAL;
 }
@@ -212,20 +211,22 @@ int ep5_lut_job_step(struct ep5_lut_job *j, uint16_t current_generation)
         break;
     }
     case TABLE_HEADER:
-        if (!read_exact(j, j->scratch, 24) || !magic(j->scratch, "EP5LUT01") ||
-            u16(j->scratch + 8) != 17 || u16(j->scratch + 10) != 1 ||
-            u32(j->scratch + 12) != j->number || u32(j->scratch + 16) != TABLE_BYTES ||
+        if (!read_exact(j, j->scratch, 24)) { finish(j, EP5_LUT_JOB_ERROR); break; }
+        j->table_bytes = ep5_table_bytes(u16(j->scratch + 8));
+        if (!magic(j->scratch, "EP5LUT01") || !j->table_bytes ||
+            j->table_bytes > j->cache->capacity_bytes || u16(j->scratch + 10) != 1 ||
+            u32(j->scratch + 12) != j->number || u32(j->scratch + 16) != j->table_bytes ||
             u32(j->scratch + 20) != j->expected_crc) {
             finish(j, EP5_LUT_JOB_ERROR); break;
         }
         j->bytes = 0; j->crc = 0xffffffffu; j->state = TABLE_DATA; break;
     case TABLE_DATA: {
-        unsigned n = TABLE_BYTES - j->bytes;
+        unsigned n = j->table_bytes - j->bytes;
         if (n > EP5_LUT_JOB_CHUNK) n = EP5_LUT_JOB_CHUNK;
         table = (uint8_t *)j->cache->staging + j->bytes;
         if (!read_exact(j, table, n)) { finish(j, EP5_LUT_JOB_ERROR); break; }
         j->crc = crc_step(j->crc, table, n); j->bytes += n;
-        if (j->bytes == TABLE_BYTES) j->state = TABLE_EOF;
+        if (j->bytes == j->table_bytes) j->state = TABLE_EOF;
         break;
     }
     case TABLE_EOF:
@@ -241,7 +242,7 @@ int ep5_lut_job_step(struct ep5_lut_job *j, uint16_t current_generation)
         break;
     }
     case CONVERT: {
-        unsigned n = TABLE_BYTES - j->bytes;
+        unsigned n = j->table_bytes - j->bytes;
         if (n > EP5_LUT_JOB_CHUNK) n = EP5_LUT_JOB_CHUNK;
         table = (uint8_t *)j->cache->staging;
         for (unsigned i = 0; i < n; i += 2) {
@@ -249,7 +250,7 @@ int ep5_lut_job_step(struct ep5_lut_job *j, uint16_t current_generation)
             j->cache->staging[pos / 2] = u16(table + pos);
         }
         j->bytes += n;
-        if (j->bytes == TABLE_BYTES) j->state = COMMIT;
+        if (j->bytes == j->table_bytes) j->state = COMMIT;
         break;
     }
     case COMMIT: {
@@ -257,6 +258,7 @@ int ep5_lut_job_step(struct ep5_lut_job *j, uint16_t current_generation)
         j->cache->active = j->cache->staging; j->cache->staging = old;
         j->result.table = j->cache->active; j->result.amount_q8 = j->amount;
         j->result.number = j->number; j->result.look_crc = j->expected_crc;
+        j->result.values = j->table_bytes / 2;
         j->status = EP5_LUT_JOB_APPLY; j->state = TERMINAL;
         break;
     }
@@ -269,7 +271,7 @@ int ep5_lut_job_result(const struct ep5_lut_job *j, uint16_t generation,
                        struct ep5_look_selection *out)
 {
     if (!out) return EP5_LUT_JOB_ERROR;
-    out->table = 0; out->amount_q8 = out->number = 0; out->look_crc = 0;
+    *out = (struct ep5_look_selection){0};
     if (!j) return EP5_LUT_JOB_ERROR;
     if (j->state == CLEANUP || j->status == EP5_LUT_JOB_BUSY) return EP5_LUT_JOB_BUSY;
     if (generation != j->generation) return EP5_LUT_JOB_CANCELLED;

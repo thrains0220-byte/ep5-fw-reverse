@@ -29,7 +29,8 @@ int ep5_photo_render_pinned(const struct ep5_look_selection *look,
                             int (*progress)(void *, uint32_t, uint32_t), void *context)
 {
     struct ep5_film_fx_settings fx;
-    if (!look || !look->table || !style || !ep5_image_valid(image) || encoding != EP5_BT601_FULL_YUYV ||
+    if (!look || !look->table || (look->values != EP5_LUT_VALUES && look->values != EP5_LUT33_VALUES) ||
+        !style || !ep5_image_valid(image) || !ep5_film_layout(encoding) ||
         !look->amount_q8 || look->amount_q8 > 256 || look->amount_q8 != style->choice.amount_q8 ||
         look->number != style->choice.number || look->look_crc != style->choice.look_crc)
         return EP5_PHOTO_INVALID;
@@ -51,14 +52,14 @@ int ep5_photo_render_pinned(const struct ep5_look_selection *look,
     const uint16_t *table = look->table;
     if (wheel_applies(style)) {
         if (!workspace || !workspace->wheel_table || workspace->wheel_table == table ||
-            workspace->wheel_words < EP5_LUT_VALUES ||
-            !ep5_wheel_bake(&style->wheel->values, table, EP5_LUT_VALUES,
-                            workspace->wheel_table, workspace->wheel_words, 0, EP5_WHEEL_NODES))
+            workspace->wheel_words < look->values ||
+            !ep5_wheel_bake(&style->wheel->values, table, look->values,
+                            workspace->wheel_table, workspace->wheel_words, 0, look->values / 3))
             return EP5_PHOTO_STOCK;
         table = workspace->wheel_table;
     }
     struct photo_progress rows = {progress, context, 0, image->height * (use_fx ? 2u : 1u)};
-    int result = ep5_film_apply(image, table, EP5_LUT_VALUES, encoding, look->amount_q8,
+    int result = ep5_film_apply(image, table, look->values, encoding, look->amount_q8,
                                 progress ? report_rows : NULL, &rows);
     if (result != 0) return result;
     if (use_fx) {
@@ -78,7 +79,7 @@ int ep5_photo_render(struct ep5_lut_preload *loader, uint32_t shot,
 {
     struct ep5_look_selection look;
     if (!loader || !style || !shot || !ep5_image_valid(image) ||
-        encoding != EP5_BT601_FULL_YUYV || style->choice.amount_q8 > 256)
+        !ep5_film_layout(encoding) || style->choice.amount_q8 > 256)
         return EP5_PHOTO_INVALID;
     if (!style->choice.amount_q8 ||
         !ep5_lut_preload_acquire(loader, style->medium, shot, &style->choice, &look))
