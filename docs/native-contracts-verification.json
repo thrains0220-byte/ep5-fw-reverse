@@ -434,6 +434,191 @@
       ]
     }
   },
+  "rec_sequences": {
+    "isp-neutral-sequence": {
+      "first_token": 2712389429,
+      "second_token": 4275881781,
+      "stale_received": 2712389429,
+      "work_records": [
+        1616861160,
+        1616861244
+      ],
+      "rec_reads": 4,
+      "rec_sends": 2,
+      "retry_timeout": 1000,
+      "wait_status": 0,
+      "wait_confirmed": true,
+      "reply_calls": 2,
+      "packet": 1616856336,
+      "reused_buffer": 301989888,
+      "second_status": 0,
+      "codec_calls": 2,
+      "release_calls": 2,
+      "buffer_after_release": 0
+    },
+    "isp-neutral-sequence-error": {
+      "first_token": 2712389429,
+      "second_token": 4275881781,
+      "stale_received": 2712389429,
+      "work_records": [
+        1616861160,
+        1616861244
+      ],
+      "rec_reads": 4,
+      "rec_sends": 2,
+      "retry_timeout": 1000,
+      "wait_status": 0,
+      "wait_confirmed": true,
+      "reply_calls": 2,
+      "packet": 1616856336,
+      "reused_buffer": 301989888,
+      "second_status": 39432,
+      "codec_calls": 1,
+      "release_calls": 2,
+      "buffer_after_release": 0
+    },
+    "isp-neutral-sequence-mismatch": {
+      "first_token": 2712389429,
+      "second_token": 4275881781,
+      "stale_received": 2712389429,
+      "work_records": [
+        1616861160,
+        1616861244
+      ],
+      "rec_reads": 4,
+      "rec_sends": 2,
+      "retry_timeout": 1000,
+      "wait_status": 0,
+      "wait_confirmed": true,
+      "reply_calls": 2,
+      "packet": 1616856336,
+      "reused_buffer": 301989888,
+      "second_status": 39430,
+      "codec_calls": 1,
+      "release_calls": 2,
+      "buffer_after_release": 0
+    },
+    "isp-neutral-sequence-timeout": {
+      "first_token": 2712389429,
+      "second_token": 4275881781,
+      "stale_received": 2712389429,
+      "work_records": [
+        1616861160,
+        1616861244
+      ],
+      "rec_reads": 4,
+      "rec_sends": 2,
+      "retry_timeout": 1000,
+      "wait_status": -2,
+      "wait_confirmed": false,
+      "reply_calls": 2,
+      "packet": 1616856336,
+      "reused_buffer": 301989888,
+      "second_status": 0,
+      "codec_calls": 1,
+      "release_calls": 2,
+      "buffer_after_release": 0
+    },
+    "isp-neutral-sequence-stale-budget": {
+      "first_token": 2712389429,
+      "second_token": 4275881781,
+      "stale_received": 2712389429,
+      "work_records": [
+        1616861160,
+        1616861244
+      ],
+      "rec_reads": 4,
+      "rec_sends": 2,
+      "retry_timeout": 1000,
+      "wait_status": 0,
+      "wait_confirmed": false,
+      "reply_calls": 2,
+      "packet": 1616856336,
+      "reused_buffer": 301989888,
+      "second_status": 0,
+      "codec_calls": 1,
+      "release_calls": 2,
+      "buffer_after_release": 0
+    },
+    "isp-neutral-sequence-short-reply": {
+      "first_token": 2712389429,
+      "second_token": 4275881781,
+      "stale_received": 2712389429,
+      "work_records": [
+        1616861160,
+        1616861244
+      ],
+      "rec_reads": 4,
+      "rec_sends": 2,
+      "retry_timeout": 1000,
+      "wait_status": 0,
+      "wait_confirmed": true,
+      "reply_calls": 2,
+      "packet": 1616856336,
+      "reused_buffer": 301989888,
+      "second_status": 0,
+      "codec_calls": 2,
+      "release_calls": 2,
+      "buffer_after_release": 0
+    }
+  },
+  "rec_flow": {
+    "rec-flow-success": {
+      "art_status": 0,
+      "preview_calls": 1,
+      "main_image_calls": 1,
+      "release_calls": 1,
+      "buffer_after_release": 0,
+      "file_notifications": 1,
+      "file_context_status": 0,
+      "reaches_file_writer": true,
+      "file_buffer_releases": 0,
+      "file_errors": 0
+    },
+    "rec-flow-stock-error": {
+      "art_status": 39432,
+      "preview_calls": 0,
+      "main_image_calls": 1,
+      "release_calls": 1,
+      "buffer_after_release": 0,
+      "file_notifications": 1,
+      "file_context_status": 0,
+      "reaches_file_writer": true,
+      "file_buffer_releases": 0,
+      "file_errors": 0
+    },
+    "rec-flow-guarded-error": {
+      "art_status": 39432,
+      "preview_calls": 0,
+      "main_image_calls": 0,
+      "release_calls": 1,
+      "buffer_after_release": 0,
+      "file_notifications": 1,
+      "file_context_status": 39432,
+      "reaches_file_writer": false,
+      "file_buffer_releases": 2,
+      "file_errors": 1
+    }
+  },
+  "art_cache": {
+    "entry": 2118175506,
+    "control_register": 32880,
+    "control_writes": [
+      1,
+      33,
+      35
+    ],
+    "busy_reads": 3,
+    "purge_bases": [
+      681574400,
+      682098688
+    ],
+    "words_read": [
+      512,
+      512
+    ],
+    "irq_mask_and_call_frame_restored": true
+  },
   "physical_camera_test": false,
   "models": [
     "logging/trace/error sinks return with native frames",
@@ -446,6 +631,14 @@
     "neutral finish cases execute an assembled MN103 test-only second callback which validates the recorded image address and returns the status to the stock worker",
     "after the matched ISP reply, the stock ART dispatcher selects the active worker; other task groups are idle in the fixture",
     "the neutral finish cases execute the stock REC send and receive tail on a separate stack; a modeled queue transports the original request and reply bytes",
+    "REC sequence fixtures substitute only the request tag at the stock send call, retain an actually emitted stock ART reply, and deliver it first to the next REC wait",
+    "the stock REC tail returns the original send status even on the stale reply; the shared capture code runs a bounded loop through the stock receive wrapper",
+    "queue lookup and critical section entry are modeled; native ring dequeue, copy and return run for queued items including a wrapped length prefix and an 11-byte completion. The probe observes the copy length before wrapper normalization",
+    "receive expiry or a queue of stale items releases the LUT, bars a new capture until the matched terminal reply, and never claims or encodes a late frame",
+    "two-shot cases execute the stock release helper and model the pool release and subsequent reuse of the same address",
+    "REC continuation cases execute the original post-ART instructions; preview, main image generation and file queue transport are modeled at their entry points",
+    "the guarded terminal-error fixture sets the REC return register and file context status, enters the native post-image block, and executes the stock release and file task status checks",
+    "the original ART cache helper runs with simulated cache control and purge windows; the instruction sequence, interrupt mask, register frame and read addresses are recorded, without simulating DMA or actual eviction",
     "after a successful finish test reply, the fixture directly invokes the stock JPEG request constructor with the same packet still in memory; task dispatch is not modeled",
     "completion lookup executes the original slot clear, including the byte-fill routine at 0x7e10652b",
     "ART reply sink captures arguments without sending a queue message",
@@ -461,14 +654,34 @@
     "camera installation/recovery"
   ],
   "dependencies_sha256": {
-    "tools/ep5_contract_probe.c": "f08f095483fd89bf8718f0a4159b47c68cbbc02749b96c398a5686d7ab3192c6",
-    "tools/native_contracts.py": "7c7d0224397f8672cdad71a43ba44d6315e192407174dbf5af3f2c8440c34cc5",
+    "tools/ep5_contract_probe.c": "d776da53af2e043f669292949439d36ea97e928deb240940ea3721daf1bca925",
+    "tools/native_contracts.py": "f43871f334dc285baaed92854c9b04ea612db07e9068507a184ceca49de4badf",
     "tools/native_probe.py": "ad4ef7aa36546e6d74dc502fbe82c3978cef4ef353a7c3ba547a8b37747ef20b",
     "tools/check_mn103_lut.py": "e26f1822f461aa91f8fb8384d1c66bff78f6dd218e497e9c9bda1587f8144a9b",
     "tests/fixtures/ep5_art_neutral_finish.S": "c7cb99dc05c001ceb96d13850823868f7c99dcbf62fad2ae713b70711f5f4a57",
     "build/native-contracts/art-neutral-finish.bin": "9289b1d8f83cd18b9a76ce90b35eb70d7985a2a1082ad3bb72dfba58f2500ff5",
     "build/native-contracts/cpu.c": "3efb4c18efacf95d48e3c649c75decc98f54b64865ec800d6baf1c0a7304cf65",
     "build/native-contracts/isa.inc": "329df9cf0cf91188b067191a64c05ba4398b6d65653821eb680d8b84554fae28",
-    "build/native-contracts/ep5-contract-probe": "bebecd94a64f56c626ce2a9f6f10d76de253ec08a4f280ac893e417580b0d8ce"
+    "build/native-contracts/ep5-contract-probe": "76aa0499e49748cf5efe08e705897611e4ce2003b42385d75133d71bf220bab1",
+    "firmware/film_shot.c": "dd68fd55ba0d444a2deb4edeab3ff56b494c0cc764407f63ccb2a2e67010901f",
+    "firmware/film_photo.c": "2abdf07ccc4a05771f5661e79740138cdfefccd62df3231cc0d763e7af7ff408",
+    "firmware/film.c": "9b4dcec5f123c52da86809b0f75f5ea8e4e0991e4c09801bf671dcfdb4fc2ffd",
+    "firmware/film_fx.c": "e00c2770cf6afed47f7a625fa66ea98eeba9779d8ab3419a2d971ba155e55ff7",
+    "firmware/film_fx_preset.c": "3861a83d00b36262c33f657930dc0fb294ab700f8700d042ccf829084fe5ec26",
+    "firmware/lut.c": "89a76147ef7d7239c60e8511cf80708a5cb9b34f92e42e747bf7bc955c76568f",
+    "firmware/lut_preload.c": "23ab2f112638ad321f6d915b01296ffd52e5c7f4298d9b283d3f9af8912e0366",
+    "firmware/lut_job.c": "dac921d7e392515392a3c209acc14182e3b75b16adaf1896f655ebcf519cda53",
+    "firmware/look_store.c": "b693ba1580499479685a143e4d01014d63e894cc94392e7d63b7881228289dca",
+    "firmware/lut_wheel.c": "93893b6f186b20d922832fc5f4581d04eb3935e53906aba0162c557642a8c4ac",
+    "firmware/film_shot.h": "b6da8bbf24afb7d3de714359de785e8ddd5ce3f55669bdc0611b3789f76dcda4",
+    "firmware/film_photo.h": "9b6132f6f66abf833150e40436eb43d26e5f0ad6d5699dbba170856db5b9badd",
+    "firmware/film.h": "843136b1470921d671ed14f4b338fae939d945e713f87dc8c77243857e76b653",
+    "firmware/film_fx.h": "e8f5a3a0a6a442033c93aee9abe26e4c4edc1b93c67252439a90bba051371e24",
+    "firmware/film_fx_preset.h": "3e302d603751dbcd705383dc7ac904a47c49b7a98107cbc12b66d239bcf2bd1f",
+    "firmware/lut.h": "00106b1937c7428c7850690d9cffd89b5153d208c199f113437e35012517a8f5",
+    "firmware/lut_preload.h": "64de458cf93254be697b4f9d2a100cfe496fba99b78332b3b7ce3449cb8fac12",
+    "firmware/lut_job.h": "32397c11c303b8b832a50dd4073fa80d4cdf3097a8ce23227797346fe629fdbf",
+    "firmware/look_store.h": "dac493952c62026162fc8381dc36b2d6adb9dbeabd158161d2d5de46219e97d7",
+    "firmware/lut_wheel.h": "42f6a250b53d094737abcb4011209997eacf1f2b5ab0f272aaf9733a86abe623"
   }
 }

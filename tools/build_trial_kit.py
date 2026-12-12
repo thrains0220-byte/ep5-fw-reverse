@@ -40,6 +40,27 @@ def write_archive(path, firmware, digest, note):
             raise ValueError(f"ZIP read-back differs: {path.name}")
 
 
+def write_recovery_archive(path, stock, install):
+    recovery = (
+        "Olympus PEN E-P5 1.8 — 原厂恢复包（没有柔彩）\n"
+        f"{CARD_FILE}，{SIZE:,} 字节，SHA-256：{STOCK_SHA256}\n"
+        "此包会恢复原厂 1.8，不能恢复以前安装的第三方改动或个人设置。\n"
+        "只在机身仍可进入 SD 更新入口时使用。请用另一张备份卡，勿与候选包混放。\n\n"
+    )
+    write_archive(path, stock, STOCK_SHA256, recovery + install)
+
+
+def publish_staged_folder(stage, dest):
+    """Publish a new kit only after its archives have passed read-back."""
+    with ExitStack() as rollback:
+        dest.mkdir()
+        rollback.callback(dest.rmdir)
+        for item in stage.iterdir():
+            path = item.rename(dest / item.name)
+            rollback.callback(path.unlink)
+        rollback.pop_all()
+
+
 def build_kit(source, dest):
     if dest.exists():
         raise FileExistsError(f"Output already exists: {dest}")
@@ -48,26 +69,13 @@ def build_kit(source, dest):
     check_stock(stock)
     candidate = build_film(stock, revision=2)
     install = (ROOT / "docs/SD_TRIAL.txt").read_text(encoding="utf-8")
-    recovery = (
-        "Olympus PEN E-P5 1.8 — 原厂恢复包（没有柔彩）\n"
-        f"{CARD_FILE}，{SIZE:,} 字节，SHA-256：{STOCK_SHA256}\n"
-        "此包会恢复原厂 1.8，不能恢复以前安装的第三方改动或个人设置。\n"
-        "只在机身仍可进入 SD 更新入口时使用。请用另一张备份卡，勿与候选包混放。\n\n"
-    )
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         stage = Path(tmp)
         write_archive(stage / CANDIDATE_ZIP, candidate, CANDIDATE_SHA256[2],
                       package_note(2, CANDIDATE_SHA256[2]) + "\n" + install)
-        write_archive(stage / STOCK_ZIP, stock, STOCK_SHA256, recovery + install)
-        # Only publish after both archives have been verified. Never replace a kit.
-        with ExitStack() as rollback:
-            dest.mkdir()
-            rollback.callback(dest.rmdir)
-            for name in (CANDIDATE_ZIP, STOCK_ZIP):
-                (stage / name).rename(dest / name)
-                rollback.callback((dest / name).unlink)
-            rollback.pop_all()
+        write_recovery_archive(stage / STOCK_ZIP, stock, install)
+        publish_staged_folder(stage, dest)
 
 
 def main():

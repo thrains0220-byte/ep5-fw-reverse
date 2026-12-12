@@ -19,6 +19,7 @@ BASE, CAVE, END, HOOK = 0x7e101020, 0x7e128010, 0x7e130000, 0x7e3ed8d1
 WAIT_HOOK = 0x7e3ed850
 RELEASE_HOOK = 0x7e3f2476
 PARAM_HOOK = 0x7e3ed835
+LIST_HOOK = 0x7e40b4e1
 
 
 def build_payload(image, out, *, model_preload=False):
@@ -39,6 +40,9 @@ def build_payload(image, out, *, model_preload=False):
     param_old = bytes.fromhex('dd 62 f2 00 00 a0 14')
     if data[PARAM_HOOK - BASE:PARAM_HOOK - BASE + 7] != param_old:
         raise ValueError('native ART send call bytes differ')
+    list_old = bytes.fromhex('cd ab 09 b0 10')
+    if data[LIST_HOOK - BASE:LIST_HOOK - BASE + 5] != list_old:
+        raise ValueError('native ART list setup call bytes differ')
     out = Path(out)
     out.mkdir(parents=True, exist_ok=False)
     elf, binary = out / 'film.elf', out / 'film.bin'
@@ -47,7 +51,7 @@ def build_payload(image, out, *, model_preload=False):
              '-ffunction-sections', '-fdata-sections', '-Wall', '-Wextra', '-Werror',
              '-nostdlib', '-Wl,--gc-sections']
     sources = [ROOT / 'firmware' / n for n in
-               ('ep5_art_entry.S', 'ep5_art_entry.c', 'film.c', 'lut.c', 'look_store.c',
+               ('ep5_art_entry.S', 'ep5_art_entry.c', 'ep5_art_finish.S', 'film.c', 'lut.c', 'look_store.c',
                 'lut_menu.c', 'lut_menu_index.c', 'lut_menu_adapter.c', 'lut_job.c')]
     if model_preload:
         flags += ['-DEP5_MODEL_PRELOAD', '-Wl,--undefined=_ep5_model_worker']
@@ -98,6 +102,8 @@ def build_payload(image, out, *, model_preload=False):
                   param_entry_offset=symbols['_ep5_param_entry'] - CAVE,
                   param_call_offset=symbols['_ep5_param_call'] - CAVE,
                   codec_call_offset=symbols['_ep5_codec_call'] - CAVE,
+                  art_list_entry_offset=symbols['_ep5_art_list_entry'] - CAVE,
+                  art_neutral_finish_offset=symbols['_ep5_art_neutral_finish'] - CAVE,
                   file_open_offset=symbols['_ep5_file_open'] - CAVE,
                   file_read_offset=symbols['_ep5_file_read'] - CAVE,
                   file_close_offset=symbols['_ep5_file_close'] - CAVE,
@@ -114,6 +120,9 @@ def build_payload(image, out, *, model_preload=False):
                   param_patch=dict(cpu_address=hex(PARAM_HOOK), image_offset=PARAM_HOOK - BASE,
                                    old=param_old.hex(' '), new=(b'\xdc' + struct.pack('<I', (symbols['_ep5_param_entry'] - PARAM_HOOK) & 0xffffffff) + b'\xcb\xcb').hex(' ')),
                   scope='Model-only cave layout and ABI candidate; no firmware container output.',
+                  list_patch=dict(cpu_address=hex(LIST_HOOK), image_offset=LIST_HOOK - BASE,
+                                  old=list_old.hex(' '), new=(b'\xdc' + struct.pack('<I',
+                                  (symbols['_ep5_art_list_entry'] - LIST_HOOK) & 0xffffffff)).hex(' ')),
                   source_sha256={str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths})
     (out / 'manifest.json').write_text(json.dumps(report, indent=2) + '\n')
     if model_preload:
@@ -360,14 +369,16 @@ def validate_look_runtime(image, *, model_preload=False):
                      ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
     table = warm_negative()
     look_id = 'a' * 64
-    crc = zlib.crc32(table)
+    table33 = b''.join(struct.pack('<3H', round((32 - b) * 65535 / 32),
+                                   round(g * 65535 / 32), round(r * 65535 / 32))
+                       for b in range(33) for g in range(33) for r in range(33))
     lut_file = pack_lut(1, table)
 
-    def card(amount=256, slot='pin-hole-i', lut_bytes=None, index_bytes=None):
+    def card(amount=256, slot='pin-hole-i', lut_bytes=None, index_bytes=None, source=table):
         project = Project('runtime', (Binding(slot, look_id, '试验', amount),))
-        index = pack_index(project, {look_id: 1}, {look_id: crc})
+        index = pack_index(project, {look_id: 1}, {look_id: zlib.crc32(source)})
         return index_bytes if index_bytes is not None else index, \
-            lut_bytes if lut_bytes is not None else lut_file
+            lut_bytes if lut_bytes is not None else pack_lut(1, source)
 
     def corrupt_crc(data):
         b = bytearray(data)
@@ -376,6 +387,9 @@ def validate_look_runtime(image, *, model_preload=False):
 
     specs = [
         ('apply', dict(amount=256), True, True, 1),
+        ('apply_33', dict(source=table33), True, True, 1),
+        ('large_cache_17', {}, True, True, 1),
+        ('small_cache_33', dict(source=table33), True, True, 1),
         ('half', dict(amount=128), True, True, 1),
         ('missing_card', dict(amount=256), False, False, 1),
         ('missing_lut', dict(amount=256), True, False, 1),
@@ -403,6 +417,8 @@ def validate_look_runtime(image, *, model_preload=False):
             replacement[offset + 4:offset + 6] = table[offset:offset + 2]
         specs = [
             ('preload_apply', {}, True, True, 1),
+            ('preload_apply_33', dict(source=table33), True, True, 1),
+            ('preload_small_cache_33', dict(source=table33), True, True, 1),
             ('preload_imported', dict(amount=128), True, True, 1),
             ('preload_reload', dict(amount=128), True, True, 1),
             ('preload_index_bad_crc', dict(index_bytes=bytes(bad_index)), True, True, 1),
@@ -442,7 +458,9 @@ def validate_look_runtime(image, *, model_preload=False):
                      reply_packet=0x605f4510, completion_ctx=0x11000000, repeats=1,
                      picture_mode=105, variant=1, completion_address=0x12000010)
             record = struct.pack('<7I4H9I', s['tag'], s['enabled'], s['start'], s['size'],
-                                 s['encoding'], s['amount'], 0, s['width'], s['height'],
+                                 s['encoding'], s['amount'],
+                                 33 if name in ('apply_33', 'large_cache_17', 'preload_apply_33') else 0,
+                                 s['width'], s['height'],
                                  s['area_w'], s['area_h'], s['mode'], s['address'], s['received'],
                                  s['reply_error'], s['reply_token'], s['reply_packet'],
                                  s['completion_ctx'], s['repeats'], s['completion_address'])
@@ -451,10 +469,10 @@ def validate_look_runtime(image, *, model_preload=False):
             (directory / 'config').write_bytes(record)
             original = bytearray([0xa5] * 16 + [100, 128, 160, 128] * 40 + [0xa5] * 16)
             (directory / 'pixels').write_bytes(original)
-            expect_apply = name in ('apply', 'half', 'menu_half', 'menu_closed')
+            expect_apply = name in ('apply', 'half', 'menu_half', 'menu_closed', 'apply_33', 'large_cache_17')
             if model_preload:
                 expect_apply = name in ('preload_apply', 'preload_removed_while_pinned',
-                                        'preload_imported', 'preload_reload')
+                                        'preload_imported', 'preload_reload', 'preload_apply_33')
             if model_preload or name in ('menu_half', 'menu_closed'):
                 amount = 128
             expected = bytearray(original)
@@ -462,9 +480,10 @@ def validate_look_runtime(image, *, model_preload=False):
                 array = (ctypes.c_uint8 * len(expected)).from_buffer(expected)
                 pointer = ctypes.cast(ctypes.byref(array, 16), bytep)
                 view = Image(pointer, 160, 4, 20, 8)
-                tbl = (ctypes.c_uint16 * 14739).from_buffer_copy(
-                    replacement if name == 'preload_reload' else table)
-                if host(ctypes.byref(view), tbl, 14739, 1, amount, None, None):
+                reference = replacement if name == 'preload_reload' else kw.get('source', table)
+                values = len(reference) // 2
+                tbl = (ctypes.c_uint16 * values).from_buffer_copy(reference)
+                if host(ctypes.byref(view), tbl, values, 1, amount, None, None):
                     raise AssertionError('host reference failed')
             command = [runner, image, module / 'film.bin', directory / 'config',
                                          directory / 'pixels', directory / 'output',
@@ -493,7 +512,7 @@ def validate_look_runtime(image, *, model_preload=False):
             if model_preload:
                 status = (1 if name in ('preload_late', 'preload_removed_during_read') else
                           4 if name in ('preload_bad_crc', 'preload_missing_card',
-                                        'preload_index_bad_crc') else 2)
+                                        'preload_index_bad_crc', 'preload_small_cache_33') else 2)
                 if (native['initial_preload_status'] != status or native['release_calls'] != 1 or
                     native['codec_calls'] != (0 if name == 'preload_cancel' else 1)):
                     raise AssertionError(f'preload lifecycle mismatch: {name}')
@@ -511,7 +530,7 @@ def validate_look_runtime(image, *, model_preload=False):
                 scope='Stock ART send/receive/JPEG/release fragments execute four cave veneers and the SD look loader; file service and ART pool are modeled backends fed with real desktop pack bytes.',
                 models=['file selector picks direct or message backend',
                         'direct open/read/close and service 0x22 messages serve a synthetic two-file card',
-                        'ART pool alloc/free backends hand out one contiguous 58956-byte block',
+                        'ART pool model offers two 29478-byte or two 215622-byte tables per declared cache budget',
                         'stock send internals are modeled sinks returning the success path',
                         'JPEG sink records arguments and returns 0x1234; no ISP or encoder'],
                 not_tested=['real SD mount/FAT', 'real boot/cave residency', 'cache/DMA visibility',

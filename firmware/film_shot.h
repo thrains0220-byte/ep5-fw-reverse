@@ -21,7 +21,10 @@ int ep5_shot_prepare(struct ep5_shot_recipe *recipe, const struct ep5_camera_cho
 
 /* Capture task. Supply a fresh, serialized UI snapshot at shutter time.
  * recipe and current may belong to different revisions: this is an ordinary
- * stock fallback and must not use the old table or wheel. No file access. */
+ * stock fallback and must not use the old table or wheel. No file access.
+ * This is a stateless rendering operation. Repeating it on the same pixels
+ * applies the look again. Capture/encoder notifications must use the sequence
+ * API below, which consumes each producer token before submitting its frame. */
 int ep5_shot_develop(struct ep5_lut_preload *loader, uint32_t shot,
                      const struct ep5_shot_recipe *recipe, const struct ep5_camera_choice *current,
                      const struct ep5_image *image, unsigned encoding,

@@ -56,11 +56,26 @@ def _fit_label(text: str) -> str:
 def build_look_firmware(stock: bytes, look: NativeLook, *, label_zh: str | None = None,
                         label_zht: str | None = None) -> bytes:
     """Patch the Pin Hole I chroma curves to `look`, keeping movie/CMIO stock."""
-    check_stock(stock)
     cb = build_table(axis_knots(look.scale, look.cb_shift))
     cr = build_table(axis_knots(look.scale, look.cr_shift))
+    return build_curve_firmware(stock, cb, cr, label_zh=label_zh or look.name_zh,
+                                label_zht=label_zht or label_zh or look.name_zh)
+
+
+def build_curve_firmware(stock: bytes, cb: bytes, cr: bytes, *,
+                         label_zh: str, label_zht: str) -> bytes:
+    """Build a single-slot image using the existing five-knot native table layout."""
+    check_stock(stock)
+    for axis in (cb, cr):
+        if not isinstance(axis, bytes) or len(axis) != 49:
+            raise ValueError("expected a 49-byte native chroma table")
+        knots = [axis[i] for i in (19, 20, 21, 22, 23)]
+        if axis != build_table(knots):
+            raise ValueError("unexpected native chroma table layout")
     # The factory pair is two identical 49-byte axes; the new pair is cb then cr.
-    edits = [(0x7e438bb0 - CPU_BASE, _IDENTITY * 2, cb + cr)]
+    edits = []
+    if cb + cr != _IDENTITY * 2:
+        edits.append((0x7e438bb0 - CPU_BASE, _IDENTITY * 2, cb + cr))
     # Movie mode 82 reroute + shared CMIO copies: identical to verified RC2.
     for address, old, new in (
         (0x7e478ec4, 0x7e22a12f, 0x7e22a01f),
@@ -71,8 +86,8 @@ def build_look_firmware(stock: bytes, look: NativeLook, *, label_zh: str | None 
     ):
         edits.append((address - CPU_BASE, struct.pack("<I", old), struct.pack("<I", new)))
     # ART menu label: equal-length UTF-16 replacement of the Pin Hole name.
-    zh = _fit_label(label_zh or look.name_zh)
-    zht = _fit_label(label_zht or label_zh or look.name_zh)
+    zh = _fit_label(label_zh)
+    zht = _fit_label(label_zht)
     language_edits = []
     for offset, prefix, old, new in (
         (0x2ce202, "", "针孔相机效果", zh),

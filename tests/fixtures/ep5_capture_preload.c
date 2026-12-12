@@ -17,6 +17,7 @@ struct model_state {
 #define TABLES ((uint16_t *)(uintptr_t)0x12010000u)
 
 extern struct ep5_lut_menu ep5_lut_menu;
+extern const volatile uint32_t ep5_control[7];
 extern void *look_open(void *context, const char *path);
 extern int32_t look_read(void *context, void *file, uint8_t *destination, uint32_t count);
 extern int look_close(void *context, void *file);
@@ -71,6 +72,11 @@ int ep5_model_acquire(const struct ep5_lut_menu_capture *choice,
     const uint32_t shot = ++MODEL->last_shot;
     if (!ep5_lut_preload_acquire(&MODEL->loader, MODEL->medium, shot, choice, selection))
         return 0;
+    if (selection->table != MODEL->loader.cache.active ||
+        selection->values > MODEL->loader.cache.capacity_bytes / sizeof(*selection->table)) {
+        (void)ep5_lut_preload_release(&MODEL->loader, shot);
+        return 0;
+    }
     MODEL->shot = shot;
     return 1;
 }
@@ -90,8 +96,10 @@ int ep5_model_worker(unsigned operation)
         if (!MODEL->initialized) {
             const struct ep5_lut_preload_io io = {MODEL, open_mounted, read_file, close_file};
             const struct ep5_lut_preload_sync sync = {MODEL, lock, unlock};
-            if (!ep5_lut_preload_init(&MODEL->loader, &io, &sync, TABLES, TABLES + EP5_LUT_VALUES,
-                                      2u * EP5_LUT_VALUES))
+            unsigned side = ep5_control[6];
+            unsigned bytes = ep5_table_bytes(side ? side : 17);
+            if (!bytes || !ep5_lut_preload_init(&MODEL->loader, &io, &sync, TABLES,
+                                                TABLES + bytes / sizeof(*TABLES), bytes))
                 return 0;
             MODEL->initialized = 1;
             MODEL->medium = 1;

@@ -1,0 +1,72 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Minimal native-hook owner and card-core bootstrap. Without a valid core,
+ * every imaging hook preserves the original firmware path. */
+#include "bootstrap.h"
+extern void *ep5_file_open(const char *,const char *);
+extern int32_t ep5_file_read(void *,uint32_t,uint32_t,void *);
+extern int32_t ep5_file_close(void *);
+extern int32_t ep5_file_tell(void *);
+extern int32_t ep5_file_seek(void *,int32_t,uint32_t);
+extern int ep5_pool_alloc(uint32_t,void **);
+extern void ep5_pool_free(void *);
+extern uint32_t ep5_irq_lock(void);
+extern void ep5_irq_unlock(uint32_t);
+extern void ep5_instruction_sync(void),ep5_data_sync(void),ep5_art_neutral_finish(void);
+extern int32_t ep5_rec_receive(uint8_t [16]);
+extern int32_t ep5_rec_yield(void);
+static struct ep5_bootstrap bootstrap;
+static uint32_t initialized,retry_ticks;
+
+static int exec_sync(void *ctx,uint8_t *destination,size_t bytes,uint32_t base)
+{
+    (void)ctx;
+    if(*(volatile const uint32_t *)(uintptr_t)0x8050u || !bytes ||
+       base<EP5_RUNTIME_BASE||base>=EP5_ARENA_LIMIT||bytes>EP5_ARENA_LIMIT-base||
+       (uintptr_t)destination!=(uintptr_t)(base+0x40000000u))return 0;
+    /* Execute the original locally masked maintenance sequence. The model
+     * verifies these requests and readback, not physical cache behavior. */
+    ep5_instruction_sync();
+    volatile const uint8_t *execution=(const uint8_t *)(uintptr_t)base;
+    volatile const uint8_t *written=destination;
+    for(size_t i=0;i<bytes;++i)if(execution[i]!=written[i])return 0;
+    return 1;
+}
+static const struct ep5_boot_api api={sizeof api,EP5_BOOT_ABI,EP5_PROFILE_E108_18,
+    ep5_file_open,ep5_file_read,ep5_file_close,ep5_file_tell,ep5_file_seek,
+    ep5_pool_alloc,ep5_pool_free,ep5_irq_lock,ep5_irq_unlock,exec_sync,
+    ep5_data_sync,ep5_rec_receive,ep5_rec_yield,ep5_art_neutral_finish};
+static const struct ep5_native_ops *enter(void *ctx,uint32_t entry,const struct ep5_boot_api *platform)
+{(void)ctx;return ((ep5_core_start_fn)(uintptr_t)entry)(platform);}
+void ep5_core_file_tick(void)
+{
+    if(*(volatile const uint32_t *)(uintptr_t)0x8050u)return;
+    if(!initialized) {
+        const struct ep5_bootstrap_platform p={&api,
+            (uint8_t *)(uintptr_t)(EP5_RUNTIME_BASE+0x40000000u),EP5_RUNTIME_LIMIT-EP5_RUNTIME_BASE,
+            EP5_RUNTIME_BASE,0,enter};
+        if(ep5_bootstrap_init(&bootstrap,&p))return;
+        initialized=1;
+    }
+    const struct ep5_native_ops *ops=bootstrap.ops;
+    if(ops){ops->file_tick();return;}
+    if(bootstrap.phase==EP5_CORE_BAD && ++retry_ticks==256) {
+        retry_ticks=0;(void)ep5_bootstrap_retry(&bootstrap);
+    }
+    (void)ep5_bootstrap_tick(&bootstrap);
+}
+void ep5_core_before_send(uint8_t *packet,const uint8_t *context,uint8_t *request,const uint8_t *frame)
+{const struct ep5_native_ops *o=bootstrap.ops;if(o)o->before_send(packet,context,request,frame);}
+uint32_t ep5_core_sent(uint32_t status)
+{const struct ep5_native_ops *o=bootstrap.ops;return o?o->sent(status):status;}
+int32_t ep5_core_wait(const uint8_t *context,uint8_t *reply)
+{const struct ep5_native_ops *o=bootstrap.ops;return o?o->wait(context,reply):EP5_NATIVE_WAIT_PASSTHROUGH;}
+uint32_t ep5_core_before_jpeg(const uint8_t *request,const uint8_t *context)
+{const struct ep5_native_ops *o=bootstrap.ops;return o?o->before_jpeg(request,context):0;}
+uint32_t ep5_core_before_release(void)
+{const struct ep5_native_ops *o=bootstrap.ops;return o?o->before_release():0;}
+void ep5_core_released(void)
+{const struct ep5_native_ops *o=bootstrap.ops;if(o)o->released();}
+void ep5_core_list(uint8_t *body)
+{const struct ep5_native_ops *o=bootstrap.ops;if(o)o->list(body);}
+uint32_t ep5_core_caller_status(uint8_t *context,uint32_t status)
+{const struct ep5_native_ops *o=bootstrap.ops;return o?o->caller_status(context,status):0;}

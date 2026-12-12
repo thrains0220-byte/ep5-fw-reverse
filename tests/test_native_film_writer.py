@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from tools.native_probe import build_probe
+from tools.native_contracts import CAPTURE_SOURCES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,7 +24,7 @@ class NativeFilmWriterTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.directory = Path(tmp.name)
-        cls.runner = build_probe(ROOT / "tools/ep5_contract_probe.c", cls.directory)
+        cls.runner = build_probe(ROOT / "tools/ep5_contract_probe.c", cls.directory, CAPTURE_SOURCES)
         cls.original = STOCK.read_bytes()
         check_stock(cls.original)
         main = cls.directory / "stock.main"
@@ -45,6 +46,11 @@ class NativeFilmWriterTests(unittest.TestCase):
         for case in self.stock_cases:
             self.assertEqual(case["flags"], 0xa5a5a5a5)
             self.assertEqual(len(case["words"]), 34)
+
+    def test_default_selector_uses_boot_initialized_record(self):
+        self.assertEqual(self.stock_cases[0]["pointers"],
+                         [0x7e4380f8, 0x7e438108, 0x7e438118,
+                          0x7e438129, 0x7e438139, 0x7e438149])
 
     def test_finished_update_changes_both_axes_for_pinhole_i_alone(self):
         from external.oly_fw_analysis.tools import oly_container

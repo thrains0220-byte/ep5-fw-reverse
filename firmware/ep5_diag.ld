@@ -2,6 +2,8 @@
  * targets as ep5_art_entry.ld, but permits a bounded .bss for observation
  * records (8 x 128 B). Still no .data; state alias rules unchanged. */
 ENTRY(_ep5_art_entry)
+_ep5_native_effect_setup = 0x7e40be8c;
+_ep5_art_list_continue = 0x7e40b4e6;
 _ep5_native_codec = 0x7e3f4884;
 _ep5_native_continue = 0x7e3ed8d6;
 _ep5_native_wait = 0x7e3f7fa7;

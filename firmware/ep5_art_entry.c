@@ -11,6 +11,10 @@ extern volatile uint32_t ep5_ready[2];
 extern volatile uint32_t ep5_look_state[4];
 extern volatile struct ep5_lut_menu ep5_lut_menu_storage;
 
+/* The existing state has four words: pinned table, owner context (reused for
+ * producer geometry once ready), amount/grid, and owned pool allocation. */
+#define LOOK_GRID33_FLAG (1u << 16)
+
 extern void *ep5_file_open(const char *path, const char *mode);
 extern int32_t ep5_file_read(void *buffer, uint32_t size, uint32_t count, void *file);
 extern int32_t ep5_file_close(void *file);
@@ -79,8 +83,8 @@ LOOK_IO_LOCAL int look_close(void *context, void *file)
 
 static void look_release(void)
 {
-#ifdef EP5_MODEL_PRELOAD
     ep5_ready[0] = ep5_ready[1] = 0;
+#ifdef EP5_MODEL_PRELOAD
     if (ep5_look_state[0])
         ep5_model_release();
 #else
@@ -108,17 +112,14 @@ static void look_prepare(uint8_t *packet, const uint8_t *context)
 #else
     const uint8_t *settings;
     struct ep5_look_selection selection;
-#ifdef EP5_MODEL_PRELOAD
     /* A second send cannot free or replace a table while a shot owns it. */
     if (ep5_look_state[0])
         return;
-#else
-    look_release();
-#endif
     if (!context)
         return;
     settings = (const uint8_t *)(uintptr_t)read32(context + 84);
     if (!settings || read16(packet) != 1 || read16(packet + 2) != 3 ||
+        read16(packet + 4) != 0 ||
         packet[96] != 1 || packet[157] != 0 || read16(settings + 17442) != 0)
         return;
 #ifdef EP5_MODEL_PRELOAD
@@ -131,16 +132,17 @@ static void look_prepare(uint8_t *packet, const uint8_t *context)
     struct ep5_look_cache cache;
     void *block = NULL;
     uint8_t *bytes;
-    /* One contiguous block guarantees the two tables cannot overlap:
-     * exactly two 17^3 RGB16 tables, 58,956 bytes. */
-    if (ep5_pool_alloc(2u * EP5_LUT_VALUES * 2u, &block) || !block)
+    /* Mode 3 word 6 is the modeled maximum cache side. Zero retains the
+     * original 17-grid budget. A larger declared budget still accepts 17. */
+    unsigned side = ep5_control[6];
+    unsigned table_bytes = ep5_table_bytes(side ? side : 17);
+    if (!table_bytes || ep5_pool_alloc(2u * table_bytes, &block) || !block)
         return;
-    ep5_look_state[3] = (uintptr_t)block;
     bytes = (uint8_t *)block;
-    if (ep5_look_cache_init(&cache, bytes, 2u * EP5_LUT_VALUES,
-                            bytes + 2u * EP5_LUT_VALUES,
-                            2u * EP5_LUT_VALUES) != EP5_LOOK_STOCK)
-        return;
+    if ((uintptr_t)block > UINTPTR_MAX - (2u * table_bytes - 1u) ||
+        ep5_look_cache_init(&cache, bytes, table_bytes, bytes + table_bytes,
+                            table_bytes) != EP5_LOOK_STOCK)
+        goto discard;
     uint16_t picture_mode = settings[17471];
     uint8_t variant = settings[18147];
     struct ep5_lut_menu_capture capture;
@@ -148,27 +150,40 @@ static void look_prepare(uint8_t *packet, const uint8_t *context)
     if (menu_selected) {
         /* Bypass before packet modification if the user selected zero. */
         if (!capture.amount_q8)
-            return;
+            goto discard;
         picture_mode = capture.picture_mode;
         variant = capture.variant;
     }
     if (ep5_look_load(&io, &cache, picture_mode, variant, &selection) != EP5_LOOK_APPLY)
-        return;
+        goto discard;
     if (menu_selected && !ep5_lut_menu_amount(&capture, selection.number, selection.look_crc,
                                                &selection.amount_q8))
-        return;
+        goto discard;
+#endif
+    if (!selection.table || !selection.amount_q8 || selection.amount_q8 > 256 ||
+        (selection.values != EP5_LUT_VALUES && selection.values != EP5_LUT33_VALUES))
+        goto discard;
+#ifndef EP5_MODEL_PRELOAD
+    if (selection.table != cache.active || selection.values > cache.capacity_bytes / 2u)
+        goto discard;
+    ep5_look_state[3] = (uintptr_t)block;
 #endif
     /* Neutral ART list: keep RAW->YC, drop the extra filter and its colours. */
     packet[6] = packet[7] = 0;
     for (unsigned offset = 80; offset <= 90; ++offset)
         packet[offset] = 0;
-    ep5_look_state[0] = (uintptr_t)selection.table;
-#ifdef EP5_MODEL_PRELOAD
+    ep5_ready[0] = ep5_ready[1] = 0;
     ep5_look_state[1] = (uintptr_t)context;
+    ep5_look_state[2] = selection.amount_q8 |
+        (selection.values == EP5_LUT33_VALUES ? LOOK_GRID33_FLAG : 0);
+    ep5_look_state[0] = (uintptr_t)selection.table;
+    return;
+discard:
+#ifdef EP5_MODEL_PRELOAD
+    ep5_model_release();
 #else
-    ep5_look_state[1] = (uintptr_t)cache.staging;
+    ep5_pool_free(block);
 #endif
-    ep5_look_state[2] = selection.amount_q8;
 #endif
 }
 
@@ -203,17 +218,51 @@ void ep5_param_before_send(uint8_t *packet, const uint8_t *context)
     packet[157] = 1;
 }
 
+/* Called at the stock list builder's first-effect setup boundary, before the
+ * worker can consume the record. Do not attach to another task or to a native
+ * filter list. No new state or allocation is needed. */
+extern void ep5_art_neutral_finish(void);
+void ep5_art_register_finish(uint8_t *body)
+{
+#ifdef EP5_DIAG
+    (void)body;
+#else
+    uintptr_t address = (uintptr_t)body;
+    const uint8_t *packet = (const uint8_t *)(uintptr_t)0x605f4510u;
+    if (ep5_control[0] != 0x43355045u || ep5_control[1] != 3 ||
+        !ep5_look_state[0] || !(ep5_look_state[2] & 0xffffu) ||
+        address < 0x605f57ecu || address > 0x605f57ecu + 7u * 84u ||
+        (address - 0x605f57ecu) % 84u ||
+        read32(body) != 0xb3u || read32(body + 8) != (uintptr_t)packet ||
+        read16(packet) != 1 || read16(packet + 2) != 3 ||
+        read16(packet + 4) || read16(packet + 6) ||
+        read32(body + 52) != 0x7e40cbb1u ||
+        read32(body + 60) || read32(body + 68) || read32(body + 76))
+        return;
+    for (unsigned i = 80; i <= 90; ++i)
+        if (packet[i]) return;
+    uintptr_t callback = (uintptr_t)ep5_art_neutral_finish;
+    for (unsigned i = 0; i < 4; ++i)
+        body[60 + i] = (uint8_t)(callback >> (8u * i));
+    body[56] = 1;
+#endif
+}
+
 void ep5_art_before_release(void)
 {
-    if (ep5_control[0] == 0x43355045u && ep5_control[1] == 1)
+    if (ep5_control[0] == 0x43355045u && ep5_control[1] == 1) {
         ep5_ready[0] = ep5_ready[1] = 0;
+        ep5_look_state[1] = 0;
+    }
     if (ep5_control[0] == 0x43355045u && ep5_control[1] == 3)
         look_release();
 #ifdef EP5_DIAG
     /* Diagnostic mode: the release hook attempts to flush observations.
      * Its file-service task context and timing are not hardware verified. */
-    if (ep5_control[0] == 0x43355045u && ep5_control[1] == 4)
+    if (ep5_control[0] == 0x43355045u && ep5_control[1] == 4) {
+        ep5_ready[0] = ep5_ready[1] = 0;
         (void)ep5_diag_flush();
+    }
 #endif
 }
 
@@ -223,22 +272,31 @@ void ep5_art_after_wait(const void *context, int32_t status, const uint8_t *repl
     if (ep5_control[0] != 0x43355045u ||
         (ep5_control[1] != 1 && ep5_control[1] != 3 && ep5_control[1] != 4))
         return;
-    ep5_ready[0] = ep5_ready[1] = 0;
-    if (!context || status != 0 || !reply || read16(reply) != 0 ||
+    /* Nonzero buffer means READY or already CONSUMED for this lifecycle.
+     * The observed reply tag is fixed; it cannot identify an older reply
+     * arriving after release and reuse. This adapter assumes serial calls. */
+    if (ep5_ready[1] || !context || status != 0 || !reply || read16(reply) != 0 ||
         read32(reply + 4) != 1 || read32(reply + 8) != 0x605f4510u)
         return;
     /* Mode 3 only arms the JPEG apply once the SD look actually loaded:
      * an active table and a nonzero amount must survive from look_prepare.
      * This binds the qualification to this shot's loaded look, so a failed
      * or stock fallback never changes pixels. */
-    if (ep5_control[1] == 3 && (!ep5_look_state[0] || !ep5_look_state[2]))
+    if (ep5_control[1] == 3 && (!ep5_look_state[0] || !ep5_look_state[2] ||
+                                 ep5_look_state[1] != (uintptr_t)context))
         return;
-#ifdef EP5_MODEL_PRELOAD
-    if (ep5_control[1] == 3 && ep5_look_state[1] != (uintptr_t)context)
-        return;
-#endif
     buffer = *(const volatile uint32_t *)(uintptr_t)0x605f455cu;
     if (buffer) {
+#ifndef EP5_DIAG
+        if (ep5_control[1] == 4)
+            return;
+        /* The next two little-endian u16s are the producer's storage width
+         * and height. Latch them before the JPEG request is constructed. */
+        uint32_t geometry = *(const volatile uint32_t *)(uintptr_t)0x605f4560u;
+        if (!(geometry & 0xffffu) || (geometry & 1u) || !(geometry >> 16))
+            return;
+        ep5_look_state[1] = geometry;
+#endif
         ep5_ready[1] = buffer;
         ep5_ready[0] = (uintptr_t)context;
     }
@@ -275,7 +333,7 @@ void ep5_art_before_jpeg(const uint8_t *request, const void *context)
     struct ep5_image image;
     uint32_t start, size, address;
     const uint16_t *table;
-    unsigned amount;
+    unsigned amount, values = EP5_LUT_VALUES, encoding;
 #else
     uint32_t address;
 #endif
@@ -285,13 +343,12 @@ void ep5_art_before_jpeg(const uint8_t *request, const void *context)
         return;
     address = read32(request);
 #ifdef EP5_DIAG
-    /* Diagnostic mode: observe the real buffer contract, write nothing.
-     * Qualification still binds to this shot's completion so a stale or
-     * repeated JPEG request cannot log a foreign buffer. */
+    /* Observe one matching request per release interval. The fixed reply
+     * tag cannot distinguish late replies from earlier release intervals. */
     if (ep5_control[1] == 4) {
         if (ep5_ready[0] == (uintptr_t)context && ep5_ready[1] == address &&
             context && address) {
-            ep5_ready[0] = ep5_ready[1] = 0;
+            ep5_ready[0] = 0;
             (void)ep5_diag_observe(request, context, address);
         }
         return;
@@ -299,37 +356,57 @@ void ep5_art_before_jpeg(const uint8_t *request, const void *context)
 #endif
     if (ep5_ready[0] != (uintptr_t)context || ep5_ready[1] != address || !context || !address)
         return;
-    /* Consume before any pixel write: repeated JPEG requests cannot reapply it. */
-    ep5_ready[0] = ep5_ready[1] = 0;
 #ifndef EP5_DIAG
     if (ep5_control[1] == 3) {
         if (!ep5_look_state[2] || !ep5_look_state[0])
             return;
         table = (const uint16_t *)(uintptr_t)ep5_look_state[0];
-        amount = ep5_look_state[2];
-    } else {
+        amount = ep5_look_state[2] & ~LOOK_GRID33_FLAG;
+        if (ep5_look_state[2] & LOOK_GRID33_FLAG)
+            values = EP5_LUT33_VALUES;
+    } else if (ep5_control[1] == 1) {
         table = (const uint16_t *)(uintptr_t)ep5_control[6];
         amount = ep5_control[5];
         if (!table)
             return;
+    } else {
+        return;
     }
     start = ep5_control[2];
     size = ep5_control[3];
     if (!range_ok(start, size, req))
         return;
     if (address < start || address - start >= size ||
-        read16(request + 4) != read16(request + 8) ||
-        read16(request + 6) != read16(request + 10) || (request[36] & 2u))
+        read32(request + 4) != ep5_look_state[1] ||
+        read32(request + 4) != read32(request + 8) || (request[36] & 2u))
         return;
     image.data = (uint8_t *)(uintptr_t)address;
     image.capacity = size - (address - start);
     image.width = read16(request + 4);
     image.height = read16(request + 6);
     image.stride = (size_t)image.width * 2u;
+    encoding = ep5_control[4];
+    if (!ep5_image_valid(&image) ||
+        !ep5_film_layout(encoding) || !amount || amount > 256)
+        return;
+    uintptr_t lut_start = (uintptr_t)table;
+    unsigned lut_bytes = values * sizeof(*table);
+    if ((lut_start & 1u) || lut_start > UINT32_MAX - (lut_bytes - 1u))
+        return;
+    uint32_t lut_last = (uint32_t)lut_start + lut_bytes - 1u;
+    uint32_t frame_last = address + (uint32_t)(image.stride * image.height - 1u);
+    if (lut_start <= frame_last && address <= lut_last)
+        return;
+    if (lut_start >> 29 == 3 || lut_start >> 29 == 5) {
+        if (lut_last >> 29 != lut_start >> 29 ||
+            ((lut_start ^ 0xc0000000u) <= frame_last && address <= (lut_last ^ 0xc0000000u)))
+            return;
+    }
+    /* Leave the buffer latched until release, including while applying. */
+    ep5_ready[0] = 0;
     /* No callback: invalid inputs are rejected before mutation and cancellation
      * cannot leave a partially changed buffer on this synchronous test path. */
-    (void)ep5_film_apply(&image, table, EP5_LUT_VALUES,
-                         ep5_control[4], amount, NULL, NULL);
+    (void)ep5_film_apply(&image, table, values, encoding, amount, NULL, NULL);
 #else
     (void)req;
 #endif /* !EP5_DIAG */

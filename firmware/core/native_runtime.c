@@ -1,0 +1,281 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Profile-specific E-P5 1.8 integration. Only ordinary CPU0 REC_IMAGE ART,
+ * pinhole I, full-size 4:3 stills participate. All other paths pass through.
+ * No file operations occur in the capture/JPEG callbacks. */
+#include "native_api.h"
+#include "startup.h"
+#include "ep5_rec.h"
+#include "../../plugins/lut/lut_plugin.h"
+
+static const struct ep5_boot_api *boot;
+static struct {
+    struct ep5_startup startup;
+    struct ep5_rec_bridge rec;
+    struct ep5_photo_core *published,*reader;
+    uint32_t medium,arena_used,retry;
+    uintptr_t frame;
+    uint32_t geometry;
+    uint8_t scratch[4096],last_reply[12];
+    struct {void *handle;uint32_t size,position,medium;} file;
+    struct {
+        struct ep5_startup_space space;
+        uint32_t previous,live;
+        struct ep5_lut_plugin_config lut;
+        struct {uint32_t bytes,amount;} simple;
+    } slots[EP5_STARTUP_LIMIT];
+} state;
+
+static uint16_t half(const uint8_t *p){return (uint16_t)((unsigned)p[0]|(unsigned)p[1]<<8);}
+static uint32_t word(const uint8_t *p)
+{return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
+static void put(uint8_t *p,uint32_t value)
+{for(unsigned i=0;i<4;++i)p[i]=(uint8_t)(value>>(8*i));}
+static int cpu0(void){return *(volatile const uint32_t *)(uintptr_t)0x8050u==0;}
+static void status_context(uint32_t status)
+{
+    uint8_t *p=(uint8_t *)state.rec.context;
+    if(p){p[90]=(uint8_t)status;p[91]=(uint8_t)(status>>8);}
+}
+static int name_path(char out[40],const char *leaf)
+{
+    static const char root[]="C:\\EP5MODS\\";
+    unsigned i=0,j=0;
+    for(;root[i];++i)out[i]=root[i];
+    for(;leaf[j]&&j<12;++j)out[i+j]=leaf[j];
+    if(leaf[j])return 0;
+    out[i+j]=0;return 1;
+}
+static int file_open(void *ctx,uint32_t medium,const char *name,void **out)
+{
+    (void)ctx;char path[40];
+    if(!cpu0()||!out||state.file.handle||!medium||!name_path(path,name))return -1;
+    void *file=boot->open(path,"rb");
+    if(!file)return -1; /* NULL cannot prove absence: original errno is ambiguous. */
+    int32_t size=-1;
+    if(!boot->seek(file,0,1))size=boot->tell(file);
+    if(size<0||boot->seek(file,0,2)) {(void)boot->close(file);return -1;}
+    state.file.handle=file;state.file.size=(uint32_t)size;state.file.position=0;state.file.medium=medium;
+    *out=&state.file;return 1;
+}
+static int32_t file_read(void *ctx,void *file,uint8_t *out,uint32_t maximum)
+{
+    (void)ctx;
+    if(file!=&state.file||!state.file.handle||!out||!maximum||!cpu0())return -1;
+    uint32_t remaining=state.file.size-state.file.position;
+    if(!remaining) {
+        /* Recheck the native file extent at EOF; a cursor equal to the
+         * opening size by itself does not exclude appended bytes. */
+        if(boot->tell(state.file.handle)!=(int32_t)state.file.size||
+           boot->seek(state.file.handle,0,1)||
+           boot->tell(state.file.handle)!=(int32_t)state.file.size)return -1;
+        return 0;
+    }
+    if(maximum>remaining)maximum=remaining;
+    int32_t n=boot->read(out,1,maximum,state.file.handle);
+    if(n<=0||(uint32_t)n>maximum)return -1;
+    state.file.position+=(uint32_t)n;return n;
+}
+static int file_close(void *ctx,void *file)
+{
+    (void)ctx;
+    if(file!=&state.file||!state.file.handle)return -1;
+    void *handle=state.file.handle;state.file.handle=0;
+    return boot->close(handle);
+}
+static int reserve(void *ctx,unsigned slot,const struct ep5_startup_entry *entry,struct ep5_startup_space *out)
+{
+    (void)ctx;
+    if(slot>=EP5_STARTUP_LIMIT||state.slots[slot].live)return 0;
+    uint32_t capacity=entry->asset[0]?3072u:1024u;
+    uint32_t used=(state.arena_used+31u)&~31u;
+    if(used>EP5_ARENA_LIMIT-EP5_ARENA_BASE||capacity>EP5_ARENA_LIMIT-EP5_ARENA_BASE-used)return 0;
+    void *asset=0;uint32_t asset_bytes=entry->asset[0]?24u+EP5_LUT33_VALUES*2u:0;
+    if(asset_bytes&&(boot->allocate(asset_bytes,&asset)||!asset))return 0;
+    /* Retired cached plugin data must be written back before a new uncached
+     * image replaces it. exec_sync alone is too late for dirty old lines. */
+    boot->data_sync();
+    out->arena=(uint8_t *)(uintptr_t)(EP5_ARENA_BASE+used+0x40000000u);
+    out->execution_base=EP5_ARENA_BASE+used;out->arena_bytes=capacity;
+    out->asset=asset;out->asset_bytes=asset_bytes;
+    state.slots[slot].space=*out;state.slots[slot].previous=state.arena_used;
+    state.slots[slot].live=1;state.arena_used=used+capacity;return 1;
+}
+static void release(void *ctx,unsigned slot,const struct ep5_startup_space *space)
+{
+    (void)ctx;(void)space;
+    if(slot>=EP5_STARTUP_LIMIT||!state.slots[slot].live)return;
+    boot->data_sync();
+    if(state.slots[slot].space.asset)boot->release(state.slots[slot].space.asset);
+    state.arena_used=state.slots[slot].previous;state.slots[slot].live=0;
+}
+static int bind(void *ctx,unsigned slot,const struct ep5_startup_entry *entry,
+                 const struct ep5_startup_asset *asset,const void **config)
+{
+    (void)ctx;(void)entry;
+    if(slot>=EP5_STARTUP_LIMIT||!state.slots[slot].live)return 0;
+    if(asset->table) {
+        state.slots[slot].lut=(struct ep5_lut_plugin_config){sizeof(struct ep5_lut_plugin_config),asset->table,asset->values,256};
+        *config=&state.slots[slot].lut;
+    } else {
+        state.slots[slot].simple.bytes=sizeof state.slots[slot].simple;
+        state.slots[slot].simple.amount=256;*config=&state.slots[slot].simple;
+    }
+    return 1;
+}
+static void publish(void *ctx,struct ep5_photo_core *core,uint32_t medium)
+{
+    (void)ctx;uint32_t psw=boot->lock();state.published=core;state.medium=medium;boot->unlock(psw);
+}
+static int quiescent(void *ctx,const struct ep5_photo_core *core)
+{
+    (void)ctx;uint32_t psw=boot->lock();int free=state.reader!=core;boot->unlock(psw);return free;
+}
+static void leave_reader(void)
+{uint32_t psw=boot->lock();state.reader=0;boot->unlock(psw);}
+
+static void file_tick(void)
+{
+    if(!cpu0())return;
+    if(state.startup.phase==EP5_BOOT_FAILED||state.startup.phase==EP5_BOOT_MISSING) {
+        if(++state.retry==256){state.retry=0;ep5_startup_retry(&state.startup);}
+    }
+    (void)ep5_startup_tick(&state.startup);
+}
+
+static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[16],const uint8_t *frame)
+{
+    if(!cpu0()||!packet||!context||!request||!frame||state.rec.phase!=EP5_REC_IDLE||
+       (uintptr_t)packet!=EP5_REC_PACKET||(uintptr_t)request!=(uintptr_t)frame+4u||
+       (uintptr_t)context!=(uintptr_t)frame+60u||
+       word(frame+44)!=0x7e3f242fu||half(frame+44+104)!=0x1001u||
+       half(frame+44+166)!=0||half(frame+44+128)!=1||
+       half(packet)!=1||half(packet+2)!=3||half(packet+4)||half(packet+6)!=73||
+       word(packet+76)||packet[96]!=1||packet[157])return;
+    const uint8_t *settings=(const uint8_t *)(uintptr_t)word(context+84);
+    if(!settings||half(settings+17442))return;
+    uint32_t psw=boot->lock();
+    struct ep5_photo_core *core=state.published;
+    if(core&&!state.reader)state.reader=core;else core=0;
+    boot->unlock(psw);
+    if(!core)return;
+    if(ep5_rec_begin(&state.rec,core,(uintptr_t)context,request,16,4608,3456)!=EP5_CORE_OK) {
+        leave_reader();return;
+    }
+    packet[6]=packet[7]=0;
+    for(unsigned i=80;i<=91;++i)packet[i]=0;
+    state.frame=0;state.geometry=0;
+    /* The factory ART controller on the same core borrows request; make the
+     * updated packet and wire tag visible before its queue sees that pointer. */
+    boot->data_sync();
+}
+static int32_t wait_reply(const uint8_t *context,uint8_t reply[12])
+{
+    if(state.rec.context!=(uintptr_t)context||state.rec.phase==EP5_REC_IDLE)return EP5_NATIVE_WAIT_PASSTHROUGH;
+    if(ep5_rec_terminal(&state.rec,(uintptr_t)context))return (int32_t)state.rec.status;
+    uint8_t raw[EP5_REC_REPLY_CAPACITY];
+    for(;;) {
+        int32_t count=boot->receive(raw);
+        int result=ep5_rec_reply(&state.rec,(uintptr_t)context,raw,count);
+        if(result==EP5_CORE_OK||result==EP5_CORE_FAILED) {
+            for(unsigned i=0;i<12;++i){state.last_reply[i]=raw[i];if(reply)reply[i]=raw[i];}
+            if(result==EP5_CORE_OK) {
+                state.frame=*(volatile const uint32_t *)(uintptr_t)0x605f455cu;
+                state.geometry=*(volatile const uint32_t *)(uintptr_t)0x605f4560u;
+                if(!state.frame||state.geometry!=(4608u|(3456u<<16))) {
+                    ep5_core_photo_terminated(state.rec.core,state.rec.token);
+                    state.rec.phase=EP5_REC_FAILED;state.rec.status=EP5_REC_IO_ERROR;
+                }
+            }
+            if(state.rec.status)status_context(state.rec.status);
+            return (int32_t)state.rec.status;
+        }
+        /* This is the original REC_IMAGE owner's ordinary still interval;
+         * 3D/ISEQ call sites are excluded before any packet is changed. Keep
+         * the original request's stack frame until this producer terminates.
+         * A transport error never grants permission to free that stack/frame. */
+        if(count<0)(void)boot->yield();
+    }
+}
+static uint32_t sent(uint32_t status)
+{
+    if(state.rec.phase!=EP5_REC_RESERVED)return status;
+    int result=ep5_rec_sent(&state.rec,status);
+    if(result==EP5_CORE_BUSY)return (uint32_t)wait_reply((const uint8_t *)state.rec.context,0);
+    if(result==EP5_CORE_FAILED)status_context(status);
+    return status;
+}
+
+struct frame_view {const uint8_t *request;uint32_t modified;};
+static int claim(void *ctx,uint32_t token,struct ep5_image *image,unsigned *encoding)
+{
+    struct frame_view *view=ctx;const uint8_t *request=view->request;
+    if(token!=state.rec.token||word(request)!=state.frame)return 0;
+    boot->data_sync();
+    image->data=(uint8_t *)state.frame;image->width=4608;image->height=3456;image->stride=9216;
+    image->capacity=(size_t)4608*3456*2;*encoding=EP5_BT601_FULL_YUYV;
+    return 1;
+}
+static int submit(void *ctx,uint32_t token,int modified)
+{(void)token;((struct frame_view *)ctx)->modified=(uint32_t)modified;boot->data_sync();return 1;}
+static void discard(void *ctx,uint32_t token)
+{(void)ctx;(void)token;/* original REC release still owns the YC allocation */}
+static uint32_t before_jpeg(const uint8_t *request,const uint8_t *context)
+{
+    if(!cpu0()||!request||state.rec.context!=(uintptr_t)context||word(request)!=state.frame)return 0;
+    if(state.rec.phase==EP5_REC_FAILED)return state.rec.status;
+    if(state.rec.phase!=EP5_REC_READY)return 0;
+    /* Thumbnail and alternate-aspect requests cannot steal the main frame. */
+    if(word(request+4)!=state.geometry||word(request+8)!=state.geometry)return 0;
+    struct frame_view view={request,0};
+    const struct ep5_frame_backend backend={&view,claim,submit,discard};
+    int result=ep5_rec_render(&state.rec,(uintptr_t)context,&backend);
+    if(result==EP5_CORE_OK||result==EP5_CORE_STYLED)return 0;
+    status_context(EP5_REC_IO_ERROR);return EP5_REC_IO_ERROR;
+}
+static uint32_t before_release(void)
+{
+    if(state.rec.phase==EP5_REC_IDLE)return 0;
+    return ep5_rec_terminal(&state.rec,state.rec.context)?0:EP5_REC_IO_ERROR;
+}
+static void released(void)
+{
+    if(state.rec.phase!=EP5_REC_IDLE && ep5_rec_release(&state.rec,state.rec.context)==EP5_CORE_OK) {
+        state.frame=0;state.geometry=0;leave_reader();
+    }
+}
+static void list(uint8_t *body)
+{
+    uintptr_t a=(uintptr_t)body;
+    /* The waiting ART task may consume the borrowed request before the send
+     * routine returns to REC. Registration must accept that legal ordering. */
+    if((state.rec.phase!=EP5_REC_RESERVED&&state.rec.phase!=EP5_REC_WAITING)||
+       a<0x605f57ecu||a>0x605f57ecu+7u*84u||
+       (a-0x605f57ecu)%84u||word(body)!=EP5_REC_QUEUE||word(body+4)!=state.rec.wire_tag||
+       word(body+8)!=EP5_REC_PACKET||word(body+52)!=0x7e40cbb1u||
+       word(body+60)||word(body+68)||word(body+76))return;
+    put(body+60,(uint32_t)(uintptr_t)boot->neutral_finish);body[56]=1;
+}
+static uint32_t caller_status(uint8_t *context,uint32_t status)
+{
+    (void)status;
+    if(state.rec.context==(uintptr_t)context&&state.rec.phase==EP5_REC_FAILED) {
+        status_context(state.rec.status);return state.rec.status;
+    }
+    return 0;
+}
+static const struct ep5_native_ops ops={sizeof ops,EP5_BOOT_ABI,file_tick,before_send,sent,wait_reply,
+    before_jpeg,before_release,released,list,caller_status};
+
+__attribute__((section(".text.entry")))
+const struct ep5_native_ops *ep5_core_start(const struct ep5_boot_api *api)
+{
+    if(!api||api->bytes!=sizeof *api||api->abi!=EP5_BOOT_ABI||api->profile!=EP5_PROFILE_E108_18||
+       !api->open||!api->read||!api->close||!api->seek||!api->tell||!api->allocate||!api->release||
+       !api->lock||!api->unlock||!api->exec_sync||!api->data_sync||!api->receive||!api->yield||!api->neutral_finish||!cpu0())return 0;
+    boot=api;
+    const struct ep5_startup_platform p={0,file_open,file_read,file_close,reserve,release,bind,
+                                        api->exec_sync,publish,quiescent};
+    if(ep5_startup_init(&state.startup,&p,state.scratch,sizeof state.scratch))return 0;
+    ep5_startup_media(&state.startup,1);
+    return &ops;
+}

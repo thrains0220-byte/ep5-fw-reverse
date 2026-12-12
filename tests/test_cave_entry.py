@@ -15,7 +15,12 @@ class CaveEntryTests(unittest.TestCase):
     def test_menu_selection_and_stale_lut_in_full_modeled_chain(self):
         report = validate_look_runtime(MAIN)
         cases = {case['name']: case for case in report['cases']}
-        self.assertEqual(len(cases), 16)
+        self.assertEqual(len(cases), 19)
+        for name in ('apply_33', 'large_cache_17'):
+            self.assertTrue(cases[name]['pixels_changed'])
+            self.assertTrue(cases[name]['matches_host'])
+        self.assertTrue(cases['small_cache_33']['packet_unchanged'])
+        self.assertFalse(cases['small_cache_33']['pixels_changed'])
         for name in ('menu_half', 'menu_closed'):
             self.assertTrue(cases[name]['matches_host'])
             self.assertEqual(cases[name]['neutralized'], 1)
@@ -28,7 +33,10 @@ class CaveEntryTests(unittest.TestCase):
     def test_mn103_capture_uses_prepublished_look_and_releases_it(self):
         report = validate_look_runtime(MAIN, model_preload=True)
         cases = {case['name']: case for case in report['cases']}
-        self.assertEqual(len(cases), 12)
+        self.assertEqual(len(cases), 14)
+        self.assertTrue(cases['preload_apply_33']['pixels_changed'])
+        self.assertTrue(cases['preload_small_cache_33']['packet_unchanged'])
+        self.assertFalse(cases['preload_small_cache_33']['pixels_changed'])
         self.assertFalse(report['installable'])
         for name, case in cases.items():
             self.assertTrue(case['matches_host'], name)

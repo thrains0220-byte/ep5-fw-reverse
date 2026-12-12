@@ -73,17 +73,17 @@
 #define PRELOAD_RAM 0x11006000u
 #define PIXELS 0x12000000u
 #define POOL (PIXELS + 0x10000u)
-#define POOL_BYTES 58956u
+#define POOL_BYTES (4u * EP5_LUT33_VALUES)
 #define POOL_STATUS 0xa087c9dcu
 #define ART_GLOBAL 0x605f455cu
 #define PACKET 0x605f4510u
 #define HANDLE 0x125af004u
-#define LUT_VALUES 14739u
 
 /* Settings live at CONTEXT+0x100 and reach offset 18147; the buffer must
  * cover the whole settings region, not just the old 0x4600 window. */
 static uint8_t *image, stack_ram[65536], context[0x5000], globals[16];
 static uint8_t pixels[65536], pool_ram[POOL_BYTES], packet[396];
+static uint32_t pool_capacity;
 static uint8_t pool_status[8];
 static uint8_t preload_ram[2048];
 static uint32_t worker_entry;
@@ -114,7 +114,7 @@ static unsigned send_calls;
 static int param_preserved = 1, send_envelope_valid = 1;
 
 /* Synthetic filesystem: two named files, one live handle, sequential reads. */
-static uint8_t index_data[2048], lut_data[40000];
+static uint8_t index_data[2048], lut_data[24u + 2u * EP5_LUT33_VALUES];
 static unsigned index_len, lut_len;
 static int have_index, have_lut, direct_backend = 1, pool_fail, close_fail_at;
 static int opened, read_calls, closed, live; /* live: 0 none, 1 index, 2 lut */
@@ -177,7 +177,7 @@ uint8_t *mem_host(uint32_t a, uint32_t n)
     if (within(a, n, ART_GLOBAL, 4)) return globals + (a - ART_GLOBAL);
     if (within(a, n, PACKET, sizeof packet)) return packet + (a - PACKET);
     if (within(a, n, PIXELS, pixel_bytes)) return pixels + (a - PIXELS);
-    if (within(a, n, POOL, sizeof pool_ram)) return pool_ram + (a - POOL);
+    if (within(a, n, POOL, pool_capacity)) return pool_ram + (a - POOL);
     if (within(a, n, POOL_STATUS, sizeof pool_status)) return pool_status + (a - POOL_STATUS);
     if (within(a, n, UNCAVE, CAVE_BYTES)) return image + (CAVE - BASE) + (a - UNCAVE);
     return NULL;
@@ -204,7 +204,7 @@ void mem_wr(uint32_t a, uint32_t v, int n)
     if (!within(a, (uint32_t)n, STACK, sizeof stack_ram) &&
         !within(a, (uint32_t)n, STACK + 0x40000000u, sizeof stack_ram) &&
         !within(a, (uint32_t)n, PIXELS, pixel_bytes) &&
-        !within(a, (uint32_t)n, POOL, sizeof pool_ram) &&
+        !within(a, (uint32_t)n, POOL, pool_capacity) &&
         !within(a, (uint32_t)n, PACKET, sizeof packet) &&
         !within(a, (uint32_t)n, ART_GLOBAL, 4) &&
         !(filefg_running && a == FILE_CURMSG && n == 4) &&
@@ -772,7 +772,9 @@ static uint32_t run_file_tick(enum filefg_input input)
 
 static uint32_t finish_worker(void)
 {
-    for (unsigned i = 0; i < 160; ++i) {
+    /* One bounded read and one conversion step per chunk plus the index. */
+    unsigned max_steps = 32u + 2u * (1u + sizeof lut_data / EP5_LUT_JOB_CHUNK);
+    for (unsigned i = 0; i < max_steps; ++i) {
         uint32_t status = run_file_tick(FILEFG_EMPTY);
         if (status != EP5_LUT_JOB_BUSY)
             return status;
@@ -879,6 +881,7 @@ int main(int argc, char **argv)
     if (memcmp(image + (PARAM_HOOK - BASE), expected_param, 7)) return 2;
     for (unsigned i = 0; i < CAVE_BYTES; ++i) if (image[CAVE - BASE + i] != 255) return 2;
     memcpy(payload + control_offset, config, 28);
+    pool_capacity = 4u * (word(config + 24) == 33 ? EP5_LUT33_VALUES : EP5_LUT_VALUES);
     /* Model a completed menu snapshot, not real GUI input. The selected first
      * slot points to mode 105/1 and look 1; test the handoff separately. */
     int replace_card = !strcmp(scenario, "preload_reload");
@@ -1037,8 +1040,8 @@ int main(int argc, char **argv)
         }
         fprintf(stderr, "final pc=%x sp=%x\n", cpus[0].regs[REG_PC], cpus[0].regs[REG_SP]);
     } else {
-        /* The full-table CRC loop needs ~2.4M modeled instructions. */
-        cpu_run(20000000, 0);
+        /* The synchronous 33-grid case reads and checks 215,622 bytes. */
+        cpu_run(100000000, 0);
     }
     if (!reached_stop || !param_preserved || !send_envelope_valid || send_calls != 1 ||
         cpus[0].regs[REG_SP] != param_sp) {

@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tools.native_contracts import run_contracts
+from tools.native_contracts import CAPTURE_SOURCES, run_contracts
 from tools.native_probe import build_probe
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,8 +84,9 @@ class NativeContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=ROOT / 'build') as directory:
             directory = Path(directory)
             injected = directory / 'corrupt_codec.c'
-            injected.write_text(source.replace(marker, 'cpu->regs[REG_D0] = 0x5678;'))
-            runner = build_probe(injected, directory / 'runner')
+            injected.write_text(source.replace(marker, 'cpu->regs[REG_D0] = 0x5678;').replace(
+                '../firmware/film_shot.h', (ROOT / 'firmware/film_shot.h').as_posix()))
+            runner = build_probe(injected, directory / 'runner', CAPTURE_SOURCES)
             result = subprocess.run([str(runner), str(IMAGE), 'allocate'],
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -163,3 +164,38 @@ class NativeContractTests(unittest.TestCase):
             bad.write_bytes(b'not stock')
             with self.assertRaisesRegex(ValueError, 'SHA-256'):
                 run_contracts(bad)
+
+    def test_reused_packet_and_buffer_require_full_shot_token_and_success(self):
+        for suffix, status, codec_calls, wait_status in (
+                ('', 0, 2, 0), ('-error', 0x9a08, 1, 0), ('-mismatch', 0x9a06, 1, 0),
+                ('-timeout', 0, 1, -2), ('-stale-budget', 0, 1, 0),
+                ('-short-reply', 0, 2, 0)):
+            with self.subTest(scenario=suffix or 'success'):
+                case = self.report['rec_sequences']['isp-neutral-sequence' + suffix]
+                self.assertEqual(case, dict(
+                    first_token=0xa1abc735, second_token=0xfedcc735, stale_received=0xa1abc735,
+                    work_records=[0x605f57e8, 0x605f583c],
+                    rec_reads=4, rec_sends=2, retry_timeout=1000, wait_status=wait_status,
+                    wait_confirmed=suffix not in ('-timeout', '-stale-budget'),
+                    reply_calls=2, packet=0x605f4510,
+                    reused_buffer=0x12000000, second_status=status, codec_calls=codec_calls,
+                    release_calls=2, buffer_after_release=0))
+
+    def test_art_error_return_alone_does_not_prevent_native_jpeg(self):
+        cases = self.report['rec_flow']
+        for name, status, preview, main, file_status in (
+                ('success', 0, 1, 1, 0),
+                ('stock-error', 0x9a08, 0, 1, 0),
+                ('guarded-error', 0x9a08, 0, 0, 0x9a08)):
+            with self.subTest(name=name):
+                self.assertEqual(cases['rec-flow-' + name], dict(
+                    art_status=status, preview_calls=preview, main_image_calls=main,
+                    release_calls=1, buffer_after_release=0, file_notifications=1,
+                    file_context_status=file_status, reaches_file_writer=file_status == 0,
+                    file_buffer_releases=2 if file_status else 0, file_errors=1 if file_status else 0))
+
+    def test_original_art_cache_helper_restores_interrupt_mask_and_frame(self):
+        self.assertEqual(self.report['art_cache'], dict(
+            entry=0x7e40cb12, control_register=0x8070, control_writes=[1, 33, 35],
+            busy_reads=3, purge_bases=[0x28a00000, 0x28a80000], words_read=[512, 512],
+            irq_mask_and_call_frame_restored=True))
