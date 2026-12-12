@@ -6,7 +6,7 @@
 
 | 状态 | 必须满足 | 允许的结论 |
 |---|---|---|
-| `model-verified` | Tier 0–3 的宿主 / C / MN103 目标模型 / 集成模型全部通过；无未解释 skip；证据绑定提交与源码哈希 | 在声明的软件合同下行为正确 |
+| `model-verified` | Tier 0–3 的宿主 / C / MN103 目标模型 / 集成模型全部通过，`gui` tier 在有显示环境时通过（无显示记 `blocked`）；无未解释 skip；证据绑定提交与源码哈希 | 在声明的软件合同下行为正确 |
 | `hardware-functional-candidate` | 固定 MAIN、补丁白名单、其它块隔离、容器回读、独立恢复包，模型门槛通过；`physical_camera_test=false` | 可提交受控真机试验的功能候选 |
 | `camera-verified` | 真机矩阵（≥3 次冷启动、开/关各 10 张、JPEG 与 RAW+JPEG、连拍、缺卡/坏插件、正常关机、官方恢复）全部通过并有独立见证 | 仅限指定基线、画幅与模式 |
 
@@ -22,10 +22,24 @@ CRC-32 与 SHA-256 只用于发现损坏和混装，**不是签名、不是沙�
 
 ```powershell
 python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json
+python -X utf8 tools/run_plugin_tests.py --tier gui --out build/evidence/gui.json
 wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json
 wsl --exec python3 tools/verify_native_card.py --card build/deploy/lut-33 --out build/evidence/card-lut-33.json
 wsl --exec python3 tools/verify_native_card.py --card build/deploy/film-grain --out build/evidence/card-film.json
 ```
+
+| Tier | 内容 | 需要 | 归档证据环境 |
+|---|---|---|---|
+| 0 | 宿主卡包/`EP5CFG01`/Studio 预览/清单语法/证据打包 | CPython + NumPy/Pillow | Windows 宿主 |
+| 1 | `cc` 编译的 C 宿主合同：`EP5CFG01`、帧、Film FX、LUT 插件契约（8 个 C 契约用例）、plugin ABI 指针宽度/`offsetof` | Linux/WSL `cc`；MN103 布局用例还需 `toolchains/mn103` | WSL |
+| 2 | MN103 目标模型：插件核心 64+25、Film grain 6 案例、Film 插件宿主 | MN103 GCC + 固定 CPU 模型 | WSL |
+| 3 | 生产 Stage1/CORE 构建与 REC/JPEG 模型 6 场景 | 同上 | WSL |
+| gui | 真实 Tk 用例（含 `NativeCardDialog` 卡包发布） | Tk + 显示环境；无显示记 `blocked` | Windows 宿主 |
+
+- 每个 step 的输出写进 `<证据文件名>.steps/<tier>/<step>`，**运行级唯一**：同一工作区连续复跑不会撞上旧目录。`--force` 才覆盖同名证据文件；不带它时证据文件已存在即拒绝运行。
+- 脚本型 step（`verify_plugin_core.py`、`verify_target.py`、`verify_native_core.py`）的用例数从它们打印的 JSON 解析并写入 `cases`/`details`，成功步骤不会显示成 `cases=null`。
+- GUI tier 在无显示环境下记 `blocked`（不是 skip）；显示探测成功时，该 tier 内出现任何 skip 直接判失败。
+- **CI 未运行**：本分支未推送、未建 PR，`.github/workflows/ep5-plugin-parity.yml` 从未真正执行，CI 绿灯不能作为证据。归档的 tier 0 来自 Windows 宿主；LUT 插件 C 契约（8 个用例）与 plugin ABI 用例由 tier 1 在 WSL 下覆盖。
 
 `build/` 已被 Git 忽略：证据文件随卡包保留在本地，提交进仓库的是报告正文、命令、退出码和哈希，而不是被忽略的二进制。
 

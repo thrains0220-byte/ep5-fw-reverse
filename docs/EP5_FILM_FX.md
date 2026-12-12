@@ -48,7 +48,8 @@ PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_recipe_fx.py' -v
 | `full` → `FILM_FULL_FUTURE.ep5p` | `plugin.c` + `film_fx.c` 全部源码 | 3,984 / 4,044 B | 4,148 B | **non-deployable/future** |
 
 - grain 变体只接受 `grain` 与 `amount_q8`；halation/bloom/clarity 任一非零返回 `EP5_CORE_UNSUPPORTED`，非零 scratch 返回 `EP5_CORE_INVALID`，不会静默忽略。
-- 空间 FX 的源码与宿主数值测试全部保留，但 4,148 B 超过 3 KiB 预留，只能作为 future 对照，不得进入默认卡包。
+- 空间 FX 的源码与宿主数值测试全部保留，但 4,148 B > 3,072 B 预留，只能作为 future 对照，不得进入默认卡包。
+- 拒绝时的错误信息直接点名原因：`Film 包 4148 B 超过 3072 B arena 预留：full/空间 FX 变体（FILM_FULL_FUTURE.ep5p = 4,148 B > 3,072 B）保持 non-deployable/future`；带 manifest 时还校验 `variant=grain`、`deployable=true` 与 SHA-256。没有 manifest 时卡包报告的 `film.package.variant_unverified=true` 显式声明“变体只靠尺寸与插件结构判定”，不把尺寸当证据。
 - 冻结启动语法限制模块名 5–12 字符，所以卡上文件名是 `GRAIN.E5P`（不是 `FILM_GRAIN.E5P`），配置名为 `FILM0001.CFG`。
 - 默认配置：`amount_q8=256`、`grain=50`、`halation=bloom=clarity=0`、`halo_tint=warm`、`seed_policy=0`（token 派生）、`scratch_bytes=0`。生成与校验见[部署与恢复](EP5_DEPLOYMENT.md)。
 

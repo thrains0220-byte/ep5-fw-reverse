@@ -10,6 +10,27 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 
 
+def evidence_source_digests(value):
+    """Yield (path, sha256) pairs from every source map inside an evidence record.
+
+    Tier evidence uses `sources`, the native model reports use `source_sha256`
+    and `dependencies_sha256`. Collecting them lets the archive prove every tier
+    from its own members instead of pointing back at the worktree.
+    """
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if (key in ('sources', 'source_sha256', 'dependencies_sha256')
+                    and isinstance(item, dict)):
+                for name, digest in item.items():
+                    if isinstance(name, str) and isinstance(digest, str):
+                        yield name, digest
+            else:
+                yield from evidence_source_digests(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from evidence_source_digests(item)
+
+
 def archive(out,files,readme):
     """Write one deterministic ZIP, verify readback and emit a .sha256 sidecar."""
     files=dict(files);files['先读.txt']=readme
@@ -20,11 +41,18 @@ def archive(out,files,readme):
         with ZipFile(stream,'w',ZIP_DEFLATED) as bundle:
             for name,data in sorted(files.items()):
                 info=ZipInfo(name,(2026,12,13,0,0,0));info.compress_type=ZIP_DEFLATED
+                if not name.isascii():
+                    # Pin the UTF-8 name flag explicitly; third-party unzippers that
+                    # ignore it fall back to the local code page and show mojibake.
+                    info.flag_bits|=0x800
                 bundle.writestr(info,data)
     with ZipFile(out) as bundle:
         if bundle.testzip():raise ValueError('corrupt ZIP')
         for name,data in files.items():
             if bundle.read(name)!=data:raise ValueError('ZIP readback mismatch')
+        for info in bundle.infolist():
+            if not info.filename.isascii() and not info.flag_bits&0x800:
+                raise ValueError('non-ASCII ZIP member without the UTF-8 flag: '+info.filename)
     digest=hashlib.sha256(out.read_bytes()).hexdigest()
     out.with_suffix(out.suffix+'.sha256').write_text(digest+'  '+out.name+'\n',encoding='ascii')
     return dict(path=str(out),bytes=out.stat().st_size,sha256=digest,members=len(files),installable=False)
@@ -54,6 +82,23 @@ def package_w4(cards,out,evidence,extra_sources=()):
     for path in map(Path,evidence):
         if not path.is_file():raise FileNotFoundError(path)
         files['verification/'+path.name]=path.read_bytes()
+    # Every tier/model evidence file lists the sources it proves. Collect them so
+    # `source/` is the complete set the archived `sources` maps refer to.
+    collected={}
+    for path in map(Path,evidence):
+        try:
+            parsed=json.loads(path.read_text(encoding='utf-8'))
+        except (UnicodeDecodeError,ValueError):
+            continue
+        for name,digest in evidence_source_digests(parsed):
+            target=ROOT/name
+            if not target.is_file():raise FileNotFoundError('evidence references a missing source: '+name)
+            data=target.read_bytes()
+            if hashlib.sha256(data).hexdigest()!=digest:
+                raise ValueError('stale evidence source (regenerate the evidence): '+name)
+            if collected.setdefault(name,data)!=data:raise ValueError('conflicting source bytes: '+name)
+    for name,data in collected.items():
+        files.setdefault('source/'+name,data)
     for name in ('ep5studio/native_card.py','ep5studio/preview.py','ep5studio/library.py',
                  'tools/build_native_card.py','tools/verify_native_card.py',
                  'tools/prepare_native_core_card.py','tools/run_plugin_tests.py',

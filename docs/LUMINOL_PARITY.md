@@ -64,6 +64,6 @@ W1–W4 已把“基座＋插件”从单体实验推进到可独立审查的插
 - arena 仍是 4,096 B（资产插件 3,072 B、无资产插件 1,024 B、32 B 对齐）。默认部署的 Film 只用 grain-only 变体，**不打包 full 空间 FX**。
 - 冻结启动语法限制模块名 5–12 字符，所以 Film 的卡上文件名是 `GRAIN.E5P`（构建产物仍叫 `FILM_GRAIN.ep5p`）。
 - 卡包结构、切换与恢复见[部署文档](EP5_DEPLOYMENT.md)；证据写法见[验证模板](verification/README.md)。
-- 统一回归入口：`python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json`（宿主）与 `wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json`（C/MN103 模型）。缺工具链时记录 `blocked`，不伪装成 skip。
+- 统一回归入口：`python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json`（宿主）、`python -X utf8 tools/run_plugin_tests.py --tier gui --out build/evidence/gui.json`（Tk 卡包对话框，无显示记 `blocked`）与 `wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json`（C/MN103 模型）。缺工具链时记录 `blocked`，不伪装成 skip；LUT 插件 C 契约与 plugin ABI 用例属于 tier 1。
 
 仍未闭合、不得跨越的差距：真实 ISP 打包/范围/色度位置、缓存与 DMA 可见性、全幅墙钟与连拍间隔、栈高水位、正常退出与官方恢复。全部报告保持 `installable=false`、`camera_ready=false`、`physical_camera_test=false`。

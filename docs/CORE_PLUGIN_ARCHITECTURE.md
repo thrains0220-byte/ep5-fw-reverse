@@ -112,9 +112,10 @@ Studio 不再直接写裸协议目录，而是经 `ep5studio/native_card.py`：C
 
 ```powershell
 python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json
+python -X utf8 tools/run_plugin_tests.py --tier gui --out build/evidence/gui.json
 wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json
 wsl --exec python3 plugins/film/verify_target.py --out build/deploy/film-target
 wsl --exec python3 tools/verify_plugin_core.py --out build/deploy/plugin-core
 ```
 
-Tier 0 是宿主卡包/CFG/预览合同；Tier 1 是 `cc` 编译的 C 宿主合同；Tier 2/3 需要固定 MN103 工具链与 CPU 模型，缺失时记为 `blocked` 而不是通过。证据绑定提交、源码哈希、命令、退出码与 skip 原因，模板见 `docs/verification/`。
+Tier 0 是宿主卡包/CFG/预览/证据打包合同；Tier 1 是 `cc` 编译的 C 宿主合同（含 LUT 插件 8 个 C 契约用例与 plugin ABI `offsetof` 用例）；Tier 2/3 需要固定 MN103 工具链与 CPU 模型，缺失时记为 `blocked` 而不是通过；`gui` tier 跑真实 Tk 卡包对话框，无显示环境记 `blocked`，有显示时不允讫 skip。每个 step 的输出目录按证据文件名唯一，同一工作区可连续复跑。证据绑定提交、源码哈希、命令、退出码、skip 原因与脚本 JSON 计数，模板见 `docs/verification/`。本分支未推送，CI 未运行。

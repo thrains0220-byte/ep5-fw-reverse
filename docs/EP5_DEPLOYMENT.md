@@ -11,7 +11,7 @@
 ├─ EP5MODS/                ← 相机读取的目录（大写 8.3 名称）
 │  ├─ CORE.BIN             卡上核心（由 Stage1 加载，不是升级固件）
 │  ├─ LIST.TXT             CRLF 换行；行序 = 初始化/注册/处理顺序
-│  ├─ LUT.E5P    + L0000001.LUT      LUT 卡（17³=29,502 B 或 33³=215,646 B）
+│  ├─ LUT.E5P    + L0000001.LUT      LUT 卡（EP5LUT01 资产文件：17³=29,502 B / 33³=215,646 B，其中 24 B 是头）
 │  ├─ GRAIN.E5P  + FILM0001.CFG      Film 卡（grain-only + EP5CFG01）
 │  └─ MONO.E5P（可选）     与单一资产插件组合，两种顺序语义不同
 ├─ SHA256SUMS              每个卡的 SHA-256（不是签名）
@@ -23,6 +23,8 @@
 
 - 构建产物叫 `FILM_GRAIN.ep5p`，**卡上文件名必须是 `GRAIN.E5P`**（`FILM_GRAIN.E5P` 为 14 字符，会被启动器拒绝）；
 - 色表资产固定为 `L0000001.LUT`，纹理配置为 `FILM0001.CFG`。
+
+尺寸区分：EP5LUT01 资产文件 = 24 B 头 + 色表本体。17³ 色表本体 29,478 B（资产 29,502 B），33³ 色表本体 215,622 B（资产 215,646 B）；`ep5studio/preview.py` 与 `LUT.E5P` 插件接收的是**色表本体**。
 
 `LIST.TXT` 允许的 profile（严格 CRLF、无空行、重复模块拒绝）：
 
@@ -114,9 +116,14 @@ python -X utf8 tools/verify_native_card.py --card build/deploy/<卡包> --out bu
 wsl --exec python3 tools/verify_native_card.py --build build/deploy/native-core --card build/deploy/<卡包> --out build/deploy/verification/<卡包>-model
 wsl --exec python3 plugins/film/verify_target.py --out build/deploy/film-target
 wsl --exec python3 tools/verify_plugin_core.py --out build/deploy/plugin-core
+python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json
+python -X utf8 tools/run_plugin_tests.py --tier gui --out build/evidence/gui.json
+wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json
 ```
 
 模型证据必须绑定提交、源码 SHA-256、命令、退出码和 skip 原因，写法见 `docs/verification/README.md`。CRC-32/SHA-256 只发现损坏与混装，**不是签名**。
+
+证据边界（必须与证据一同引用）：本分支**未推送、未建 PR，CI 从未运行**，CI 绿灯不能当作证据；归档的 tier 0 来自 Windows 宿主，LUT 插件 C 契约（8 个用例）与 plugin ABI 用例由 tier 1 在 WSL 下覆盖；`gui` tier 在无显示环境下记 `blocked`，不是 skip。
 
 ## 6. 真机验收矩阵（未完成前不得 camera-verified）
 
