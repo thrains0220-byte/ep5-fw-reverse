@@ -106,7 +106,8 @@ def build_runtime(out):
     header=struct.pack('<16I',*head);head[-1]=zlib.crc32(header[:60]);header=struct.pack('<16I',*head)
     payload=header+raw;(out/'CORE.BIN').write_bytes(payload)
     files=[*sources,*sorted((ROOT/'firmware/core').glob('*.h')),ROOT/'firmware/core/native_runtime.ld',
-           ROOT/'firmware/film.h',ROOT/'firmware/lut.h',ROOT/'plugins/lut/lut_plugin.h',ROOT/'tools/build_native_core.py']
+           ROOT/'firmware/core/plugin_config.h',ROOT/'firmware/film.h',ROOT/'firmware/lut.h',
+           ROOT/'plugins/lut/lut_plugin.h',ROOT/'tools/build_native_core.py']
     report=dict(load_base=hex(BASE),initialized_bytes=initialized,memory_bytes=memory,entry_offset=entry,
                 sha256=hashlib.sha256(payload).hexdigest(),package_bytes=len(payload),
                 elf_sha256=hashlib.sha256(elf.read_bytes()).hexdigest(),

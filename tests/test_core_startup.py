@@ -63,3 +63,12 @@ class CoreStartupTests(unittest.TestCase):
 
     def test_duplicate_or_invalid_manifest_basename(self):
         self.run_cases("manifest")
+
+    def test_typed_config_scratch_and_asset_mutual_exclusion(self):
+        self.run_cases("film", "mono_film", "lut_film")
+
+    def test_bad_config_scratch_allocation_and_overlap_fail_closed(self):
+        self.run_cases("cfg_bad", "cfg_version", "cfg_scratch", "cfg_overlap")
+
+    def test_film_stop_failure_retains_scratch_until_retry(self):
+        self.run_cases("film_stop")

@@ -3,23 +3,28 @@
 #define EP5_CORE_STARTUP_H
 
 #include "module_manager.h"
+#include "plugin_config.h"
 
 #define EP5_STARTUP_LIMIT EP5_PHOTO_MAX_EFFECTS
 #define EP5_STARTUP_CHUNK 4096u
 #define EP5_STARTUP_LIST_BYTES 256u
 
-/* LIST.TXT, in order: MODULE.E5P or MODULE.E5P ASSET.LUT, one row per
- * module. Uppercase ASCII 8.3 basenames. Blank lines, LF/CRLF and a final
+/* LIST.TXT, in order: MODULE.E5P or MODULE.E5P ASSET.LUT/CFG, one row
+ * per module. Uppercase ASCII 8.3 basenames. Blank lines, LF/CRLF and a final
  * line without LF are accepted. The platform supplies the card directory. */
 struct ep5_startup_entry { char module[13], asset[13]; };
 struct ep5_startup_space {
-    uint8_t *arena, *asset;  /* asset holds the entire EP5LUT01 file */
+    uint8_t *arena, *asset;  /* arena is executable/writable; asset is immutable */
     size_t arena_bytes, asset_bytes;
+    void *scratch;          /* platform-owned, zeroed, module-lifetime storage */
+    size_t scratch_bytes;
     uint32_t execution_base;
 };
 struct ep5_startup_asset {
-    const uint16_t *table;  /* verified little-endian RGB16; null for no asset */
-    uint32_t values, number, crc;
+    const uint8_t *data;    /* complete verified asset file */
+    uint32_t bytes, kind, crc;
+    const uint16_t *table;  /* verified LUT compatibility view; null for config */
+    uint32_t values, number;
 };
 
 struct ep5_startup_platform {
@@ -36,7 +41,8 @@ struct ep5_startup_platform {
     int (*reserve)(void *, unsigned slot, const struct ep5_startup_entry *, struct ep5_startup_space *);
     void (*release)(void *, unsigned slot, const struct ep5_startup_space *);
     int (*bind)(void *, unsigned slot, const struct ep5_startup_entry *,
-                const struct ep5_startup_asset *, const void **config);
+                const struct ep5_startup_asset *, struct ep5_startup_space *,
+                const void **config);
     ep5_module_exec_sync exec_sync;
     /* publish is the capture-side synchronization point. (NULL,0) revokes
      * future begins. Serialize capture acquisition AND begin with it. The
@@ -55,7 +61,7 @@ enum ep5_startup_phase {
 };
 enum ep5_startup_error {
     EP5_BOOT_NO_ERROR, EP5_BOOT_MANIFEST, EP5_BOOT_IO, EP5_BOOT_ASSET,
-    EP5_BOOT_SPACE, EP5_BOOT_CONFIG, EP5_BOOT_MODULE
+    EP5_BOOT_SPACE, EP5_BOOT_CONFIG, EP5_BOOT_MODULE, EP5_BOOT_UNSUPPORTED
 };
 struct ep5_startup_slot {
     struct ep5_startup_space space;
