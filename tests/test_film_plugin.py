@@ -23,8 +23,17 @@ PROGRAM = r'''
 int ep5_plugin_start(const struct ep5_plugin_env *, const void *);
 int ep5_plugin_stop(const struct ep5_plugin_env *);
 
-static uint32_t pixel_words[256];
-static unsigned partial_failure;
+static uint32_t pixel_words[512];
+static uint32_t scratch_words[11000];
+static unsigned partial_failure, force_scratch_short;
+
+size_t __real_ep5_film_fx_scratch_bytes(uint32_t, const struct ep5_film_fx_settings *);
+size_t __wrap_ep5_film_fx_scratch_bytes(uint32_t width,
+                                       const struct ep5_film_fx_settings *settings)
+{
+    if (force_scratch_short && width != EP5_CFG01_MAX_WIDTH) return SIZE_MAX;
+    return __real_ep5_film_fx_scratch_bytes(width, settings);
+}
 
 int __real_ep5_film_fx_apply(const struct ep5_image *, unsigned,
                             const struct ep5_film_fx_settings *, void *, size_t,
@@ -191,8 +200,12 @@ static void test_all_off_and_validation(void)
     body[4] = 0; body[12] = 1;
     assert(ep5_plugin_start(&env, &config) == EP5_CORE_INVALID);
     body[12] = 0; body[5] = 1;
-    assert(ep5_plugin_start(&env, &config) == EP5_CORE_UNSUPPORTED);
-    assert(fake.registrations == 1);
+    config.scratch = scratch_words; config.scratch_bytes = 42528;
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_OK);
+    assert(fake.effect.begin(fake.effect.context, 1) == 1);
+    fake.effect.end(fake.effect.context, 1, EP5_CORE_STYLED);
+    assert(ep5_plugin_stop(&env) == EP5_CORE_OK);
+    assert(fake.registrations == 2);
 }
 
 struct backend_counts {
@@ -263,6 +276,99 @@ static void test_core_cancellation_discard_and_reload(void)
     assert(ep5_plugin_stop(&env) == EP5_CORE_OK);
 }
 
+static void test_spatial_scratch_and_output(void)
+{
+    struct fake_api_state fake;
+    struct ep5_core_api api;
+    struct ep5_plugin_env env;
+    struct ep5_plugin_runtime_config config;
+    struct ep5_photo_pass pass;
+    uint8_t body[32], source[2048], first[2048];
+    const unsigned width = 32, height = 17;
+    const size_t stride = 72;
+    memset(&fake, 0, sizeof fake); memset(&api, 0, sizeof api);
+    api.bytes = sizeof api; api.abi = EP5_CORE_ABI; api.profile = EP5_PROFILE_E108_18;
+    api.capabilities = EP5_CORE_PHOTO | EP5_CAP_CONFIG_CFG01 |
+        EP5_CAP_PLATFORM_SCRATCH | EP5_CAP_TOKEN_SEED | EP5_CAP_FRAME_CONTRACT_V1;
+    api.photo_register = fake_register; api.photo_unregister = fake_unregister;
+    env.bytes = sizeof env; env.owner = 1; env.api = &api; env.core = &fake;
+    payload(body, 256, 0, 100, 80, 1, 40);
+    config.header.bytes = sizeof config; config.header.kind = EP5_CONFIG_KIND_FILM_FX;
+    config.header.version = 1; config.payload = body;
+    config.scratch = scratch_words; config.scratch_bytes = 42528;
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_OK);
+
+    fill_pixels(width, height, stride); memcpy(source, pixel_words, stride * height);
+    memset(&pass, 0, sizeof pass);
+    pass.bytes = sizeof pass; pass.token = 11; pass.encoding = EP5_BT601_FULL_YUYV;
+    pass.image.data = (uint8_t *)pixel_words; pass.image.capacity = sizeof pixel_words;
+    pass.image.width = width; pass.image.height = height; pass.image.stride = stride;
+    assert(fake.effect.begin(fake.effect.context, 11) == 1);
+    assert(fake.effect.process(fake.effect.context, &pass) == EP5_CORE_STYLED);
+    memcpy(first, pixel_words, stride * height);
+    assert(memcmp(first, source, stride * height) != 0);
+    for (unsigned y = 0; y < height; ++y) {
+        for (size_t i = 2u * width; i < stride; ++i)
+            assert(first[(size_t)y * stride + i] == source[(size_t)y * stride + i]);
+    }
+    fake.effect.end(fake.effect.context, 11, EP5_CORE_STYLED);
+    memcpy(pixel_words, source, stride * height);
+    assert(fake.effect.begin(fake.effect.context, 11) == 1);
+    assert(fake.effect.process(fake.effect.context, &pass) == EP5_CORE_STYLED);
+    assert(memcmp(first, pixel_words, stride * height) == 0);
+    fake.effect.end(fake.effect.context, 11, EP5_CORE_STYLED);
+
+    /* Force the claimed-width query to exceed the allocation. The plugin must
+     * reject before writing even though start accepted the 4608-wide budget. */
+    memcpy(pixel_words, source, stride * height);
+    force_scratch_short = 1;
+    assert(fake.effect.begin(fake.effect.context, 12) == 1);
+    assert(fake.effect.process(fake.effect.context, &pass) == EP5_CORE_INVALID);
+    assert(memcmp(source, pixel_words, stride * height) == 0);
+    fake.effect.end(fake.effect.context, 12, EP5_CORE_INVALID);
+    force_scratch_short = 0;
+    assert(ep5_plugin_stop(&env) == EP5_CORE_OK);
+
+    /* Maximum-width start preflight: one byte short must not publish. */
+    payload(body, 256, 0, 1, 0, 0, 0);
+    config.scratch_bytes = 41471;
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_INVALID);
+    assert(fake.registrations == 1);
+    config.scratch_bytes = 41472;
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_OK);
+    assert(ep5_plugin_stop(&env) == EP5_CORE_OK);
+
+    payload(body, 256, 0, 100, 100, 2, 100);
+    config.scratch_bytes = 42527;
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_INVALID);
+    config.scratch_bytes = 42528;
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_OK);
+    assert(ep5_plugin_stop(&env) == EP5_CORE_OK);
+
+    /* Allocation failure and frame/scratch overlap fail before writing. */
+    config.scratch = 0;
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_INVALID);
+    config.scratch = scratch_words;
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_OK);
+    uint8_t *overlap_frame = (uint8_t *)scratch_words + 8;
+    memcpy(overlap_frame, source, stride * height);
+    pass.image.data = overlap_frame;
+    pass.image.capacity = sizeof scratch_words - 8;
+    assert(fake.effect.begin(fake.effect.context, 12) == 1);
+    pass.token = 12;
+    assert(fake.effect.process(fake.effect.context, &pass) == EP5_CORE_INVALID);
+    assert(memcmp(source, overlap_frame, stride * height) == 0);
+    fake.effect.end(fake.effect.context, 12, EP5_CORE_INVALID);
+    assert(ep5_plugin_stop(&env) == EP5_CORE_OK);
+
+    /* amount_q8=0 bypasses even explicitly populated spatial controls. */
+    payload(body, 0, 100, 100, 100, 0, 100);
+    config.scratch = scratch_words;
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_OK);
+    assert(fake.effect.begin(fake.effect.context, 13) == 0);
+    assert(ep5_plugin_stop(&env) == EP5_CORE_OK);
+}
+
 static void test_stop_failure_retains_registration(void)
 {
     struct fake_api_state fake;
@@ -296,6 +402,7 @@ int main(void)
     test_grain_determinism();
     test_all_off_and_validation();
     test_core_cancellation_discard_and_reload();
+    test_spatial_scratch_and_output();
     test_stop_failure_retains_registration();
     puts("film plugin host contract: ok");
     return 0;
@@ -330,7 +437,8 @@ class FilmPluginHostTests(unittest.TestCase):
              "-fno-pie", "-no-pie", "-Ifirmware/core", "-Ifirmware",
              source_arg, "plugins/film/plugin.c", "firmware/film_fx.c",
              "firmware/film.c", "firmware/lut.c", "firmware/core/photo_core.c",
-             "firmware/core/runtime.c", "-Wl,--wrap=ep5_film_fx_apply", "-o", exe],
+             "firmware/core/runtime.c", "-Wl,--wrap=ep5_film_fx_apply",
+             "-Wl,--wrap=ep5_film_fx_scratch_bytes", "-o", exe],
             cwd=ROOT, capture_output=True, timeout=90)
         if compiled.returncode:
             raise RuntimeError(compiled.stderr.decode("utf-8", errors="replace"))

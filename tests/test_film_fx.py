@@ -186,6 +186,30 @@ class FilmFxTests(unittest.TestCase):
         self.assertEqual(stopped[:16 * stride], result[:16 * stride])
         self.assertEqual(stopped[16 * stride:], source[16 * stride:])
 
+    def test_full_width_scratch_contract_and_reproducibility(self):
+        width, height, stride = 4608, 3456, 9220
+        row = bytearray(b"\xa5" * stride)
+        row[0:2 * width:2] = bytes(
+            255 if 1800 <= x < 2800 else (x * 3 + (x // 97) * 29) % 192
+            for x in range(width))
+        row[1:2 * width:2] = bytes([128]) * width
+        source = bytearray()
+        for _ in range(height):
+            source.extend(row)
+        settings = Settings(37, 100, 85, 0x12345678, 2, 53)
+        self.assertEqual(self.lib.ep5_film_fx_scratch_bytes(width, C.byref(settings)), 42528)
+        first = bytearray(source)
+        self.assertEqual(self.apply(first, width, height, stride, settings,
+                                    scratch_bytes=42528), 0)
+        self.assertNotEqual(first, source)
+        second = bytearray(source)
+        self.assertEqual(self.apply(second, width, height, stride, settings,
+                                    scratch_bytes=42528), 0)
+        self.assertEqual(first, second)
+        for y in range(height):
+            padding = slice(y * stride + width * 2, (y + 1) * stride)
+            self.assertEqual(first[padding], source[padding])
+
     def test_invalid_requests_fail_before_writing(self):
         original = bytes(range(32))
         settings = Settings(25, 25, 25, 0)

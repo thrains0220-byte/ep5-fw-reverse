@@ -54,16 +54,17 @@ static int process(void *context, const struct ep5_photo_pass *pass)
         pass->image.width > EP5_CFG01_MAX_WIDTH)
         return EP5_CORE_INVALID;
 
-    /* Grain-only currently needs no scratch. The spatial implementation adds
-     * its width-dependent preflight here before the first pixel is written. */
+    /* Recompute from the claimed frame width before the first pixel write.
+     * The start-time check uses the maximum supported width; this check keeps
+     * narrower or otherwise unexpected claims fail-closed as well. */
     size_t required = ep5_film_fx_scratch_bytes(pass->image.width, &state.settings);
     if (required > state.scratch_bytes || (required && !state.scratch))
         return EP5_CORE_INVALID;
-    if (required) {
+    if (state.scratch_bytes) {
         size_t span = (size_t)(pass->image.height - 1u) * pass->image.stride +
                       (size_t)pass->image.width * 2u;
         if (ep5_region_overlap((uintptr_t)pass->image.data, span,
-                               (uintptr_t)state.scratch, required))
+                               (uintptr_t)state.scratch, state.scratch_bytes))
             return EP5_CORE_INVALID;
     }
 
@@ -113,22 +114,24 @@ int ep5_plugin_start(const struct ep5_plugin_env *env, const void *configuration
     for (unsigned i = 16; i < EP5_CFG01_FILM_PAYLOAD_BYTES; ++i)
         if (payload[i]) return EP5_CORE_INVALID;
 
-    /* W3.1 is deliberately grain-only. Spatial controls remain closed until
-     * W3.2 supplies and validates their platform scratch contract. */
-    if (halation || bloom || clarity) return EP5_CORE_UNSUPPORTED;
-    if ((config->scratch_bytes && !config->scratch) ||
-        ((uintptr_t)config->scratch & 7u))
+    if (config->scratch_bytes > EP5_CFG01_MAX_SCRATCH_BYTES ||
+        (config->scratch_bytes && (!config->scratch || ((uintptr_t)config->scratch & 7u))))
         return EP5_CORE_INVALID;
 
-    state.settings.grain = scaled_amount(grain, amount);
-    state.settings.halation = 0;
-    state.settings.bloom = 0;
-    state.settings.clarity = 0;
-    state.settings.halo_tint = tint;
-    state.settings.seed = 0; /* Replaced from each token in begin. */
+    struct ep5_film_fx_settings settings;
+    settings.grain = scaled_amount(grain, amount);
+    settings.halation = scaled_amount(halation, amount);
+    settings.bloom = scaled_amount(bloom, amount);
+    settings.clarity = scaled_amount(clarity, amount);
+    settings.halo_tint = tint;
+    settings.seed = 0; /* Replaced from each token in begin. */
+    size_t maximum = ep5_film_fx_scratch_bytes(EP5_CFG01_MAX_WIDTH, &settings);
+    if (maximum > config->scratch_bytes) return EP5_CORE_INVALID;
+    state.settings = settings;
     state.scratch = config->scratch;
     state.scratch_bytes = config->scratch_bytes;
-    state.enabled = state.settings.grain != 0;
+    state.enabled = state.settings.grain || state.settings.halation ||
+                    state.settings.bloom || state.settings.clarity;
     state.env = *env;
 
     const struct ep5_photo_effect effect = {
