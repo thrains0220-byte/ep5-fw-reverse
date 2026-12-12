@@ -201,11 +201,16 @@ static void test_all_off_and_validation(void)
     assert(ep5_plugin_start(&env, &config) == EP5_CORE_INVALID);
     body[12] = 0; body[5] = 1;
     config.scratch = scratch_words; config.scratch_bytes = 42528;
+#ifdef EP5_FILM_PLUGIN_GRAIN_ONLY
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_UNSUPPORTED);
+    assert(fake.registrations == 1);
+#else
     assert(ep5_plugin_start(&env, &config) == EP5_CORE_OK);
     assert(fake.effect.begin(fake.effect.context, 1) == 1);
     fake.effect.end(fake.effect.context, 1, EP5_CORE_STYLED);
     assert(ep5_plugin_stop(&env) == EP5_CORE_OK);
     assert(fake.registrations == 2);
+#endif
 }
 
 struct backend_counts {
@@ -296,6 +301,13 @@ static void test_spatial_scratch_and_output(void)
     config.header.bytes = sizeof config; config.header.kind = EP5_CONFIG_KIND_FILM_FX;
     config.header.version = 1; config.payload = body;
     config.scratch = scratch_words; config.scratch_bytes = 42528;
+#ifdef EP5_FILM_PLUGIN_GRAIN_ONLY
+    (void)width; (void)height; (void)stride;
+    (void)pass; (void)source; (void)first;
+    assert(ep5_plugin_start(&env, &config) == EP5_CORE_UNSUPPORTED);
+    assert(fake.registrations == 0);
+    return;
+#else
     assert(ep5_plugin_start(&env, &config) == EP5_CORE_OK);
 
     fill_pixels(width, height, stride); memcpy(source, pixel_words, stride * height);
@@ -367,6 +379,7 @@ static void test_spatial_scratch_and_output(void)
     assert(ep5_plugin_start(&env, &config) == EP5_CORE_OK);
     assert(fake.effect.begin(fake.effect.context, 13) == 0);
     assert(ep5_plugin_stop(&env) == EP5_CORE_OK);
+#endif
 }
 
 static void test_stop_failure_retains_registration(void)
@@ -443,6 +456,22 @@ class FilmPluginHostTests(unittest.TestCase):
         if compiled.returncode:
             raise RuntimeError(compiled.stderr.decode("utf-8", errors="replace"))
         cls.prefix, cls.exe = prefix, exe
+        grain_exe = str(Path(temp.name) / "film-grain-contract")
+        if WINDOWS:
+            grain_exe = wslpath(grain_exe)
+        grain_compiled = subprocess.run(
+            [*prefix, "cc", "-std=c99", "-O1", "-Wall", "-Wextra", "-Werror",
+             "-DEP5_FILM_PLUGIN_GRAIN_ONLY", "-DEP5_FILM_FX_GRAIN_ONLY",
+             "-fno-pie", "-no-pie", "-Ifirmware/core", "-Ifirmware",
+             source_arg, "plugins/film/plugin.c", "firmware/film_fx.c",
+             "firmware/film.c", "firmware/lut.c", "firmware/core/photo_core.c",
+             "firmware/core/runtime.c",
+             "-Wl,--wrap=ep5_film_fx_apply",
+             "-Wl,--wrap=ep5_film_fx_scratch_bytes", "-o", grain_exe],
+            cwd=ROOT, capture_output=True, timeout=90)
+        if grain_compiled.returncode:
+            raise RuntimeError(grain_compiled.stderr.decode("utf-8", errors="replace"))
+        cls.grain_exe = grain_exe
 
     def test_host_lifecycle_and_failure_contract(self):
         result = subprocess.run([*self.prefix, self.exe], cwd=ROOT,
@@ -450,20 +479,50 @@ class FilmPluginHostTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
         self.assertIn(b"film plugin host contract: ok", result.stdout)
 
+    def test_grain_variant_rejects_spatial_and_keeps_lifecycle(self):
+        result = subprocess.run([*self.prefix, self.grain_exe], cwd=ROOT,
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))
+        self.assertIn(b"film plugin host contract: ok", result.stdout)
+
     @unittest.skipUnless(sys.platform.startswith("linux") and
                          (ROOT / "toolchains/mn103/bin/mn10300-elf-gcc").exists(),
                          "requires the pinned MN103 cross-toolchain")
-    def test_independent_e5p1_package(self):
-        from tools.build_plugin import build_plugin
+    def test_e5p1_variants_and_arena_limit(self):
+        from plugins.film.build_variant import build_variant
         with tempfile.TemporaryDirectory() as tmp:
-            manifest = build_plugin(ROOT / "plugins/film/plugin.c",
-                                    Path(tmp) / "film.ep5p",
-                                    [ROOT / "firmware/film_fx.c", ROOT / "firmware/film.c",
-                                     ROOT / "firmware/lut.c"])
-            self.assertEqual(manifest["abi"], 1)
-            self.assertEqual(manifest["isa"], 89)
-            self.assertTrue(manifest["plain_mn103_instruction_set"])
-            self.assertFalse(manifest["physical_camera_test"])
+            grain = build_variant("grain", Path(tmp) / "FILM_GRAIN.ep5p")
+            repeat = build_variant("grain", Path(tmp) / "FILM_GRAIN_REPEAT.ep5p")
+            full = build_variant("full", Path(tmp) / "FILM_FULL_FUTURE.ep5p")
+            self.assertEqual(grain["sha256"], repeat["sha256"])
+            self.assertLessEqual(grain["package_bytes"], 3072)
+            self.assertTrue(grain["deployable"])
+            self.assertGreater(full["package_bytes"], 3072)
+            self.assertFalse(full["deployable"])
+            self.assertEqual(full["status"], "non-deployable/future")
+            for manifest in (grain, full):
+                self.assertEqual(manifest["abi"], 1)
+                self.assertEqual(manifest["isa"], 89)
+                self.assertTrue(manifest["plain_mn103_instruction_set"])
+                self.assertFalse(manifest["physical_camera_test"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux") and
+                         (ROOT / "toolchains/mn103/bin/mn10300-elf-gcc").exists() and
+                         (ROOT / "external/em10-fw/emu/cpu.c").exists(),
+                         "requires the pinned MN103 toolchain and CPU emulator")
+    def test_target_load_stop_reload_in_3k_arena(self):
+        from plugins.film.verify_target import verify_target
+        with tempfile.TemporaryDirectory() as tmp:
+            report = verify_target(Path(tmp))
+            self.assertEqual(len(report["cases"]), 6)
+            self.assertLessEqual(report["grain"]["package_bytes"], 3072)
+            self.assertFalse(report["physical_camera_test"])
+            for case in report["cases"]:
+                self.assertEqual(case["result"], 0)
+                if case["name"] == "grain_load_reload":
+                    self.assertEqual(case["plugin_starts"], 2)
+                    self.assertEqual(case["plugin_stops"], 2)
+                    self.assertEqual(case["owner_changed"], 1)
 
 
 if __name__ == "__main__":

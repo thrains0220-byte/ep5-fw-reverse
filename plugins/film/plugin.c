@@ -114,6 +114,12 @@ int ep5_plugin_start(const struct ep5_plugin_env *env, const void *configuration
     for (unsigned i = 16; i < EP5_CFG01_FILM_PAYLOAD_BYTES; ++i)
         if (payload[i]) return EP5_CORE_INVALID;
 
+#ifdef EP5_FILM_PLUGIN_GRAIN_ONLY
+    /* The deployable variant is intentionally grain-only. Reject spatial
+     * controls instead of silently accepting and ignoring them. */
+    if (halation || bloom || clarity) return EP5_CORE_UNSUPPORTED;
+    if (config->scratch_bytes) return EP5_CORE_INVALID;
+#endif
     if (config->scratch_bytes > EP5_CFG01_MAX_SCRATCH_BYTES ||
         (config->scratch_bytes && (!config->scratch || ((uintptr_t)config->scratch & 7u))))
         return EP5_CORE_INVALID;
