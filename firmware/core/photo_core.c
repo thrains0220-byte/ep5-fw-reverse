@@ -40,7 +40,9 @@ static int unregister_owner(const struct ep5_plugin_env *env)
 }
 
 const struct ep5_core_api ep5_core_api = {
-    sizeof(struct ep5_core_api), EP5_CORE_ABI, EP5_PROFILE_E108_18, EP5_CORE_PHOTO,
+    sizeof(struct ep5_core_api), EP5_CORE_ABI, EP5_PROFILE_E108_18,
+    EP5_CORE_PHOTO | EP5_CAP_CONFIG_CFG01 | EP5_CAP_PLATFORM_SCRATCH |
+    EP5_CAP_TOKEN_SEED | EP5_CAP_FRAME_CONTRACT_V1,
     register_effect, unregister_owner
 };
 
@@ -50,6 +52,21 @@ void ep5_photo_core_init(struct ep5_photo_core *core)
         uint8_t *bytes = (uint8_t *)core;
         for (size_t i=0; i<sizeof *core; ++i) bytes[i]=0;
     }
+}
+
+int ep5_image_contract_valid(const struct ep5_image *image)
+{
+    if (!ep5_image_valid(image) || ((uintptr_t)image->data & 3u)) return 0;
+    size_t row=(size_t)image->width*2u;
+    size_t span=(size_t)(image->height-1u)*image->stride+row;
+    return span-1u<=UINTPTR_MAX-(uintptr_t)image->data;
+}
+
+int ep5_photo_frame_valid(const struct ep5_image *image, unsigned encoding,
+                          uint32_t width, uint32_t height)
+{
+    return ep5_image_contract_valid(image) && ep5_film_layout(encoding) &&
+           image->width==width && image->height==height;
 }
 
 int ep5_core_plugin_env(struct ep5_plugin_env *env, struct ep5_photo_core *core, uint32_t owner)
@@ -126,7 +143,8 @@ int ep5_core_photo_ready(struct ep5_photo_core *core, uint32_t token, const stru
     }
     pass.encoding=encoding;
     int result=EP5_CORE_OK;
-    if (!ep5_image_valid(&pass.image) || pass.image.width!=core->width || pass.image.height!=core->height)
+    if (!ep5_image_contract_valid(&pass.image) ||
+        pass.image.width!=core->width || pass.image.height!=core->height)
         result=EP5_CORE_DISCARDED;
     if (result==EP5_CORE_OK) {
         size_t span=(size_t)(pass.image.height-1u)*pass.image.stride+(size_t)pass.image.width*2u;
