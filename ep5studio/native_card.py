@@ -352,45 +352,65 @@ def publish(out, entries, files, *, purpose, extra):
 def require_grain_package(raw, manifest=None, name="GRAIN.E5P"):
     """Accept only the deployable grain-only Film package, never FILM_FULL_FUTURE."""
     raw = bytes(raw)
+    if len(raw) > ASSET_ARENA:
+        # The full/spatial-FX variant is 4,148 B; name the reason before the
+        # generic layout validation so the refusal explains itself.
+        raise ValueError(
+            f"Film 包 {len(raw)} B 超过 {ASSET_ARENA} B arena 预留：full/空间 FX 变体"
+            f"（FILM_FULL_FUTURE.ep5p = 4,148 B > 3,072 B）保持 non-deployable/future，"
+            "只能部署 grain-only 变体")
     info = validate_plugin(raw, ASSET_ARENA)
     if manifest is not None:
         manifest = dict(manifest)
         if manifest.get("variant") != "grain":
-            raise ValueError(f"默认部署只接受 grain 变体，拒绝 {manifest.get('variant')!r}")
+            raise ValueError(f"默认部署只接受 grain 变体（grain-only），拒绝 "
+                             f"{manifest.get('variant')!r}：full 空间 FX 变体为 "
+                             "non-deployable/future")
         if manifest.get("deployable") is not True:
             raise ValueError("默认部署只接受 deployable=true 的 grain 包，"
                              "full 空间 FX 包保持 non-deployable/future")
         if manifest.get("sha256") and manifest["sha256"] != _sha(raw):
             raise ValueError("Film 包与构建清单 SHA-256 不一致")
-    if len(raw) > ASSET_ARENA:
-        raise ValueError(f"Film 包 {len(raw)} B 超过 {ASSET_ARENA} B arena，"
-                         "full 空间 FX 变体不得作为默认部署")
     return dict(info, package_bytes=len(raw), sha256=_sha(raw), module=name,
-                variant="grain", deployable=True)
+                variant="grain", deployable=True,
+                variant_unverified=manifest is None)
 
 
-def publish_lut_card(out, *, core, lut, mono=None, table, mode="lut", asset_number=1,
+def publish_lut_card(out, *, core, lut=None, mono=None, table=None, mode="lut", asset_number=1,
                      project=None, purpose="LUT 卡包：CORE.BIN + LUT 插件 + 17³/33³ 色表。"):
-    """Publish a LUT (optionally MONO-composed) card from already built bytes."""
+    """Publish a LUT/MONO/off card from already built bytes.
+
+    `lut` and `table` are only required by the modes whose LIST.TXT references
+    `LUT.E5P`; a mono-only or off card must not be forced to carry an unused
+    LUT plugin or colour table.
+    """
     if mode not in LUT_MODES + ("mono", "off"):
         raise ValueError(f"不是 LUT 模式：{mode!r}")
-    if len(table) not in TABLE_BYTES_BY_SIDE.values():
+    entries = MODES[mode]
+    needs_lut = any(entry.module == "LUT.E5P" for entry in entries)
+    if needs_lut:
+        if lut is None:
+            raise ValueError(f"{mode} 模式需要 LUT.E5P")
+    if table is not None and len(table) not in TABLE_BYTES_BY_SIDE.values():
         raise ValueError("色表长度必须为 17³ 或 33³ RGB16LE")
+    if needs_lut and table is None:
+        raise ValueError(f"{mode} 模式需要 17³ 或 33³ 色表")
     if mono is not None:
         validate_plugin(bytes(mono), PLAIN_ARENA)
-    entries = MODES[mode]
     files = {"CORE.BIN": bytes(core)}
-    if any(entry.module == "LUT.E5P" for entry in entries):
+    if needs_lut:
         files["LUT.E5P"] = bytes(lut)
         files["L0000001.LUT"] = pack_lut(asset_number, table)
-    else:
+    elif lut is not None:
+        # Unused by the manifest, but a caller that supplies it gets it checked.
         validate_plugin(bytes(lut), ASSET_ARENA)
     if any(entry.module == "MONO.E5P" for entry in entries):
         if mono is None:
             raise ValueError(f"{mode} 模式需要 MONO.E5P")
         files["MONO.E5P"] = bytes(mono)
     files["LIST.TXT"] = render_list(entries)
-    side = next(s for s, n in TABLE_BYTES_BY_SIDE.items() if n == len(table))
+    side = (next(s for s, n in TABLE_BYTES_BY_SIDE.items() if n == len(table))
+            if table is not None else None)
     extra = dict(mode=mode, lut_side=side, asset_number=asset_number, film=None)
     if project is not None:
         extra["project"] = project

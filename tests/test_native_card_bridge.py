@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 import zlib
@@ -21,6 +23,7 @@ from tools import build_native_card
 from tools.prepare_native_core_card import validate_core, validate_plugin
 
 PROFILE = 0x45108180
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def executable(plugin=False, payload_bytes=16):
@@ -232,10 +235,49 @@ class NativeCardBridgeTests(unittest.TestCase):
         big = executable(plugin=True, payload_bytes=4000)
         with self.assertRaises(ValueError) as caught:
             require_grain_package(big)
-        self.assertIn("arena", str(caught.exception))
+        message = str(caught.exception)
+        self.assertIn("full", message)
+        self.assertIn("4,148 B", message)
+        self.assertIn("3,072", message)
+        grain = require_grain_package(self.lut)
+        self.assertEqual(grain["variant"], "grain")
+        self.assertTrue(grain["variant_unverified"])
+        confirmed = require_grain_package(self.lut, manifest)
+        self.assertFalse(confirmed["variant_unverified"])
         self.assertFalse((self.root / "full").exists())
         self.assertFalse((self.root / "spatial").exists())
         self.assertFalse(list(self.root.glob(".ep5-card-*")))
+
+    def test_cli_publishes_mono_only_and_off_cards(self):
+        valid_manifest = dict(variant="grain", deployable=True,
+                              sha256=hashlib.sha256(self.lut).hexdigest())
+        self.assertFalse(require_grain_package(self.lut, valid_manifest)["variant_unverified"])
+        core = self.root / "CORE.BIN"
+        core.write_bytes(self.core)
+        mono = self.root / "MONO.E5P"
+        mono.write_bytes(self.mono)
+        from tools.verify_native_card import inspect as inspect_tool
+        for mode, listing, arena in (("mono", b"MONO.E5P\r\n", 1024), ("off", b"", 0)):
+            with self.subTest(mode=mode):
+                out = self.root / f"cli-{mode}"
+                result = subprocess.run(
+                    [sys.executable, "-X", "utf8", str(ROOT / "tools/build_native_card.py"),
+                     "--out", str(out), "--mode", mode, "--core", str(core),
+                     "--mono", str(mono)],
+                    cwd=ROOT, capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'"mode": "{mode}"', result.stdout)
+                self.assertEqual((out / "EP5MODS/LIST.TXT").read_bytes(), listing)
+                report = inspect_card(out)
+                self.assertEqual(report["modes"], [mode])
+                self.assertEqual(report["plugin_arena_bytes"], arena)
+                self.assertIsNone(report["assets"].get("L0000001.LUT"))
+                self.assertFalse(report["installable"])
+                evidence = self.root / f"evidence/cli-{mode}.json"
+                verified = inspect_tool(out, evidence)
+                self.assertEqual(verified["modes"], [mode])
+                self.assertTrue(json.loads(evidence.read_text(encoding="utf-8"))
+                                ["crc_is_not_a_signature"])
 
     def test_film_card_builds_through_the_grain_entry(self):
         calls = []

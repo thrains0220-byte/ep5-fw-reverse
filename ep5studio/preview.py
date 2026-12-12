@@ -36,7 +36,8 @@ def _sample33(lut: np.ndarray, rgb16: np.ndarray) -> np.ndarray:
 def sample33_rgb16(table: bytes, rgb16: np.ndarray) -> np.ndarray:
     """Mirror firmware/lut.c:ep5_lut33_sample16 for an [N,3] RGB16 array."""
     if not isinstance(table, bytes) or len(table) != TABLE_BYTES_BY_SIDE[33]:
-        raise ValueError("expected a 215646-byte RGB16LE 33-point LUT")
+        raise ValueError("expected a 215622-byte RGB16LE 33-point table "
+                         "(215646-byte EP5LUT01 asset file)")
     return _sample33(np.frombuffer(table, dtype="<u2").reshape(-1, 3), rgb16)
 
 
@@ -46,7 +47,8 @@ def preview_rgb8(pixels: np.ndarray, table: bytes, amount_q8: int = 256) -> np.n
             or pixels.shape[2] != 3 or min(pixels.shape[:2]) < 1):
         raise ValueError("expected a nonempty uint8 RGB image [H,W,3]")
     if not isinstance(table, bytes) or len(table) not in TABLE_BYTES_BY_SIDE.values():
-        raise ValueError("expected a 29478- or 215646-byte RGB16LE LUT")
+        raise ValueError("expected a 29478- or 215622-byte RGB16LE table "
+                         "(asset files are 24 B larger: 29502 / 215646 bytes)")
     if type(amount_q8) is not int or not 0 <= amount_q8 <= 256:
         raise ValueError("strength must be an integer from 0 through 256")
     if amount_q8 == 0:

@@ -1,9 +1,11 @@
-"""Publish a deployable EP5MODS card directory: LUT (17³/33³) or grain-only Film.
+"""Publish a deployable EP5MODS card directory: LUT 17³/33³, MONO, or grain-only Film.
 
-LUT cards take already built `CORE.BIN`, `LUT.E5P` and an optional `MONO.E5P`;
-the 17³/33³ `L0000001.LUT` asset is compiled from a `.cube` in the same run.
-Film cards always use the grain-only build entry `plugins/film/build_variant.py`
-(`--variant grain`), never `FILM_FULL_FUTURE.ep5p`, and write an `EP5CFG01` with
+LUT-family cards (`lut`, `lut-mono`, `mono-lut`) take already built `CORE.BIN`,
+`LUT.E5P` and an optional `MONO.E5P`; the 17³/33³ `L0000001.LUT` asset is compiled
+from a `.cube` in the same run. `mono` and `off` are LUT-family cards too (no LUT
+plugin, no colour table; `off` writes an empty `LIST.TXT`). Film cards always use
+the grain-only build entry `plugins/film/build_variant.py` (`--variant grain`),
+never `FILM_FULL_FUTURE.ep5p`, and write an `EP5CFG01` with
 halation/bloom/clarity=0 and scratch=0. Building the MN103 binaries requires the
 cross toolchain, so run this under WSL together with `tools/build_native_core.py`
 and `plugins/film/build_variant.py`.
@@ -72,14 +74,23 @@ def build(args):
     mono = Path(args.mono).read_bytes() if args.mono else None
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    if mode in LUT_MODES:
-        table, side, source = load_table(args.cube, args.asset, args.side)
-        report = publish_lut_card(out, core=core, lut=Path(args.lut).read_bytes(), mono=mono,
-                                  table=table, mode=mode,
-                                  purpose=f"LUT 卡包（{side}³）：CORE.BIN + LUT 插件 + EP5LUT01 色表。",
-                                  project=dict(source=str(source) if source else None,
-                                               source_sha256=digest(source) if source else None,
-                                               table_sha256=hashlib.sha256(table).hexdigest()))
+    # `mono` and `off` are LUT-family cards: they publish through
+    # `publish_lut_card` and must never be routed into the Film branch.
+    if mode not in FILM_MODES:
+        lut = Path(args.lut).read_bytes() if args.lut else None
+        table = side = source = None
+        if mode in LUT_MODES:
+            table, side, source = load_table(args.cube, args.asset, args.side)
+        report = publish_lut_card(
+            out, core=core, lut=lut, mono=mono, table=table, mode=mode,
+            purpose=(f"LUT 卡包（{side}³）：CORE.BIN + LUT 插件 + EP5LUT01 色表。"
+                     if table is not None else
+                     f"原生基座卡包（{mode}）：CORE.BIN" +
+                     (" + MONO 插件。" if mono is not None else "，LIST.TXT 为空。")),
+            project=(dict(source=str(source) if source else None,
+                          source_sha256=digest(source) if source else None,
+                          table_sha256=hashlib.sha256(table).hexdigest())
+                     if table is not None else None))
     else:
         package, manifest, build = grain_film(out.parent, args.film_package, args.film_manifest)
         config = FilmConfig(amount_q8=args.amount, grain=args.grain, halo_tint=args.halo_tint)
@@ -101,9 +112,12 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="新卡包目录，必须不存在")
-    parser.add_argument("--mode", choices=tuple(MODES), default="lut")
+    parser.add_argument("--mode", choices=tuple(MODES), default="lut",
+                        help="lut/lut-mono/mono-lut need --lut plus --cube/--asset; "
+                             "mono/off are LUT-family cards without a colour table; "
+                             "film/film-mono/mono-film always build the grain-only variant")
     parser.add_argument("--core", type=Path, required=True, help="已构建的 CORE.BIN")
-    parser.add_argument("--lut", type=Path, help="已构建的 LUT.E5P")
+    parser.add_argument("--lut", type=Path, help="已构建的 LUT.E5P（仅 LUT 模式需要）")
     parser.add_argument("--mono", type=Path, help="可选的 MONO.E5P")
     parser.add_argument("--cube", type=Path, help="个人 .cube 源文件")
     parser.add_argument("--asset", type=Path, help="已有 EP5LUT01 资产（17³/33³）")
