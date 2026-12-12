@@ -102,8 +102,13 @@ class PluginContractHostTests(unittest.TestCase):
 class PluginContractTargetTests(unittest.TestCase):
     def test_target_pointer_width_and_offsets(self):
         compiler = ROOT / "toolchains/mn103/bin/mn10300-elf-gcc"
+        # This toolchain ships no newlib target headers, so GCC's own hosted
+        # `stdint.h` would fail on `#include_next <stdint.h>`. The assertions are
+        # compile-time layout checks, so freestanding is the correct mode here
+        # and matches every other target compile in this repository.
         result = subprocess.run(
             [str(compiler), "-std=c99", "-Wall", "-Wextra", "-Werror", "-fsyntax-only",
-             "-Ifirmware/core", "tests/fixtures/plugin_abi_target.c"],
+             "-ffreestanding", "-fno-builtin", "-Ifirmware/core",
+             "tests/fixtures/plugin_abi_target.c"],
             cwd=ROOT, capture_output=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", errors="replace"))

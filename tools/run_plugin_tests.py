@@ -8,16 +8,25 @@ that the tier is supposed to prove.
 Tiers:
   0  host contracts that need only CPython (+ NumPy/Pillow for Studio): the card
      writer, EP5CFG01, the Studio preview and the LUT/MONO list grammars.
-  1  C host contracts compiled by the system `cc` (EP5CFG01, frames, film FX).
+  1  C host contracts compiled by the system `cc` (EP5CFG01, frames, film FX, the
+     LUT plugin C contract and the plugin ABI/pointer-width contract).
   2  MN103 target model: 64+25 plugin core cases, the six grain load/stop/reload
      cases and E5P1 packaging. Needs `toolchains/mn103/bin` plus the pinned CPU
      emulator under `external/em10-fw`; without them the step is `blocked`.
   3  full native integration: production Stage1/core build, prepared cards and
      the REC/JPEG model. Same toolchain requirement as tier 2.
+  gui  the real Tk card-dialog cases (`tests.test_studio_gui`). Without a display
+     the tier is recorded as `blocked`, never as a silent skip; when the display
+     probe succeeds a skip inside the tier fails the run.
+
+Every step writes into a run-unique directory (`<out-stem>.steps/<tier>/<name>`),
+so two runs in the same worktree cannot collide. `--force` overwrites the
+previous evidence file and lets the same command be re-run unchanged.
 
 Typical use (Windows for tier 0, WSL for 1-3):
 
     python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json
+    python -X utf8 tools/run_plugin_tests.py --tier gui --out build/evidence/gui.json
     wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json
 """
 import argparse
@@ -32,29 +41,43 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-TIERS = ("0", "1", "2", "3")
+TIERS = ("0", "1", "2", "3", "gui")
 TOOLCHAIN = ROOT / "toolchains/mn103/bin"
 EMULATOR = ROOT / "external/em10-fw"
 CPU_REVISION = "6adb3bef36239859ae3fcd94b0dbb7db6de6ffa1"
 
+# The LUT plugin C contract and the plugin ABI contract need a real `cc` (and,
+# for the MN103 layout case, the local target GCC), so they live in tier 1.
+# Tier 0 therefore has no compiler-dependent skip at all.
 HOST_TESTS = ["tests.test_native_card_bridge", "tests.test_native_core_card",
               "tests.test_studio_preview", "tests.test_studio_cube",
-              "tests.test_studio_app", "tests.test_lut_plugin_contract"]
+              "tests.test_studio_app", "tests.test_evidence_package"]
 C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
-                "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager"]
+                "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager",
+                "tests.test_lut_plugin_contract", "tests.test_plugin_contract"]
+GUI_TESTS = ["tests.test_studio_gui"]
+
+GUI_PROBE = ("import tkinter\n"
+             "root = tkinter.Tk()\n"
+             "root.withdraw()\n"
+             "root.destroy()\n")
 
 TIER_SPECS = {
     "0": {"needs": "python", "sources": [
         "ep5studio/native_card.py", "ep5studio/preview.py", "ep5studio/cube.py",
         "ep5studio/library.py", "ep5studio/app_v2.py", "ep5studio/wire.py",
         "tools/build_native_card.py", "tools/verify_native_card.py",
-        "tools/prepare_native_core_card.py", "tests/test_native_card_bridge.py",
-        "tests/test_native_core_card.py", "tests/test_studio_preview.py"]},
+        "tools/prepare_native_core_card.py", "tools/package_native_core.py",
+        "tests/test_native_card_bridge.py", "tests/test_native_core_card.py",
+        "tests/test_studio_preview.py", "tests/test_evidence_package.py"]},
     "1": {"needs": "cc", "sources": [
         "firmware/core/plugin_config.h", "firmware/core/plugin_api.h",
         "firmware/core/photo_core.c", "firmware/core/startup.c", "firmware/film.c",
-        "firmware/film_fx.c", "tests/test_plugin_config.py",
-        "tests/test_photo_core_contract.py", "tests/test_film_fx.py"]},
+        "firmware/lut.c", "firmware/film_fx.c", "plugins/lut/plugin.c",
+        "tests/test_plugin_config.py", "tests/test_photo_core_contract.py",
+        "tests/test_film_fx.py", "tests/test_core_startup.py",
+        "tests/test_module_manager.py", "tests/test_lut_plugin_contract.py",
+        "tests/test_plugin_contract.py", "tests/fixtures/plugin_abi_target.c"]},
     "2": {"needs": "mn103", "sources": [
         "plugins/film/plugin.c", "plugins/film/grain_plugin.c", "plugins/film/build_variant.py",
         "plugins/film/verify_target.py", "plugins/film/target_fixture.c", "plugins/lut/plugin.c",
@@ -66,6 +89,10 @@ TIER_SPECS = {
         "firmware/core/startup.c", "firmware/core/photo_core.c", "firmware/core/ep5_rec.c",
         "tools/verify_native_core.py", "tools/build_native_core.py",
         "tests/native_core_integration_probe.c"]},
+    "gui": {"needs": "gui", "sources": [
+        "ep5studio/app.py", "ep5studio/app_v2.py", "ep5studio/card_zip.py",
+        "ep5studio/library.py", "ep5studio/native_card.py", "ep5studio/wire.py",
+        "tests/test_studio_gui.py"]},
 }
 
 COUNT = re.compile(r"Ran (\d+) tests? in ")
@@ -94,6 +121,18 @@ def needs_report(needs):
     if needs == "cc":
         found = shutil.which("cc")
         return {"available": bool(found), "detail": found or "no system cc"}
+    if needs == "gui":
+        try:
+            probe = subprocess.run([sys.executable, "-X", "utf8", "-c", GUI_PROBE],
+                                   capture_output=True, text=True, timeout=180)
+        except (OSError, subprocess.SubprocessError) as err:
+            return {"available": False, "detail": f"Tk display probe failed: {err}"}
+        if probe.returncode == 0:
+            return {"available": True, "detail": "Tk display probe opened and closed a window"}
+        lines = (probe.stderr or probe.stdout or "").strip().splitlines()
+        return {"available": False,
+                "detail": "no Tk display for the GUI cases, recorded as blocked (not skipped): " +
+                          (lines[-1] if lines else f"probe exit {probe.returncode}")}
     if not sys.platform.startswith("linux"):
         return {"available": False,
                 "detail": "the MN103 cross toolchain and CPU emulator are Linux binaries; "
@@ -113,7 +152,17 @@ def needs_report(needs):
     return {"available": True, "detail": f"{TOOLCHAIN}; cpu revision {CPU_REVISION}"}
 
 
-def step(name, argv, tier):
+def last_json(text):
+    """Return the last complete JSON value printed by a step script, else None."""
+    for start in reversed([i for i, char in enumerate(text) if char in "[{"]):
+        try:
+            return json.loads(text[start:])
+        except json.JSONDecodeError:
+            continue
+    return None
+
+
+def step(name, argv, tier, counts=None, cleanup=None, no_skip=False):
     environment = dict(os.environ)
     environment["PYTHONPATH"] = os.pathsep.join(filter(None, ["tests", environment.get("PYTHONPATH")]))
     if tier in ("2", "3"):
@@ -132,37 +181,83 @@ def step(name, argv, tier):
     if "skipped" in output:
         match = re.search(r"skipped=(\d+)", output)
         skipped = int(match.group(1)) if match else 0
+    # Script-style steps print a JSON summary instead of `Ran N tests`. Parse it
+    # so a successful step cannot look like it has no cases.
+    details = None
+    script_cases = None
+    parsed = None if ran else last_json(output)
+    if isinstance(parsed, list):
+        script_cases, details = len(parsed), {"cases": len(parsed)}
+    elif isinstance(parsed, dict):
+        keys = [key for key in (counts or ()) if isinstance(parsed.get(key), int)]
+        if keys:
+            script_cases = sum(parsed[key] for key in keys)
+            details = {key: parsed[key] for key in keys}
+        elif isinstance(parsed.get("cases"), int):
+            script_cases, details = parsed["cases"], {"cases": parsed["cases"]}
+    cases = int(ran.group(1)) if ran else script_cases
+    if result.returncode != 0:
+        note = "non-zero exit; inspect summary_lines"
+    elif cases is None:
+        note = "this step reported no case count; inspect summary_lines"
+    elif details:
+        note = "cases parsed from step JSON: " + ", ".join(f"{k}={v}" for k, v in details.items())
+    else:
+        note = "cases parsed from the unittest count"
+    ok = result.returncode == 0
+    if no_skip and skipped:
+        ok = False
+        note += "; this tier must not skip, but the display probe reported a usable display"
     return dict(name=name, command=" ".join(str(part) for part in argv),
-                exit_code=result.returncode, ok=result.returncode == 0,
-                cases=int(ran.group(1)) if ran else None, skipped=skipped,
-                skip_reasons=sorted(set(reasons)), summary_lines=tail,
-                note=None if ran or result.returncode == 0 else
-                "step did not report a unittest count; inspect summary_lines")
+                exit_code=result.returncode, ok=ok, cases=cases, details=details,
+                skipped=skipped, skip_reasons=sorted(set(reasons)), summary_lines=tail,
+                note=note, cleanup=cleanup)
 
 
-def steps_for(tier):
+def steps_for(tier, work):
+    """Return the step plan for one tier; every output lives under `work`."""
     python = sys.executable
+    work = Path(work)
     if tier == "0":
-        return [("host-card-contract", [python, "-X", "utf8", "-m", "unittest", *HOST_TESTS, "-v"])]
+        return [dict(name="host-card-contract",
+                     argv=[python, "-X", "utf8", "-m", "unittest", *HOST_TESTS, "-v"])]
     if tier == "1":
-        return [("c-host-contract", [python, "-X", "utf8", "-m", "unittest", *C_HOST_TESTS, "-v"])]
+        return [dict(name="c-host-contract",
+                     argv=[python, "-X", "utf8", "-m", "unittest", *C_HOST_TESTS, "-v"])]
+    if tier == "gui":
+        return [dict(name="native-card-gui", no_skip=True,
+                     argv=[python, "-X", "utf8", "-m", "unittest", *GUI_TESTS, "-v"])]
     if tier == "2":
-        return [("plugin-core-64-25", [python, "-X", "utf8", "tools/verify_plugin_core.py",
-                                      "--out", "build/evidence/plugin-core"]),
-                ("film-grain-target-6", [python, "-X", "utf8", "plugins/film/verify_target.py",
-                                         "--out", "build/evidence/film-target"]),
-                ("film-plugin-host", [python, "-X", "utf8", "-m", "unittest",
-                                      "tests.test_film_plugin", "-v"])]
-    return [("native-core-integration", [python, "-X", "utf8", "tools/verify_native_core.py",
-                                         "--out", "build/evidence/native-core"]),
-            ("native-card-model", [python, "-X", "utf8", "-m", "unittest",
-                                   "tests.test_native_core", "tests.test_core_bootstrap", "-v"])]
+        return [dict(name="plugin-core-64-25",
+                     argv=[python, "-X", "utf8", "tools/verify_plugin_core.py",
+                           "--out", str(work / "plugin-core")],
+                     out_dir=work / "plugin-core",
+                     counts=("photo_cases", "malformed_cases")),
+                dict(name="film-grain-target-6",
+                     argv=[python, "-X", "utf8", "plugins/film/verify_target.py",
+                           "--out", str(work / "film-target")],
+                     out_dir=work / "film-target", counts=("cases",)),
+                dict(name="film-plugin-host",
+                     argv=[python, "-X", "utf8", "-m", "unittest",
+                           "tests.test_film_plugin", "-v"])]
+    return [dict(name="native-core-integration",
+                 argv=[python, "-X", "utf8", "tools/verify_native_core.py",
+                       "--out", str(work / "native-core")],
+                 out_dir=work / "native-core"),
+            dict(name="native-card-model",
+                 argv=[python, "-X", "utf8", "-m", "unittest",
+                       "tests.test_native_core", "tests.test_core_bootstrap", "-v"])]
 
 
-def run(tiers, out, allow_blocked, git_head=None, git_branch=None):
+def run(tiers, out, allow_blocked, git_head=None, git_branch=None, force=False):
     out = Path(out)
     if out.exists():
-        raise FileExistsError(out)
+        if not force:
+            raise FileExistsError(out)
+        out.unlink()
+    # Run-level unique step output: nothing here can collide with an earlier run.
+    absolute = out if out.is_absolute() else ROOT / out
+    work = absolute.parent / f"{out.stem}.steps"
     head, head_error = git("rev-parse", "HEAD")
     branch, branch_error = git("rev-parse", "--abbrev-ref", "HEAD")
     dirty, dirty_error = git("status", "--porcelain")
@@ -179,6 +274,8 @@ def run(tiers, out, allow_blocked, git_head=None, git_branch=None):
                                    if line), None),
                   python=sys.version.split()[0], platform=platform.platform(),
                   cwd=str(ROOT),
+                  step_output_root=str(work), step_outputs_run_unique=True,
+                  ci_run=False,
                   cpu_revision=CPU_REVISION, records=[], blocked=[])
     for tier in tiers:
         spec = TIER_SPECS[tier]
@@ -189,8 +286,15 @@ def run(tiers, out, allow_blocked, git_head=None, git_branch=None):
             record["blocked"] = need["detail"]
             report["blocked"].append(dict(tier=tier, reason=need["detail"]))
         else:
-            for name, argv in steps_for(tier):
-                record["steps"].append(step(name, argv, tier))
+            for plan in steps_for(tier, work / tier):
+                cleanup = None
+                step_out = plan.get("out_dir")
+                if step_out is not None and Path(step_out).exists():
+                    shutil.rmtree(step_out)
+                    cleanup = f"removed the previous run's own step output {step_out}"
+                record["steps"].append(
+                    step(plan["name"], plan["argv"], tier, plan.get("counts"), cleanup,
+                         bool(plan.get("no_skip"))))
         report["records"].append(record)
     failed = [s for r in report["records"] for s in r["steps"] if not s["ok"]]
     report["ok"] = not failed and (allow_blocked or not report["blocked"])
@@ -211,6 +315,9 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--allow-blocked", action="store_true",
                         help="record a missing toolchain/emulator as blocked without failing")
+    parser.add_argument("--force", action="store_true",
+                        help="overwrite the evidence file and this run's step outputs "
+                             "(step directories are always run-unique)")
     parser.add_argument("--list", action="store_true", help="only print the tier plan")
     parser.add_argument("--git-head", help="commit to record when git cannot resolve the "
                                           "worktree metadata (child worktree under WSL)")
@@ -227,13 +334,14 @@ def main():
     if unknown:
         parser.error(f"unknown tier(s): {unknown}")
     if args.list:
-        print(json.dumps({t: dict(TIER_SPECS[t], steps=[name for name, _ in steps_for(t)])
+        print(json.dumps({t: dict(TIER_SPECS[t], steps=[s["name"] for s in
+                                                       steps_for(t, Path("<out-stem>.steps") / t)])
                           for t in tiers}, indent=2))
         return
-    report = run(tiers, args.out, args.allow_blocked, args.git_head, args.git_branch)
+    report = run(tiers, args.out, args.allow_blocked, args.git_head, args.git_branch, args.force)
     print(json.dumps(dict(ok=report["ok"], git_head=report["git_head"],
                           blocked=report["blocked"],
-                          steps=[(s["name"], s["exit_code"], s["cases"], s["skipped"])
+                          steps=[(s["name"], s["exit_code"], s["cases"], s["skipped"], s["details"])
                                  for r in report["records"] for s in r["steps"]],
                           out=str(args.out)), indent=2, ensure_ascii=False))
     if not report["ok"]:
