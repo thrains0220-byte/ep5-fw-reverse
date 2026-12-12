@@ -77,11 +77,14 @@ def sha(path):
 
 
 def git(*args):
+    """Return (stdout, error). A child worktree stores a Windows gitdir path that
+    git cannot resolve under WSL, so callers may pass --git-head explicitly."""
     try:
-        return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
-                              timeout=60).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
+        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True,
+                                timeout=60)
+    except (OSError, subprocess.SubprocessError) as err:
+        return "", str(err)
+    return (result.stdout.strip(), result.stderr.strip())
 
 
 def needs_report(needs):
@@ -156,14 +159,21 @@ def steps_for(tier):
                                    "tests.test_native_core", "tests.test_core_bootstrap", "-v"])]
 
 
-def run(tiers, out, allow_blocked):
+def run(tiers, out, allow_blocked, git_head=None, git_branch=None):
     out = Path(out)
     if out.exists():
         raise FileExistsError(out)
+    head, head_error = git("rev-parse", "HEAD")
+    branch, branch_error = git("rev-parse", "--abbrev-ref", "HEAD")
+    dirty, dirty_error = git("status", "--porcelain")
+    if git_head is not None:
+        head, branch = git_head, git_branch or ""
     report = dict(schema=1, tiers=tiers, installable=False, camera_ready=False,
-                  physical_camera_test=False, git_head=git("rev-parse", "HEAD"),
-                  git_branch=git("rev-parse", "--abbrev-ref", "HEAD"),
-                  git_dirty=bool(git("status", "--porcelain")),
+                  physical_camera_test=False,
+                  git_head=head, git_branch=branch,
+                  git_dirty=(None if git_head is not None else bool(dirty)),
+                  git_error=None if head else (head_error or branch_error or dirty_error or
+                                               "git could not resolve the worktree metadata"),
                   python=sys.version.split()[0], platform=platform.platform(),
                   cwd=str(ROOT),
                   cpu_revision=CPU_REVISION, records=[], blocked=[])
@@ -199,6 +209,9 @@ def main():
     parser.add_argument("--allow-blocked", action="store_true",
                         help="record a missing toolchain/emulator as blocked without failing")
     parser.add_argument("--list", action="store_true", help="only print the tier plan")
+    parser.add_argument("--git-head", help="commit to record when git cannot resolve the "
+                                          "worktree metadata (child worktree under WSL)")
+    parser.add_argument("--git-branch", default="")
     args = parser.parse_args()
     tiers = []
     for part in args.tier.split(","):
@@ -214,7 +227,7 @@ def main():
         print(json.dumps({t: dict(TIER_SPECS[t], steps=[name for name, _ in steps_for(t)])
                           for t in tiers}, indent=2))
         return
-    report = run(tiers, args.out, args.allow_blocked)
+    report = run(tiers, args.out, args.allow_blocked, args.git_head, args.git_branch)
     print(json.dumps(dict(ok=report["ok"], git_head=report["git_head"],
                           blocked=report["blocked"],
                           steps=[(s["name"], s["exit_code"], s["cases"], s["skipped"])
