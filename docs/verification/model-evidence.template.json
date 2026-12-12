@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "kind": "model-evidence",
+  "title": "<卡包/插件名称>",
+  "date": "<YYYY-MM-DD>",
+  "status": {
+    "tier": "model-verified",
+    "installable": false,
+    "camera_ready": false,
+    "physical_camera_test": false,
+    "candidate_level": "<none|hardware-functional-candidate>"
+  },
+  "binding": {
+    "branch": "<thrains0220-byte/ep5-architecture-research>",
+    "commit": "<40-hex HEAD>",
+    "dirty_worktree": false,
+    "cpu_emulator_revision": "6adb3bef36239859ae3fcd94b0dbb7db6de6ffa1",
+    "toolchain": "MN103 GCC 14.3.0 at D:\\0_Project\\01Test\\ep5-fw-reverse\\toolchains\\mn103\\bin"
+  },
+  "source_sha256": {
+    "<relative/path.py>": "<sha256>"
+  },
+  "commands": [
+    {
+      "command": "<exact command line>",
+      "cwd": "<working directory>",
+      "exit_code": 0,
+      "cases": 0,
+      "skipped": 0,
+      "skip_reasons": []
+    }
+  ],
+  "artifacts": [
+    {
+      "path": "<absolute path>",
+      "bytes": 0,
+      "sha256": "<sha256>",
+      "deployable": true,
+      "note": "<container layout / arena decision>"
+    }
+  ],
+  "card": {
+    "root": "<absolute card directory>",
+    "mode": "<lut|lut-mono|mono-lut|mono|film|film-mono|mono-film|off>",
+    "list_txt": "<CRLF content as escaped string>",
+    "asset": "<L0000001.LUT|FILM0001.CFG|none>",
+    "plugin_arena_bytes": 0,
+    "arena_bytes": 4096,
+    "sha256sums": "<absolute path to SHA256SUMS>",
+    "verification": "<absolute path to verify_native_card.py output>"
+  },
+  "target_evidence": {
+    "core_initialized_bytes": 0,
+    "core_memory_bytes": 0,
+    "stage1_initialized_bytes": 0,
+    "plugin_initialized_bytes": 0,
+    "plugin_memory_bytes": 0,
+    "plugin_package_bytes": 0,
+    "stack_high_water": "<measured bytes|blocked>",
+    "instruction_counts": "<measured|blocked>",
+    "blocked": [
+      "<what could not be quantified and why>"
+    ]
+  },
+  "not_proven": [
+    "physical RAM residency and I/D-cache coherency",
+    "full-size ISP packed order, range, chroma siting and CPU/DMA ownership",
+    "full-frame wall clock, burst interval, watchdog and stack high-water on hardware",
+    "camera boot, JPEG/ORF output, normal shutdown and official recovery"
+  ],
+  "notes": "<plain sentences; state what the model proves and what it does not>"
+}

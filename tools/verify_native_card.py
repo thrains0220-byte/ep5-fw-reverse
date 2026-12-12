@@ -1,4 +1,13 @@
-"""Exercise a prepared 17/33 LUT card in the native startup/REC model."""
+"""Exercise a prepared card in the native startup/REC model, or inspect a card.
+
+Two modes:
+  * `--card DIR --out FILE` validates a published `EP5MODS` card on its own
+    (frozen LIST.TXT grammar, E5P1 layout/relocation/CRC, arena fit,
+    EP5LUT01/EP5CFG01 assets, SHA-256 readback). No toolchain is needed.
+  * `--build DIR --card DIR --out DIR` additionally runs the exact card in the
+    MN103 REC/JPEG model of a production build; `--out` is then a new directory
+    that receives `verification.json`.
+"""
 import argparse
 import hashlib
 import json
@@ -10,8 +19,21 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.native_probe import build_probe
 from tools.check_mn103_lut import X,checked
+from ep5studio.native_card import inspect_card
 from tools.prepare_native_core_card import validate_core,validate_plugin
 from ep5studio.wire import unpack_lut
+
+
+def inspect(card,out):
+    """Validate a published EP5MODS card without the toolchain."""
+    card,out=Path(card),Path(out)
+    if out.exists():raise FileExistsError(out)
+    report=inspect_card(card)
+    report['scope']='Exact card directory: frozen LIST.TXT grammar, E5P1 layout/relocation/CRC, arena fit, EP5LUT01/EP5CFG01 assets and SHA-256 readback; no ISP, cache or JPEG evidence'
+    report['commands']={'this':' '.join(sys.argv)}
+    out.parent.mkdir(parents=True,exist_ok=True)
+    out.write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n',encoding='utf-8')
+    return report
 
 
 def verify(build,card,out):
@@ -56,6 +78,11 @@ def verify(build,card,out):
 
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__)
-    for name in ('build','card','out'):p.add_argument('--'+name,type=Path,required=True)
-    a=p.parse_args();print(json.dumps(verify(a.build,a.card,a.out),indent=2))
+    p=argparse.ArgumentParser(description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--card',type=Path,required=True)
+    p.add_argument('--out',type=Path,required=True,help='FILE for --card inspection, new DIR for --build model runs')
+    p.add_argument('--build',type=Path,help='native core build with verification.json; omit for static card inspection')
+    a=p.parse_args()
+    result=inspect(a.card,a.out) if a.build is None else verify(a.build,a.card,a.out)
+    print(json.dumps(result,indent=2,ensure_ascii=False))

@@ -1,0 +1,93 @@
+name: ep5-plugin-parity
+
+# Tiers are defined by tools/run_plugin_tests.py. Every job uploads the evidence
+# file so a reviewer can see the exact commands, exit codes, case counts and skip
+# reasons that back docs/verification/. A missing MN103 cross toolchain or CPU
+# emulator is recorded as `blocked`; it never turns into a pass.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install host dependencies
+        run: pip install numpy pillow
+      - name: Tier 0 — host card/config/Studio contracts
+        run: python -X utf8 tools/run_plugin_tests.py --tier 0 --out evidence/tier0.json
+      - name: Tier 1 — C host contracts (EP5CFG01, frames, film FX)
+        run: python -X utf8 tools/run_plugin_tests.py --tier 1 --out evidence/tier1.json
+      - name: Publish and inspect synthetic deploy cards
+        run: python -X utf8 -m unittest tests.test_native_core_card tests.test_native_card_bridge -v
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ep5-evidence-host
+          path: evidence/
+          if-no-files-found: error
+
+  target-model:
+    # The MN103 GCC 14.3 toolchain (655 MB) and the pinned CPU emulator are not
+    # vendored in this repository. Without the documented junctions the tier must
+    # be reported as blocked rather than skipped silently.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Tier 2/3 — MN103 target model
+        run: |
+          python -X utf8 tools/run_plugin_tests.py --tier 2-3 --out evidence/tier23.json --allow-blocked
+      - name: Require an explicit toolchain-vs-result decision
+        run: |
+          python -X utf8 - <<'PY'
+          import json
+          record = json.load(open("evidence/tier23.json", encoding="utf-8"))
+          blocked = record["blocked"]
+          if blocked:
+              for entry in blocked:
+                  assert "MN103" in entry["reason"] or "toolchain" in entry["reason"], entry
+              print("recorded blocked:", [entry["tier"] for entry in blocked])
+          else:
+              assert record["ok"], record
+          assert record["installable"] is False and record["camera_ready"] is False
+          PY
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ep5-evidence-target
+          path: evidence/
+          if-no-files-found: error
+
+  asset-policy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse borrowed spectral/spktr assets and executables in the card format
+        run: |
+          if grep -RIn --exclude-dir=.git -E 'spktr|SpektraFilm|spectral_film' plugins firmware ep5studio docs/EP5_FILM_FX.md; then
+            echo "::error::found references to GPL/custom third-party film assets"
+            exit 1
+          fi
+          python -X utf8 - <<'PY'
+          from pathlib import Path
+          bad = [p for p in Path(".").rglob("*") if p.is_file() and p.suffix.lower() in
+                 {".e5p", ".ep5p", ".cfg", ".lut"} and ".git" not in p.parts]
+          if bad:
+              raise SystemExit(f"binary card artifacts must stay in ignored build output: {bad}")
+          print("asset policy ok")
+          PY

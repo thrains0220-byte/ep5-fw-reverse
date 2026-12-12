@@ -12,9 +12,9 @@
 | 卡上核心 | `native_runtime.c`。提供原厂文件、内存、同步及照片适配；启动器校验整张名单后才发布完整注册表，半加载的插件不能参与拍摄。 |
 | 照片服务 | `ep5_rec.c`、`photo_core.c`。持有当前拍摄及插件，在原始 16 字节请求内替换逐拍标记，核对真实回复长度、标记、包地址和状态；同一地址的下一拍使用新标记。 |
 | 独立插件 | `LUT.E5P` 私有链接 17³/33³ 内核；`MONO.E5P` 去色。插件只接收照片 API 和图像，均没有原厂挂接地址。名单顺序就是处理顺序。 |
-| 目录准备 | `tools/prepare_native_core_card.py`。验证核心、插件、重定位、色表及容量，生成本地 `EP5MODS` 和校验单；可选 LUT、去色、两种组合顺序或全部关闭，也支持个人 `.cube`。 |
+| 目录准备 | `tools/prepare_native_core_card.py`（LUT/MONO 入口，逻辑在 `ep5studio/native_card.py`）、`tools/build_native_card.py`（LUT 17³/33³ 与 grain-only Film 卡包）与 `tools/verify_native_card.py --card`。验证核心、插件、重定位、色表、`EP5CFG01` 及容量，生成本地 `EP5MODS`、`SHA256SUMS` 和 `manifest.json`；清单固定 CRLF、名称限 5–12 字符、目录 rename 原子发布并读回 SHA-256。支持 `lut`/`mono`/两种组合顺序/`film`/`off`，以及个人 `.cube`（17³/33³）。 |
 
-候选内存分区为 Stage1 `0x7e128010..0x7e12a000`、核心 `0x7e12a000..0x7e12f000`、插件 `0x7e12f000..0x7e130000`。链接器强制边界；构建器要求整个候选区在固定原厂 MAIN 中为空。Stage1 当前占 3,604 字节；核心初始化 9,824 字节、含 BSS 共 15,940 字节；LUT/去色插件分别预留 3,072/1,024 字节。它们位于原厂启动代码的复制请求范围内，但实际硬件驻留仍须单独验收。
+候选内存分区为 Stage1 `0x7e128010..0x7e12a000`、核心 `0x7e12a000..0x7e12f000`、插件 `0x7e12f000..0x7e130000`。链接器强制边界；构建器要求整个候选区在固定原厂 MAIN 中为空。Stage1 当前占 3,604 字节（初始 3,468）；核心初始化 12,288 字节、含 BSS 共 19,076 字节（上限 20,480，余 1,404 字节）；LUT/去色插件分别 2,980/684 字节，预留 3,072/1,024 字节；grain-only Film 插件 1,752 字节，预留 3,072。它们位于原厂启动代码的复制请求范围内，但实际硬件驻留仍须单独验收。
 
 八处补丁均先核对原厂字节：JPEG、ART 发送、等待、释放、ART 列表、REC 调用者、FILEFGND 接收以及接收超时。额外的调用者转接用于跳过原厂错误后仍会进入的 MakeImage 路径。此构建器只输出解码 MAIN 覆盖镜像和独立 Stage1，不生成升级容器。
 
@@ -56,7 +56,9 @@ wsl --exec python3 -m unittest tests.test_native_core tests.test_core_bootstrap 
 python -X utf8 tools/prepare_native_core_card.py --core build/native-core-new/core/CORE.BIN --lut build/native-core-new/lut.ep5p --mono build/native-core-new/mono.ep5p --cube your-look.cube --side 33 --mode lut --out build/my-native-card
 ```
 
-这是本地研究目录。原厂固件不会读取这些文件，也不能把其中的 `CORE.BIN` 当作升级固件。
+这是本地研究目录。原厂固件不会读取这些文件，也不能把其中的 `CORE.BIN` 当作升级固件。部署、切换与恢复流程，以及“Stage1 必须先于卡包”的顺序，见[部署与恢复](EP5_DEPLOYMENT.md)。
+
+W4 之后还有两个入口：`tools/build_native_card.py` 生成 33³ LUT 卡与 grain-only Film 卡（Film 强制走 `plugins/film/build_variant.py --variant grain`，卡上文件名 `GRAIN.E5P` + `FILM0001.CFG`），`tools/verify_native_card.py --card <卡包> --out <json>` 不需要工具链即可校验已发布的卡包（冻结清单语法、E5P1 布局/重定位/CRC、arena、`EP5LUT01`/`EP5CFG01`、SHA-256 读回）。
 
 ## 实验升级容器
 

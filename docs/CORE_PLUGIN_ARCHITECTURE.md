@@ -79,3 +79,42 @@ python -X utf8 -m unittest tests.test_capture_surface tests.test_compare_capture
 4. 基座再提供有实际实现的菜单、配置存储、文件资产和取景服务；LUT、色轮、颗粒、回看及其它业务逐项扩展为插件，并各自保留硬件验收记录。
 
 所有当前验证报告均为 `installable=false`、`physical_camera_test=false`。真实启动、SD 执行驻留、缓存同步、原厂编码完成、耗时与机身退出流程还需继续闭合。
+
+## W1–W4 扩展（2026-12-13）
+
+基座在不改变 ABI v1 布局的前提下增加了类型化配置、平台 scratch 与帧合同，并让 Film 成为第三个独立插件。公共头 `plugin_api.h` 只追加能力位与错误码。
+
+| 合同 | 位置 | 语义 |
+|---|---|---|
+| 能力位 | `plugin_api.h` | `EP5_CAP_CONFIG_CFG01`(2)、`EP5_CAP_PLATFORM_SCRATCH`(4)、`EP5_CAP_TOKEN_SEED`(8)、`EP5_CAP_FRAME_CONTRACT_V1`(16)；未知高位必须忽略 |
+| `EP5CFG01` | `plugin_config.h` | 36 B 头（含 header CRC）+ 32 B Film 载荷；`kind=1`、`version=1`、`scratch_bytes ≤ 42,528` |
+| scratch | `native_runtime.c` 绑定阶段 | 单插件上限 42,528 B，8 B 对齐、清零、与 arena/资产/其它 slot 求交集；stop 成功后才释放 |
+| 帧 | `photo_core.c` | `width>0` 偶数、`stride ≥ width*2`、`capacity` 覆盖有效矩形；四种 packed 4:2:2 显式传入；部分写入后失败必须 `discard` |
+
+### 三个独立插件与 arena 算术
+
+| 插件 | 用途 | initialized / memory | package | arena 预留 |
+|---|---|---:|---:|---:|
+| `LUT.E5P` | 17³ 三线性 / 33³ 四面体直出 | 2,940 / 2,980 B | 3,076 B | 3,072 B |
+| `MONO.E5P` | 去色 | 656 / 684 B | 768 B | 1,024 B |
+| `GRAIN.E5P`（`FILM_GRAIN.ep5p`） | grain-only 胶片颗粒 | 1,692 / 1,752 B | 1,836 B | 3,072 B |
+| `FILM_FULL_FUTURE.ep5p` | halation/bloom/clarity 对照 | 3,984 / 4,044 B | 4,148 B | **non-deployable/future** |
+
+分配按 32 B 对齐累加：LUT(3,072) + MONO(1,024) = 4,096 恰好填满；LUT + Film 需要 6,144 B，返回空间不足并不发布。默认 Film 卡包只允许 grain-only：halation/bloom/clarity 必须为 0，`scratch_bytes=0`。
+
+### 卡包与 Studio
+
+Studio 不再直接写裸协议目录，而是经 `ep5studio/native_card.py`：CRLF 清单、严格 5–12 字符名称、arena 校验、`EP5LUT01`/`EP5CFG01` 资产检查、单个目录 rename 原子发布、SHA-256 读回。`tools/build_native_card.py` 是同一逻辑的命令行入口，Film 路径强制调用 `plugins/film/build_variant.py --variant grain`。
+
+`tools/verify_native_card.py` 现在有两种模式：`--card DIR --out FILE` 只做卡包静态校验（不需要工具链）；`--build DIR --card DIR --out DIR` 再在 MN103 REC/JPEG 模型里执行该卡。
+
+### 回归与证据
+
+```powershell
+python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json
+wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json
+wsl --exec python3 plugins/film/verify_target.py --out build/deploy/film-target
+wsl --exec python3 tools/verify_plugin_core.py --out build/deploy/plugin-core
+```
+
+Tier 0 是宿主卡包/CFG/预览合同；Tier 1 是 `cc` 编译的 C 宿主合同；Tier 2/3 需要固定 MN103 工具链与 CPU 模型，缺失时记为 `blocked` 而不是通过。证据绑定提交、源码哈希、命令、退出码与 skip 原因，模板见 `docs/verification/`。

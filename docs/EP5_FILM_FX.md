@@ -37,3 +37,27 @@ python tools/export_recipe_color.py --combine-banks --out build/caduceus29 --wit
 PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_film_fx.py' -v
 PYTHONPATH=. python3 -m unittest discover -s tests -p 'test_recipe_fx.py' -v
 ```
+
+## 独立 Film 插件与 grain-only 默认变体（2026-12-13）
+
+`plugins/film/` 提供两个 E5P1 变体，构建入口固定为 `plugins/film/build_variant.py`：
+
+| 变体 | 来源 | initialized / memory | package | 状态 |
+|---|---|---:|---:|---|
+| `grain` → `FILM_GRAIN.ep5p` | `grain_plugin.c`（`-ffunction-sections` + `--gc-sections`） | 1,692 / 1,752 B | 1,836 B | **deployable**（≤ 3,072 B arena） |
+| `full` → `FILM_FULL_FUTURE.ep5p` | `plugin.c` + `film_fx.c` 全部源码 | 3,984 / 4,044 B | 4,148 B | **non-deployable/future** |
+
+- grain 变体只接受 `grain` 与 `amount_q8`；halation/bloom/clarity 任一非零返回 `EP5_CORE_UNSUPPORTED`，非零 scratch 返回 `EP5_CORE_INVALID`，不会静默忽略。
+- 空间 FX 的源码与宿主数值测试全部保留，但 4,148 B 超过 3 KiB 预留，只能作为 future 对照，不得进入默认卡包。
+- 冻结启动语法限制模块名 5–12 字符，所以卡上文件名是 `GRAIN.E5P`（不是 `FILM_GRAIN.E5P`），配置名为 `FILM0001.CFG`。
+- 默认配置：`amount_q8=256`、`grain=50`、`halation=bloom=clarity=0`、`halo_tint=warm`、`seed_policy=0`（token 派生）、`scratch_bytes=0`。生成与校验见[部署与恢复](EP5_DEPLOYMENT.md)。
+
+```powershell
+wsl --exec python3 plugins/film/build_variant.py --variant grain --out build/deploy/film/FILM_GRAIN.ep5p
+wsl --exec python3 plugins/film/verify_target.py --out build/deploy/film-target
+wsl --exec python3 tools/build_native_card.py --out build/deploy/film-grain --mode film `
+  --core build/deploy/native-core/core/CORE.BIN --grain 50
+python -X utf8 tools/verify_native_card.py --card build/deploy/film-grain --out build/deploy/verification/film-grain.json
+```
+
+`plugins/film/verify_target.py` 在固定 MN103 CPU 模型的两个合成基址（`0x22000000`、`0x22400000`）上各执行 grain 加载/处理/停止/重载、空间配置拒绝、全关闭旁路共 6 个案例，使用 3,072 B arena 的真实 E5P1。它证明加载、状态机与重定位，不证明全幅性能、栈高水位或真机缓存/ISP 行为。
