@@ -729,6 +729,7 @@ class StudioV2:
         self.status_var.set(f"已绑定 {look.title} → {menu}")
 
     def unbind(self, slot_id):
+        self.fw_assignment.pop(slot_id, None)
         self.bindings.pop(slot_id, None)
         self.dirty = True
         self._update_slot_display(slot_id)
@@ -817,7 +818,7 @@ class StudioV2:
             sid = slot["id"]
             spec = self.fw_assignment.get(sid)
             if not spec:
-                spec = DEFAULT_ASSIGNMENT[sid]
+                continue
             # If it's a library look_id (64 hex), resolve to .cube source path
             if spec in self.looks:
                 look = self.looks[spec]
@@ -831,7 +832,7 @@ class StudioV2:
             fw, digest, report = build_firmware_from_assignment(
                 stock_path, assignment, out_dir=out_path / "firmware")
             kit_dir = out_path / "kit"
-            package_kit(stock_path, fw, digest, kit_dir)
+            package_kit(stock_path, fw, digest, kit_dir, report=report)
             return digest, kit_dir
 
         def done(result):

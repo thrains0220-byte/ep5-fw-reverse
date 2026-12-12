@@ -6,7 +6,6 @@ It does NOT use the SD LUT runtime (which is still pending hardware proof).
 """
 from __future__ import annotations
 import hashlib
-import json
 import sys
 from pathlib import Path
 
@@ -54,8 +53,8 @@ def build_firmware_from_assignment(stock_path: Path, assignment: dict,
 
     Returns (firmware_bytes, sha256, report_dict).
     """
-    from tools.build_custom_full import build_custom, SLOT_MAP
-    from tools.build_full_film import SIZE, CARD_FILE
+    from tools.build_custom_full import SLOT_MAP, build_custom, build_report, write_build
+    from tools.build_full_film import SIZE
 
     config = {"slots": []}
     for slot_id, look_spec in assignment.items():
@@ -72,50 +71,19 @@ def build_firmware_from_assignment(stock_path: Path, assignment: dict,
     assert len(fw) == SIZE
     digest = hashlib.sha256(fw).hexdigest()
 
-    report = {
-        "slots": [{"slot": s.get("label_zh") or SLOT_MAP_INV[i],
-                   "look": assignment.get(SLOT_MAP_INV[i], ""),
-                   "label": s.get("label_zh")}
-                  for i, s in enumerate(slots)],
-        "firmware_sha256": digest,
-        "total_slots": 7,
-        "status": "hardware-functional-candidate",
-    }
-
+    report = build_report(slots, digest)
     if out_dir:
-        out_dir = Path(out_dir)
-        if out_dir.exists():
-            raise FileExistsError(f"Output already exists: {out_dir}")
-        out_dir.mkdir(parents=True)
-        card = out_dir / CARD_FILE
-        card.parent.mkdir(parents=True, exist_ok=True)
-        card.write_bytes(fw)
-        (out_dir / "SHA256SUMS").write_text(f"{digest}  {CARD_FILE}\n", encoding="ascii")
-        (out_dir / "full-report.json").write_text(
-            json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-        # Write labels for verification
-        labels_out = []
-        for s in slots:
-            if s.get("label_zh") and s.get("lang_off"):
-                labels_out.append({"off": hex(s["lang_off"]), "want": s["label_zh"]})
-            if s.get("label_zht") and s.get("lang_zht_off"):
-                labels_out.append({"off": hex(s["lang_zht_off"]), "want": s["label_zht"]})
-        (out_dir / "labels.json").write_text(
-            json.dumps(labels_out, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_build(out_dir, fw, slots, report)
 
     return fw, digest, report
 
 
-SLOT_MAP_INV = {v: k for k, v in
-                {"soft-focus": 0, "pinhole-i": 1, "pinhole-ii": 2, "pinhole-iii": 3,
-                 "diorama": 4, "gentle-sepia": 5, "cross-process": 6}.items()}
-
-
-def package_kit(stock_path: Path, fw: bytes, digest: str, out_dir: Path):
-    """Package firmware + recovery into a flashable kit directory."""
-    from tools.build_full_film_kit import write_archive, full_note
-    from tools.inspect_ep5 import STOCK_SHA256
-    from tools.build_full_film import SIZE, CARD_FILE
+def package_kit(stock_path: Path, fw: bytes, digest: str, out_dir: Path, *, report=None):
+    """Package the selected factory-preserving curves and a separate recovery ZIP."""
+    from tools.build_full_film_kit import write_archive
+    from tools.inspect_ep5 import CPU_BASE, STOCK_SHA256, check_stock
+    from tools.build_full_film import CARD_FILE, EFFECT_OFFSETS, SIZE
+    from external.oly_fw_analysis.tools import oly_container
     import tempfile
     from contextlib import ExitStack
 
@@ -126,12 +94,29 @@ def package_kit(stock_path: Path, fw: bytes, digest: str, out_dir: Path):
     install = (ROOT / "docs/SD_TRIAL.txt").read_text(encoding="utf-8")
     recovery = ("Olympus PEN E-P5 1.8 — 原厂恢复包\n"
                 f"{CARD_FILE}，{SIZE:,} 字节，SHA-256：{STOCK_SHA256}\n\n")
+    check_stock(stock)
+    original = oly_container.parse(stock)[0].payload
+    current = oly_container.parse(fw)[0].payload
+    for addr in EFFECT_OFFSETS:
+        offset = addr - CPU_BASE
+        if original[offset:offset+4] != current[offset:offset+4]:
+            raise ValueError("custom color kit requires the original ART effect handlers")
+    note = (f"Olympus PEN E-P5 1.8 — 自选 ART 色度曲线\n{CARD_FILE} SHA-256 {digest}\n"
+            f"官方恢复包 SHA-256 {STOCK_SHA256}\n"
+            "机内 ART 使用原厂空间效果，导入的 .cube 由两条色度曲线近似。"
+            "本组合待真机验证。针孔菜单用右方向键切换 I/II/III。\n")
+    if report is not None:
+        if report["firmware_sha256"] != digest:
+            raise ValueError("slot report does not describe this firmware")
+        for slot in report["slots"]:
+            if slot["look"]:
+                note += f"{slot['slot']}  {slot.get('label') or ''}  {slot.get('name') or slot['look']}\n"
     out_dir.parent.mkdir(parents=True, exist_ok=True)
     full_name = "E-P5-1.8-Film-CUSTOM-7.zip"
     rec_name = "E-P5-1.8-STOCK-RECOVERY.zip"
     with tempfile.TemporaryDirectory(dir=out_dir.parent) as tmp:
         stage = Path(tmp)
-        write_archive(stage / full_name, fw, digest, full_note(digest) + "\n" + install)
+        write_archive(stage / full_name, fw, digest, note + "\n" + install)
         write_archive(stage / rec_name, stock, STOCK_SHA256, recovery + install)
         with ExitStack() as rollback:
             out_dir.mkdir(); rollback.callback(out_dir.rmdir)
