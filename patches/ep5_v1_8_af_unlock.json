@@ -3,7 +3,13 @@
   "target": "E-P5 v1.8 块 0（decoded/00_0100_402c0020.decoded.bin）",
   "block_base": "0x402C0000",
   "evidence": "evidence/unlock/community_patch_A_semantics.md",
-  "status": "candidate — 静态推导，未实机验证",
+  "status": "静态推导的配方；等价改动已由机主在 E-P5 实机刷入并通过（相机启动、拍照正常）",
+  "verification": {
+    "static": "两处 MOV 立即数由静态推导得到，推导过程见 evidence/unlock/community_patch_A_semantics.md。",
+    "build": "本配方按偏移改动 0x2CA31F/0x2CA2DF 两处 3 字节，与模式版 patches/ep5_af_stepcap_pattern.json 的改动等价；用 tools/make_patched_firmware.py 重打包得到的成品 SHA-256 = 209379198f02539abe820a6ab9e9254f5ac70e972f291fc7e3b6e938e03daf2f，与 docs/HARDWARE_RUNBOOK.md 记录的刷入文件相同。",
+    "hardware": "机主已把上述成品刷入 E-P5：相机启动正常、拍照正常（见 docs/PROJECT_CLOSURE.md §2）。",
+    "not_verified": "AF 步长的实际增益未实测——0x800000 量程公式仍限制多数分支；本配方也不含『镜头 ID 白名单校验』那处改动（E-P5 对应函数尚未定位）。"
+  },
   "notes": [
     "两处都是 `MOV #imm16, A3`（编码 0x27 + 小端 imm16），把 AF 驱动步数上限从 0x6CC/0x1C20 抬到 0xFFFF。",
     "E-P5 的真正瓶颈另有 `0x800000` 量程公式（见 community_patch_A_semantics.md §6.4），",

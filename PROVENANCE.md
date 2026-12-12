@@ -21,7 +21,7 @@
 | `scripts/OlympusFw*.hxx` | Olympus 官方 `oly_fw_tools` 源码 | **第三方（见 §3）** |
 | `tools/oly_container.py` | 容器解析参考实现 | **第三方（见 §4）** |
 | `固件本体说明.md` | 固件获取与校验说明 | 本次分析前的工作文档 |
-| **`firmware/`** | **66 个原版固件 + 17 个修复前基线 + 12 个社区改机归档 + 59 份采集资料**（1,250 MB） | **Olympus / 社区（见 §2.5）** |
+| **`firmware/`** | **33 个原版固件 + 17 个修复前基线 + 12 个社区改机归档 + 75 份采集资料**（共 139 个文件 / 1,250 MB，其中 121 份已记入 MANIFEST） | **Olympus / 社区（见 §2.5）** |
 
 ### 不包含（有意排除）
 
@@ -71,16 +71,20 @@ MD5      91c88791a8e3753ae22fcd464f33bf85
 
 | 来源 | 内容 | 数量 |
 |---|---|---|
-| **xdel.ru** `original/` | 20 个机型、66 个原版固件（LZMA 无损） | 66 |
+| **xdel.ru** `original/` | 20 个机型、33 个原版固件（LZMA 无损） | 33 |
 | **xdel.ru** `pre_fix/` | 17 个修复前基线（E-M5 v2.0–v2.3、E-PM2 v1.1–v1.6 等） | 17 |
 | **xdel.ru** `patched/`、`patched_yandex/` | 12 个社区改机归档 | 12 |
-| **xdel.ru** 站点资料 | `olyhttp/`（更新协议）、`omsrv/`（MSRV 报文）、`orig_index/`、`web/` | 59 |
+| **xdel.ru** 站点资料 | `olyhttp/`（更新协议）、`omsrv/`（MSRV 报文）、`orig_index/`、`web/` | 75（其中 59 份已记入清单） |
 | **Wayback** `dl01.om-digitalsolutions.net/OMDS/FIRMWARES/0001/<model>/` | 52 个 `.BIN`（只存最新一版，已全量普查） | 已包含在上表的原版集合内 |
 
 - **著作权**：固件与更新产物均属 **Olympus / OM SYSTEM（横滨奥林巴斯 / Taiyo Yuden）**，
   本项目不主张任何权利；社区归档的著作权另属社区作者。
 - **格式**：原版 `.BIN` 以 **LZMA 无损压缩**存放（`.BIN.lzma`）；
   `firmware/MANIFEST.sha256` 同时记录压缩件与**原始 `.BIN`** 两个 SHA-256。
+- **计数口径（2026-12-13 核对更正）**：`firmware/` 实际入库 **139 个文件**（33 stock + 17 pre_fix + 12 community + 75 notes + 本目录 README 与 MANIFEST）。
+  MANIFEST 的 ARCHIVE 段记 **121** 条（`notes/release_notes/` 的 16 份尚未记入），ORIG 段记 **33 + 17 = 50** 个原始 `.BIN` 的哈希；
+  早先文档把「入库 stock 33 个」写成了 66 个（把 ORIG 段的同批哈希重复计了一次）。
+  这些文件以**普通 git blob**存放，未用 Git LFS（原因见仓库根 `.gitattributes`）。
 - **校验**：`python tools/verify_firmware_bundle.py --deep`
   → 121/121 归档哈希一致、50/50 固件解压还原后 SHA-256 一致。
 - **用途边界**：离线逆向研究、版本对照、备份、互操作分析。

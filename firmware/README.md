@@ -23,7 +23,7 @@
 firmware/
   README.md              本文件
   MANIFEST.sha256        全部文件的 SHA-256（归档段 + 原始 .BIN 段）
-  stock/<model>/*.BIN.lzma     66 个原版固件（LZMA 无损）
+  stock/<model>/*.BIN.lzma     33 个原版固件（LZMA 无损，覆盖 20 个机型）
   pre_fix/*.BIN.lzma           17 个「修复前」基线固件（LZMA 无损）
   community/*.zip|*.rar        12 个社区改机归档（原样存放）
   notes/                       更新协议 / 服务器报文 / 站点索引等文本资料
@@ -32,10 +32,15 @@ firmware/
 
 | 目录 | 内容 | 数量 |
 |---|---|---|
-| `stock/` | 从 xdel.ru `original/` 取得的全部机型原版固件 | 66 |
+| `stock/` | 从 xdel.ru `original/` 取得的全部机型原版固件 | 33 |
 | `pre_fix/` | xdel.ru `pre_fix/` 目录的早期版本（含 E-M5 v2.0–v2.3、E-PM2 v1.1–v1.6 等**AF 修复前基线**） | 17 |
 | `community/` | xdel.ru `patched/` 与 `patched_yandex/` 的社区改机归档 | 12 |
 | `notes/` | `olyhttp/`（奥林巴斯 HTTP 更新协议）、`omsrv/`（MSRV 服务器报文样例）、`orig_index/`（机型索引页）、`web/`（固件目录页与 `ofu_catalog.json`）、`release_notes/`（官方发布说明页存档） | 75 |
+
+> **计数口径（2026-12-13 核对更正）**：上表按 `git ls-tree -r HEAD firmware/` 的实际文件数统计，`firmware/` 共 139 个文件。
+> `stock/` 实际入库 **33** 个 `.BIN.lzma`（20 个机型）；`MANIFEST.sha256` 的 **ORIG** 段另记 33 条原始 `.BIN` 哈希，
+> 那是同一批文件解压还原后的哈希，**不是**第 34–66 个固件，早先文档把 33 写成了 66。
+> `notes/` 实际 75 份，其中 **59** 份已记入 MANIFEST 的 ARCHIVE 段；`notes/release_notes/*.html` 这 16 份尚未记入清单。
 
 ### 机型目录名对照
 
@@ -115,7 +120,7 @@ python -c "import lzma,shutil,sys; \
 
 | 来源 | 内容 | 备注 |
 |---|---|---|
-| **xdel.ru** `original/` | 66 个原版固件 | 泰语镜像，含历史版本 |
+| **xdel.ru** `original/` | 33 个原版固件（20 个机型；MANIFEST 的 ORIG 段另记原始 `.BIN` 哈希） | 泰语镜像，含历史版本 |
 | **xdel.ru** `pre_fix/` | 17 个修复前基线 | AF 修复研究的唯一来源 |
 | **xdel.ru** `patched/`、`patched_yandex/` | 12 个社区改机归档 | 唯一公开的「解锁」字节先例 |
 | **Wayback** `dl01.om-digitalsolutions.net/OMDS/FIRMWARES/0001/<model>/` | 52 个 `.BIN` | **只存最新一版**（5 域名 / 21,038 URL 全量普查确认） |
