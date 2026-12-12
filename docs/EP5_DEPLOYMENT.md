@@ -77,11 +77,13 @@ python -X utf8 tools/verify_native_card.py --card build/deploy/film-grain `
 
 **必须。** `EP5MODS/` 只是数据结构，卡上核心要被原厂旁路加载：实验 Stage1（`Stage1.research.bin`，3,604 B memory）由实验升级容器写入，之后才在 FILEFGND 空闲点读取 `C:\EP5MODS\CORE.BIN`。Stage1 与容器见 `docs/NATIVE_CORE_TRIAL.txt` 与 `tools/build_native_core_trial.py`；`CORE.BIN` 与 `Stage1.research.bin` 都不是官方升级 BIN。
 
+官方恢复包与 EP5 核心完全独立：恢复卡只放原厂 1.8 镜像与原厂 `DCOLYMP` 目录，不得包含 `CORE.BIN`、`LIST.TXT`、`Stage1.research.bin` 或任何插件/资产；恢复包按自身 SHA-256 指纹核对，详见第 8 节。
+
 ## 2. 部署前备份与官方恢复包
 
 1. 拷出相机内全部照片/视频并核对数量与总字节。
 2. 记录当前设置：ART 模式（本候选只覆盖**针孔 I**）、图像模式、画幅（全尺寸 4:3）、保存格式、存储设置。
-3. 准备官方 1.8 恢复包：`data/ep5-stock/OLY_E_108_1800_0000_0000.BIN`（SHA-256 `dfe255e4d5a43329712c1fdfd6861ee1f3ef54a268b6096628bf045d8cc590df`）按 `docs/UPDATE_LED.md` 的官方更新流程单独放一张卡，并与候选卡物理分开。
+3. 准备官方 1.8 恢复包：`data/ep5-stock/OLY_E_108_1800_0000_0000.BIN`（SHA-256 `dfe255e4d5a43329712c1fdfd6861ee1f3ef54a268b6096628bf045d8cc590df`）按 `docs/UPDATE_LED.md` 的官方更新流程单独放一张卡，与候选卡物理分开；该包不包含任何 EP5 核心或插件文件。
 4. 校对候选卡：`SHA256SUMS` 与 `verify_native_card.py` 输出一致；不得手工改名或混入其它卡包文件。
 5. 电池充满（官方更新要求），相机已关机、未连 USB。
 
@@ -155,7 +157,35 @@ wsl --exec python3 tools/verify_plugin_core.py --out build/deploy/plugin-core
 4. 恢复后确认 ART 预览、快门、回放、关机正常，并复测 3 张基准照片。
 5. 把现象写入 `docs/verification/` 记录；在原因定位前禁止把同类候选再上机。
 
-## 8. 已知边界
+## 8. 官方 OK/SD/USB 更新路径与插件边界
+
+原厂更新入口必须**绕过**插件层。下面是能证明的边界、未证明的部分，以及由此产生的强制操作规则。
+
+### 8.1 可以证明的边界
+
+- 本项目只对八个原厂调用点打补丁：JPEG 入口、ART 发送、ART 等待、ART 释放、ART 列表、REC 调用者、FILEFGND 接收超时（外加中性收尾回接）。清单见 `tools/build_native_core.py` 的 `edits` 与 `build/deploy/native-core/stage1/manifest.json`。
+- 原厂更新器入口（`0x7e206f22` 找到二进制、`0x7e2070cd` 传 `DCOLYMP    ` 目录名、`0x7e206f86` 模式 1 提交）与灯控/PWM 区间**不在补丁清单内**，因此候选固件没有改写更新器本身的代码（依据 `docs/UPDATE_LED.md` 的区间核对，另见 RC2 容器比对）。
+- `CORE.BIN` 只在 Stage1 的 `ep5_core_file_tick`（文件服务空闲点）被分段读取并校验；插件只在核心发布后按 `LIST.TXT` 注册，不参与更新请求的构造。核心缺失/无效时直接走原厂路径。
+
+### 8.2 未证明（`blocked`，不得当成“已绕过”）
+
+- **Stage1 常驻时按下 OK+电源进入 SD 更新入口会发生什么，没有证据**：更新流程是否也经过被挂钩的 FILEFGND tick、更新期间卡上 `EP5MODS/CORE.BIN` 是否被读取、更新成功后 Stage1 是否仍在候选区，均未测。
+- **USB 更新路径未纳入本项目证据**。`docs/UPDATE_LED.md` 明确不要把其它机型的 USB 更新行为套到 E-P5；本轮没有 USB 更新实测。
+- 因此不能声称“更新路径已被插件边界完全隔离”，只能声称“更新器代码未被补丁修改，且核心/插件不会在更新请求构造路径上注册”。
+
+### 8.3 强制操作规则
+
+1. **恢复/更新必须使用物理独立的卡**：候选卡（含 `EP5MODS/`）拔出，只插恢复卡。不得同一张卡同时放 `EP5MODS/` 与官方更新 BIN。
+2. **官方恢复包独立于 EP5 核心**：恢复卡只含官方 1.8 原样镜像（`OLY_E_108_1800_0000_0000.BIN`，SHA-256 `dfe255e4d5a43329712c1fdfd6861ee1f3ef54a268b6096628bf045d8cc590df`）+ 原厂 `DCOLYMP` 目录结构，**不含** `CORE.BIN`、`LIST.TXT`、`Stage1.research.bin` 或任何 `.E5P`/`.CFG`/`.LUT`。恢复包由 `tools/build_native_core_trial.py` 从原厂镜像生成，不得从候选卡派生。
+3. 每次刷写前用恢复包**自身的** SHA-256 指纹核对（不依赖候选卡的 `SHA256SUMS`）。
+4. 更新过程中严格按官方灯态判断（`docs/UPDATE_LED.md`）：常亮=处理中；成功路径随后进入约每秒两次的均匀闪烁并等待电源开关；一旦出现快闪/成组闪无法辨认，保持供电并记录灯态，不要按“成功”处理。
+5. 更新完成、正常开机后重新执行第 6 节冷启动与对照。
+
+### 8.4 状态不变
+
+以上规则不把候选升级为可安装固件：`installable=false`、`camera_ready=false`、`physical_camera_test=false`；证据级别仍是 `model-verified`，不是 `camera-verified`。
+
+## 9. 已知边界
 
 - 只覆盖 CPU0 普通 REC、针孔 I、全尺寸 4:3、处理阶段 0；3D、ISEQ、其它 ART、其它画幅、录像都走原厂路径。
 - 真实 ISP 打包顺序、量化范围、色度位置、CPU/DMA 独占和缓存可见性仍无机身证据。
