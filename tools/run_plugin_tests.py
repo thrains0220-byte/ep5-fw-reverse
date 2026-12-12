@@ -172,8 +172,11 @@ def run(tiers, out, allow_blocked, git_head=None, git_branch=None):
                   physical_camera_test=False,
                   git_head=head, git_branch=branch,
                   git_dirty=(None if git_head is not None else bool(dirty)),
+                  git_source=("argument" if git_head is not None else "git"),
                   git_error=None if head else (head_error or branch_error or dirty_error or
                                                "git could not resolve the worktree metadata"),
+                  git_stderr=next((line for line in (head_error, branch_error, dirty_error)
+                                   if line), None),
                   python=sys.version.split()[0], platform=platform.platform(),
                   cwd=str(ROOT),
                   cpu_revision=CPU_REVISION, records=[], blocked=[])
