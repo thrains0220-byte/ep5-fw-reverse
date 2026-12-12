@@ -74,3 +74,31 @@ class NativeCoreCardTests(unittest.TestCase):
         out=self.root/'existing';out.mkdir();(out/'keep').write_bytes(b'unchanged')
         with self.assertRaises(FileExistsError):prepare(self.core,self.lut,self.mono,out)
         self.assertEqual((out/'keep').read_bytes(),b'unchanged')
+
+    def test_off_and_mono_cards_only_carry_the_listed_files(self):
+        prepare(self.core,self.lut,self.mono,self.root/'off',mode='off')
+        self.assertEqual(sorted(p.name for p in (self.root/'off/EP5MODS').iterdir()),
+                         ['CORE.BIN','LIST.TXT'])
+        report=prepare(self.core,self.lut,self.mono,self.root/'mono',mode='mono')
+        self.assertEqual(sorted(p.name for p in (self.root/'mono/EP5MODS').iterdir()),
+                         ['CORE.BIN','LIST.TXT','MONO.E5P'])
+        self.assertEqual(report['plugin_arena_bytes'],1024)
+        self.assertEqual(sorted(report['files']),['CORE.BIN','LIST.TXT','MONO.E5P'])
+
+    def test_crlf_manifest_chinese_directory_and_sha256_readback(self):
+        out=self.root/'中文 卡包 目录'
+        report=prepare(self.core,self.lut,self.mono,out,mode='lut-mono')
+        self.assertEqual((out/'EP5MODS/LIST.TXT').read_bytes(),
+                         b'LUT.E5P L0000001.LUT\r\nMONO.E5P\r\n')
+        self.assertEqual(report['plugin_arena_bytes'],4096)
+        self.assertFalse(report['camera_ready'])
+        lines=(out/'SHA256SUMS').read_text(encoding='ascii').splitlines()
+        self.assertEqual(len(lines),len(report['files']))
+        for line in lines:
+            digest,name=line.split('  ')
+            self.assertEqual(hashlib.sha256((out/name).read_bytes()).hexdigest(),digest)
+        from ep5studio.native_card import inspect_card
+        inspected=inspect_card(out)
+        self.assertEqual(inspected['plugin_arena_bytes'],4096)
+        self.assertEqual([row['module'] for row in inspected['entries']],['LUT.E5P','MONO.E5P'])
+        self.assertEqual(inspected['modes'],['lut-mono'])

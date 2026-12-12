@@ -133,6 +133,17 @@ class PluginConfigHostTests(unittest.TestCase):
         self.assertTrue(self.lib.test_overlap(100, 10, 109, 10))
         self.assertTrue(self.lib.test_overlap(0xfffffffffffffff8, 16, 0xfffffffffffffffe, 4))
 
+    def test_ep5studio_packer_matches_the_frozen_parser(self):
+        """EP5CFG01 files written by ep5studio/native_card.py must load in C."""
+        from ep5studio.native_card import FilmConfig, pack_cfg01
+        for config in (FilmConfig(), FilmConfig(grain=0), FilmConfig(amount_q8=0, grain=100)):
+            raw = pack_cfg01(config)
+            self.assertEqual(len(raw), 68)
+            self.assertEqual(self.parse(raw), (0, 0))
+        # The card builder refuses spatial FX for the deployable grain variant,
+        # so only scratch=0 configurations reach a default Film card.
+        self.assertEqual(self.parse(pack_cfg01(FilmConfig(grain=25)))[1], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

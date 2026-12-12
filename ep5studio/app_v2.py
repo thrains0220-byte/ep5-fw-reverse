@@ -16,6 +16,7 @@ Features over v1:
   - Keyboard shortcuts (Ctrl+O import, Ctrl+S save, Ctrl+E export)
 """
 import io
+import json
 import queue
 import threading
 from pathlib import Path
@@ -26,6 +27,7 @@ import numpy as np
 from PIL import Image, ImageCms, ImageDraw, ImageOps, ImageTk
 
 from .library import Library
+from . import native_card
 from .preview import preview_rgb8
 from .project import Binding, Project, SLOTS, load_project, save_project, short_label
 from .app import sample_image, load_preview, NeedsProfile, amount_q8, export_available
@@ -252,6 +254,160 @@ class CardPackageEditor:
             messagebox.showerror("卡包编辑失败", str(exc), parent=self.window)
             if self.source is not None:
                 self.save_button.state(["!disabled"])
+
+
+class NativeCardDialog:
+    """Publish an EP5MODS card from already built native binaries.
+
+    The dialog never cross-compiles: `CORE.BIN`, `LUT.E5P`, `MONO.E5P` and the
+    grain-only `FILM_GRAIN.ep5p` come from the documented WSL build commands.
+    The card itself is written by `ep5studio.native_card`, which enforces the
+    CRLF list, the arena arithmetic, the grain-only Film configuration and a
+    single-directory atomic publish.
+    """
+
+    def __init__(self, studio, kind):
+        self.studio, self.kind = studio, kind
+        self.look = kind == "look"
+        found = native_card.default_binaries(ROOT)
+        self.window = tk.Toplevel(studio.root)
+        self.window.title("生成 EP5MODS 卡包（LUT）" if self.look else "生成 EP5MODS 卡包（grain Film）")
+        self.window.configure(bg=BG)
+        self.window.geometry("760x460")
+        self.window.transient(studio.root)
+        tk.Label(self.window, text=("LUT 卡包：CORE.BIN + LUT.E5P + 17³/33³ EP5LUT01" if self.look else
+                                    "Film 卡包：CORE.BIN + grain-only FILM_GRAIN.E5P + EP5CFG01"),
+                 font=(FONT, 12, "bold"), bg=BG, fg=INK).pack(anchor="w", padx=16, pady=(14, 2))
+        tk.Label(self.window, text=("Film 卡包只接受 build_variant 的 grain 变体；空间 FX 全关、scratch=0。"
+                                    if not self.look else
+                                    "LUT 与 Film 默认互斥；可在同一卡包内与 MONO 组合。"),
+                 font=(FONT, 9), bg=BG, fg=MUTED).pack(anchor="w", padx=16, pady=(0, 8))
+        form = tk.Frame(self.window, bg=BG)
+        form.pack(fill="both", expand=True, padx=16)
+        self.vars = {}
+        rows = [("core", "CORE.BIN", found["core"])]
+        if self.look:
+            rows.append(("lut", "LUT.E5P", found["lut"]))
+        else:
+            rows.append(("film", "FILM_GRAIN.ep5p", found["film"]))
+            rows.append(("film_manifest", "FILM_GRAIN.json（可选）", found["film_manifest"]))
+        rows.append(("mono", "MONO.E5P（可选）", found["mono"]))
+        for index, (key, label, default) in enumerate(rows):
+            tk.Label(form, text=label, font=(FONT, 10), bg=BG, fg=INK, width=22,
+                     anchor="w").grid(row=index, column=0, sticky="w", pady=4)
+            var = tk.StringVar(value=str(default) if default else "")
+            self.vars[key] = var
+            tk.Entry(form, textvariable=var, font=(FONT_MONO, 9)).grid(row=index, column=1, sticky="ew", pady=4)
+            ttk.Button(form, text="选择…", command=lambda v=var, k=key: self.choose(v, k)).grid(
+                row=index, column=2, padx=(6, 0), pady=4)
+        self.side = tk.IntVar(value=17)
+        self.grain = tk.IntVar(value=50)
+        extra = len(rows)
+        if self.look:
+            box = tk.Frame(form, bg=BG)
+            box.grid(row=extra, column=0, columnspan=2, sticky="w", pady=4)
+            tk.Label(box, text="色表格点", font=(FONT, 10), bg=BG, fg=INK).pack(side="left")
+            for value in (17, 33):
+                ttk.Radiobutton(box, text=f"{value}³", value=value, variable=self.side).pack(side="left", padx=6)
+        else:
+            box = tk.Frame(form, bg=BG)
+            box.grid(row=extra, column=0, columnspan=2, sticky="w", pady=4)
+            tk.Label(box, text="颗粒强度 0–100", font=(FONT, 10), bg=BG, fg=INK).pack(side="left")
+            ttk.Spinbox(box, from_=0, to=100, width=6, textvariable=self.grain).pack(side="left", padx=8)
+        tk.Label(form, text="输出目录（必须不存在）", font=(FONT, 10), bg=BG, fg=INK,
+                 width=22, anchor="w").grid(row=extra + 1, column=0, sticky="w", pady=4)
+        self.out = tk.StringVar(value="")
+        tk.Entry(form, textvariable=self.out, font=(FONT_MONO, 9)).grid(
+            row=extra + 1, column=1, sticky="ew", pady=4)
+        ttk.Button(form, text="选择…", command=self.choose_out).grid(row=extra + 1, column=2, padx=(6, 0), pady=4)
+        form.columnconfigure(1, weight=1)
+        tk.Label(self.window, text="卡包校验通过后仍需真机验收；installable=false、camera_ready=false。",
+                 font=(FONT, 9), bg=BG, fg=WARN).pack(anchor="w", padx=16)
+        self.status = tk.StringVar(value="尚未生成")
+        tk.Label(self.window, textvariable=self.status, font=(FONT, 9), bg=BG,
+                 fg=MUTED).pack(anchor="w", padx=16)
+        buttons = tk.Frame(self.window, bg=BG)
+        buttons.pack(fill="x", padx=16, pady=10)
+        self.build_button = ttk.Button(buttons, text="生成并校验卡包", style="Accent.TButton",
+                                       command=self.build)
+        self.build_button.pack(side="left")
+        ttk.Button(buttons, text="关闭", command=self.window.destroy).pack(side="right")
+
+    def choose(self, var, key):
+        path = filedialog.askopenfilename(parent=self.window, title="选择已构建的二进制",
+                                          filetypes=[("所有文件", "*.*")])
+        if path:
+            var.set(path)
+
+    def choose_out(self):
+        path = filedialog.askdirectory(parent=self.window, title="选择新卡包目录（必须不存在或为空）")
+        if path:
+            self.out.set(path)
+
+    def requirements(self):
+        """Validate the form and return the keyword arguments for the builder."""
+        core = self.vars["core"].get().strip()
+        if not core:
+            raise ValueError("请选择已构建的 CORE.BIN")
+        mono = self.vars["mono"].get().strip() or None
+        out = self.out.get().strip()
+        if not out:
+            raise ValueError("请选择输出目录")
+        if self.look:
+            lut = self.vars["lut"].get().strip()
+            if not lut:
+                raise ValueError("请选择已构建的 LUT.E5P")
+            look_id = self.studio.current_id
+            if look_id is None:
+                raise ValueError("请先在左侧选择一个风格")
+            return dict(kind="look", core=Path(core), lut=Path(lut), mono=Path(mono) if mono else None,
+                        look_id=look_id, side=self.side.get(), out=Path(out))
+        film = self.vars["film"].get().strip()
+        if not film:
+            raise ValueError("请选择 grain-only FILM_GRAIN.ep5p")
+        manifest = self.vars["film_manifest"].get().strip() or None
+        return dict(kind="film", core=Path(core), film=Path(film), manifest=Path(manifest) if manifest else None,
+                    mono=Path(mono) if mono else None, grain=self.grain.get(), out=Path(out))
+
+    def publish(self, plan):
+        """Run the publish step; safe to call from a worker thread."""
+        if plan["kind"] == "look":
+            table = self.studio.library.card_table(plan["look_id"], plan["side"])
+            return native_card.publish_lut_card(
+                plan["out"], core=plan["core"].read_bytes(), lut=plan["lut"].read_bytes(),
+                mono=plan["mono"].read_bytes() if plan["mono"] else None,
+                table=table, mode="lut-mono" if plan["mono"] else "lut",
+                project=dict(look_id=plan["look_id"], look_title=self.studio.looks[plan["look_id"]].title))
+        manifest = json.loads(plan["manifest"].read_text()) if plan["manifest"] else None
+        return native_card.publish_film_card(
+            plan["out"], core=plan["core"].read_bytes(), film_package=plan["film"].read_bytes(),
+            config=native_card.FilmConfig(grain=plan["grain"]), manifest=manifest,
+            mono=plan["mono"].read_bytes() if plan["mono"] else None,
+            mode="film-mono" if plan["mono"] else "film")
+
+    def build(self):
+        try:
+            plan = self.requirements()
+        except ValueError as exc:
+            self.status.set(str(exc))
+            return
+        self.build_button.state(["disabled"])
+        self.status.set("正在生成并校验卡包…")
+
+        def done(report):
+            self.status.set(f"已生成 {report['card']}")
+            messagebox.showinfo(
+                "卡包已生成",
+                f"{report['card']}\n\n模式 {report['mode']}，arena {report['plugin_arena_bytes']} B\n"
+                "SHA-256 已读回校验。\n此卡包为模型验证候选，installable=false、camera_ready=false。",
+                parent=self.window)
+
+        def failed(exc):
+            self.build_button.state(["!disabled"])
+            self.status.set(f"失败：{exc}")
+            messagebox.showerror("卡包生成失败", str(exc), parent=self.window)
+
+        self.studio._post(lambda: self.publish(plan), done, failed)
 
 
 class StudioV2:
@@ -534,6 +690,10 @@ class StudioV2:
         ttk.Button(frame, text="🔧 生成 7 槽固件…", style="Accent.TButton",
                    command=self.build_firmware).pack(fill="x", padx=10, pady=4)
         ttk.Button(frame, text="📁 SD 风格数据包（开发用）", command=self.export_sd).pack(fill="x", padx=10, pady=2)
+        ttk.Button(frame, text="💾 EP5MODS 卡包（LUT 直出）…",
+                   command=lambda: NativeCardDialog(self, "look")).pack(fill="x", padx=10, pady=2)
+        ttk.Button(frame, text="💾 EP5MODS 卡包（grain Film）…",
+                   command=lambda: NativeCardDialog(self, "film")).pack(fill="x", padx=10, pady=2)
 
         # Camera status
         self.cam_var = tk.StringVar(value="相机：未连接")

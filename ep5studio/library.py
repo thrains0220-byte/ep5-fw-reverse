@@ -9,7 +9,7 @@ import tempfile
 import time
 import math
 
-from .cube import parse_cube, compile_rgb17
+from .cube import parse_cube, compile_rgb17, compile_rgb_grid
 from .preview import resample_report
 from .project import atomic_write, text
 
@@ -105,6 +105,15 @@ class Library:
     def table(self, look_id):
         self.get(look_id)
         return (self.folder(look_id) / "table.rgb16le").read_bytes()
+
+    def card_table(self, look_id, side=17):
+        """Runtime table for an EP5MODS card; 33³ is recompiled from the original."""
+        look = self.get(look_id)
+        if side not in (17, 33):
+            raise ValueError("卡包色表只支持 17³ 或 33³")
+        if side == 17 and look.side == 17:
+            return self.table(look_id)
+        return compile_rgb_grid(parse_cube(self.source(look_id)), side)
 
     def list_looks(self):
         result, self.errors = [], []
