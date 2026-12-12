@@ -1,5 +1,11 @@
 # E-P5 机内胶片模拟
 
+**2026-12-08 · 基座与插件主线。** 按 Luminol 的最小启动层、卡上核心与独立插件分层，已实现 Stage1、`CORE.BIN`、显式 `LIST.TXT` 和 LUT/去色插件，并将原厂 FILEFGND、REC、ART、JPEG 调用及释放接入生产代码。真实 MN103 指令集成验证已覆盖启动和错误路径；实际 ISP 像素、代码驻留、缓存与机身成片仍待验，尚未达到已验证可日用状态。[原生接入与重现](docs/NATIVE_CORE_INTEGRATION.md) · [插件架构](docs/CORE_PLUGIN_ARCHITECTURE.md)
+
+已增加含升级 BIN、卡上核心/插件和独立原厂恢复的**实验封装工具**，不再仅有 SDK。容器会重新解码核对测试 MAIN 和其它三块隔离；本版本仍未经过机身启动、成片和恢复验证，`camera_ready=false`。[实验包范围与使用条件](docs/NATIVE_CORE_TRIAL.txt)
+
+**2026-12-08 · 新的原厂矩阵与影调方案。** 参照 Luminol 的静态 JPEG 验收方式、E-M10 v94 的矩阵与色调表模型，已从 E-P5 官方 1.8 构建一个机内拍摄候选。ART 1「浓郁色调效果」II 使用新的三通道混色矩阵，普通人像模式的对比度 −1 和 +1 分别使用两张 256 点亮度 LUT。机身执行原厂成像程序。该版本已做离线验证，实机拍摄待验。[使用、恢复与项目对照](docs/NATIVE_CUBE_DELIVERY.md)
+
 **2026-11-21 更新**　32 款单卡风格包含 Gold、Portra、Velvia 和森山风、Tri‑X、Acros 等配方。Windows Studio v2 可在随附卡包里添加个人 `.cube`，也可替换指定组的 ART 位置。菜单组件支持双拨盘、半按退出与十二色区设置保存。最新 FX2 版用同一张 E‑P5 Natural 照片验证了 32 个不同的 4608×3456 输出。机身版仍需接入原厂显示任务、确认拍摄缓冲并取得真机成片，目前没有可刷的通用 SD 固件。[32 款数据包](looks/EP5-Personal-32-FX2.zip) · [全尺寸验证](docs/EP5_SD_PHOTO.md) · [编辑卡包](docs/STUDIO_V2_GUIDE.md)
 
 **2026-11-21**　Gold 200、Portra 400、Velvia 的十二色区与明暗曲线可从固定版本的 Caduceus 参考配方生成 SD 数据包。三张 17³ 色表已经校验。机内菜单模型可以按名称和强度浏览已配置风格，每页四行。还需在 E-P5 上验证真实菜单、正常退出和全尺寸 JPEG+ORF 才可发布通用固件。现有机身也可以用 Myset 手动保存四组原厂参数。[三款色调与重建命令](docs/EP5_RECIPE_COLOR.md) · [十二色区工具](docs/EP5_WHEEL_LUT.md) · [原厂免刷与 Myset 配方](docs/EP5_STOCK_SD_COLOR.md) · [真机验收计划](plans/EP5_LUT_DELIVERY_PLAN.md)
