@@ -18,6 +18,21 @@ from ep5studio.wire import pack_lut
 from tools.prepare_native_core_card import prepare
 
 
+def card_inputs(card,files,built):
+    """Bind every prepared card file to the verified build; return the MONO input.
+
+    The full-frame proof uses the real LUT-only card directory, which omits
+    MONO.E5P. The mono plugin therefore stays a runner input taken from the
+    verified build instead of a file the card is required to carry.
+    """
+    for name in files:
+        if name=='LIST.TXT':continue
+        if name not in built:raise ValueError('unexpected card file: '+name)
+        if (card/'EP5MODS'/name).read_bytes()!=built[name].read_bytes():
+            raise ValueError('card differs from verified build: '+name)
+    return card/'EP5MODS/MONO.E5P' if 'MONO.E5P' in files else built['MONO.E5P']
+
+
 def verify(out,full=False,reuse=False):
     out=Path(out)
     if not reuse:out.mkdir(parents=True,exist_ok=False)
@@ -58,8 +73,8 @@ def verify(out,full=False,reuse=False):
     if card_report['mode']!=mode:raise ValueError('changed prepared card mode')
     for name,digest in card_report['files'].items():
         if hashlib.sha256((card/'EP5MODS'/name).read_bytes()).hexdigest()!=digest:raise ValueError('changed card file: '+name)
-    for name,path in (('CORE.BIN',out/'core/CORE.BIN'),('LUT.E5P',lut),('MONO.E5P',mono),('L0000001.LUT',asset)):
-        if (card/'EP5MODS'/name).read_bytes()!=path.read_bytes():raise ValueError('card differs from verified build: '+name)
+    mono_input=card_inputs(card,card_report['files'],
+        {'CORE.BIN':out/'core/CORE.BIN','LUT.E5P':lut,'MONO.E5P':mono,'L0000001.LUT':asset})
     manifest=card/'EP5MODS/LIST.TXT'
     runner=build_probe(ROOT/'tests/native_core_integration_probe.c',out/'cpu',[ROOT/'firmware/film.c',ROOT/'firmware/lut.c'],optimization='-O3')
     syms={line.split()[-1]:int(line.split()[0],16) for line in checked([X/'mn10300-elf-nm',out/'core/core.elf']).splitlines() if len(line.split())==3}
@@ -69,7 +84,7 @@ def verify(out,full=False,reuse=False):
         if scenario==2:
             broken=bytearray(core_file.read_bytes());broken[-1]^=1
             core_file=out/'broken-core.bin';core_file.write_bytes(broken)
-        cmd=[runner,out/'stage1/MAIN.overlay.bin',core_file,card/'EP5MODS/LUT.E5P',card/'EP5MODS/MONO.E5P',
+        cmd=[runner,out/'stage1/MAIN.overlay.bin',core_file,card/'EP5MODS/LUT.E5P',mono_input,
              card/'EP5MODS/L0000001.LUT',manifest,str(scenario),
              stage1['symbols']['_bootstrap'],hex(syms['_state']),stage1['symbols']['_ep5_art_neutral_finish']]
         run=subprocess.run([str(p) for p in cmd],capture_output=True,text=True,timeout=3600 if full else 60)
