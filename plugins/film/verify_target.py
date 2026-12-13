@@ -29,6 +29,7 @@ def build_core(out):
     out.mkdir(parents=True, exist_ok=True)
     elf, binary = out / "film-core.elf", out / "film-core.bin"
     sources = [ROOT / "plugins/film/target_fixture.c", ROOT / "firmware/core/photo_core.c",
+               ROOT / "firmware/core/camera_ui_service.c",
                ROOT / "firmware/core/plugin_loader.c", ROOT / "firmware/core/module_manager.c",
                ROOT / "firmware/core/runtime.c", ROOT / "firmware/film.c",
                ROOT / "firmware/lut.c"]

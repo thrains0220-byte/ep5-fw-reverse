@@ -41,6 +41,14 @@ int32_t ep5_file_read(void *destination, uint32_t size, uint32_t count, void *fi
     ++reads;
     return -1;
 }
+int32_t ep5_file_write(const void *source, uint32_t size, uint32_t count, void *file)
+{
+    (void)source;
+    (void)size;
+    (void)count;
+    (void)file;
+    return -1;
+}
 int32_t ep5_file_close(void *file) { (void)file; ++closes; return 0; }
 int32_t ep5_file_tell(void *file) { (void)file; return -1; }
 int32_t ep5_file_seek(void *file, int32_t offset, uint32_t origin)
