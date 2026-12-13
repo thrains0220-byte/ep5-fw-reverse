@@ -127,6 +127,35 @@ FORBIDDEN_SUFFIXES = (".e5p", ".ep5p", ".cfg", ".lut")
 FORBIDDEN_NAMES = ("core.bin", "list.txt", "stage1.research.bin", "manifest.json")
 
 
+def recovery_report(recovery, candidate=None):
+    """Evaluate a recovery card without raising; `ok` requires a proven check.
+
+    A valid recovery card alone proves only its own contents. `ok` stays false
+    and a blocked code is recorded unless a candidate card was supplied *and* it
+    is on a separate anchor, so "independence was not verified" can never look
+    like a pass."""
+    try:
+        report = recovery_card(recovery, candidate)
+    except StockIdentityError as error:
+        return dict(ok=False, candidate_checked=candidate is not None,
+                    reason=error.reason, detail=error.detail,
+                    physical_media_proven=False)
+    report["candidate_checked"] = candidate is not None
+    if candidate is None:
+        report["ok"] = False
+        report["blocked"] = "EP5_RECOVERY_INDEPENDENCE_NOT_CHECKED"
+        report["detail"] = ("the recovery card contents are valid, but no candidate card was "
+                            "supplied, so independence from the candidate was not verified")
+    elif report["independent_of_candidate"] is not True:
+        report["ok"] = False
+        report["blocked"] = "EP5_RECOVERY_SAME_VOLUME"
+        report["detail"] = ("the candidate card is on the same volume as the recovery card; "
+                            "path separation is not media independence")
+    else:
+        report["ok"] = True
+    return report
+
+
 def recovery_card(recovery, candidate=None):
     """Verify an official recovery card and its independence from a candidate."""
     recovery = Path(recovery)

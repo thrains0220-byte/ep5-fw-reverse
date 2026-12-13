@@ -141,6 +141,34 @@ class RecoveryCardTests(unittest.TestCase):
         self.assertEqual(report["image"], si.RECOVERY_NAME)
         self.assertFalse(report["physical_media_proven"])
 
+    def test_contents_alone_never_report_ok(self):
+        # L5: a valid recovery card without a candidate proves nothing about
+        # independence, so it must not come back as ok=true.
+        report = si.recovery_report(self.recovery)
+        self.assertFalse(report["ok"])
+        self.assertFalse(report["candidate_checked"])
+        self.assertEqual(report["blocked"], "EP5_RECOVERY_INDEPENDENCE_NOT_CHECKED")
+        self.assertEqual(report["sha256"], hashlib.sha256(self.image).hexdigest())
+        self.assertEqual(report["addon_files_found"], [])
+
+    def test_same_volume_candidate_is_not_reported_as_ok(self):
+        report = si.recovery_report(self.recovery, self.candidate)
+        self.assertFalse(report["ok"])
+        self.assertTrue(report["candidate_checked"])
+        self.assertFalse(report["separate_volume"])
+        self.assertIn(report["blocked"], ("EP5_RECOVERY_SAME_VOLUME",
+                                          "EP5_RECOVERY_INDEPENDENCE_NOT_CHECKED"))
+
+    def test_report_path_returns_reasons_instead_of_raising(self):
+        (self.recovery / "CORE.BIN").write_bytes(b"x")
+        report = si.recovery_report(self.recovery, self.candidate)
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["reason"], "EP5_RECOVERY_NOT_INDEPENDENT")
+        (self.recovery / "CORE.BIN").unlink()
+        report = si.recovery_report(self.root / "absent")
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["reason"], "EP5_RECOVERY_MISSING")
+
     def test_every_addon_artefact_is_refused(self):
         for name in ("CORE.BIN", "LIST.TXT", "Stage1.research.bin", "LUT.E5P", "GRAIN.E5P",
                      "FILM0001.CFG", "L0000001.LUT", "manifest.json", "EP5MODS/LIST.TXT"):

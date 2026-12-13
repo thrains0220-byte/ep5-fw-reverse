@@ -6,7 +6,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools.stock_identity import StockIdentityError, recovery_card  # noqa: E402
+from tools.stock_identity import recovery_report  # noqa: E402
 
 
 def main():
@@ -14,16 +14,11 @@ def main():
     parser.add_argument("--recovery", type=Path, required=True,
                         help="card that holds only the official 1.8 image and DCOLYMP/")
     parser.add_argument("--candidate", type=Path,
-                        help="candidate EP5MODS card that must be physically separate")
+                        help="candidate EP5MODS card that must be physically separate; without "
+                             "it independence is not verified and the command exits 1")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    try:
-        report = recovery_card(args.recovery, args.candidate)
-    except StockIdentityError as error:
-        print(json.dumps(dict(ok=False, reason=error.reason, detail=error.detail), indent=2))
-        raise SystemExit(1)
-    # Same-volume is reported, never assumed: it cannot prove media independence.
-    report["ok"] = report["independent_of_candidate"] is not False
+    report = recovery_report(args.recovery, args.candidate)
     report["physical_camera_test"] = False
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)

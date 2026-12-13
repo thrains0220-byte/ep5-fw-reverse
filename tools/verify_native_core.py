@@ -76,7 +76,8 @@ def verify(out,full=False,reuse=False):
         if run.returncode or 'abort at ' in run.stderr:raise RuntimeError(f'scenario {scenario}: {run.stdout[-2000:]}\n{run.stderr[-10000:]}')
         cases.append(json.loads(run.stdout))
     report=dict(scope='Production native Stage1/card core/plugins at their linked addresses; explicit file, ISP, queue and codec backends.',
-        physical_camera_test=False,installable=False,cpu_source_revision=REVISION,main_sha256=MAIN_SHA256,
+        physical_camera_test=False,installable=False,camera_ready=False,
+        cpu_source_revision=REVISION,main_sha256=MAIN_SHA256,
         stock_identity=identity,
         stage1=stage1,core=core,plugins=[lut_build,mono_build],card=card_report,cases=cases,
         models=['SD contents and file data services','poll timeout and scheduling','ISP completion and full-size YUYV frame',
