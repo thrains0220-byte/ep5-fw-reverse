@@ -388,8 +388,95 @@ osd_handle[0..2] u32 +12/+16/+20、img_trans[0..2] u16 +40/+42/+44、through_per
 
 ## Hook 3：SD 写入/改名
 
-（进行中；已有基线见 `docs/FILE_SERVICE_MAP.md`：write veneer `0x7e29159b`
-消息 `0x10003`，FILEFGND 任务 `0x12` 入口 `0x7e28dd2f`。rename/delete 待定位。）
+基线见 `docs/FILE_SERVICE_MAP.md`。本节在其上补齐 write veneer 的完整
+参数/消息契约、FILEFGND 分发表全量命名，并给出最小可用 write-hook 证明。
+
+### 3.1 write veneer `0x7e29159b` 契约（proven-static）
+
+入口保存四参：`a3=a1(file)`、`d3=d1(count)`、`d2=d0(size)`、`a2=a0(buf)`。
+随后 `call 0x7e2914f1,[],8`（后端选择器），`exthu d0; cmp 0,d0`：
+
+- **非 0 → 直接后端**：恢复四参，`call 0x7e296798,[d2,d3,a2,a3],20`。
+- **0 → 消息后端**（`0x7e2915b4`）：在栈上组参数块
+  `(8,sp)=buf、(12,sp)=size、(16,sp)=count、(20,sp)=file`；
+  `movhu (0x7e11f938),d0` 取通道句柄，`exth d0`（低半字符号扩展，通道在 D0 低位），
+  `a0=sp+4`（参数块首址=结果槽），`d1=0x10003`，`call 0x7e13452b,[d2,d3],12`。
+  返回后 `exthu d0; cmp 0`：成功则 `d0=(4,sp)`（后端写回的结果），
+  失败则 `mov 0x9417,d0; call 0x7e29738d,[],0; clr d0`。
+- 收尾 `0x7e2915e7: ret [d2,d3,a2,a3],40`。
+
+参数块布局（A0=sp+4）：`+0` 结果槽、`+4` buf、`+8` size、`+12` count、`+16` file。
+write 与 read（`0x7e2915ea`/0x10005）完全镜像（4 参、ret40）。直接写后端
+`0x7e296798` 经 `0x7e295898` 校验/加锁后 `btst 16,(312,a2)` 查写允许位。
+
+### 3.2 FILEFGND 分发表全量命名（proven-static）
+
+分发器 `0x7e2912f3`：`a1=msg`，范围 `0x10001..0x10013`，
+`index=(msg-0x10001)*4`，表基址 `0x7e485a54`，`jmp (table[index])`。
+各 sub 经薄包装 `0x7e2910d1..0x7e2911ae` 调实际后端：
+
+| sub | 后端 | 语义（据结构/参数） |
+|---|---|---|
+| 0x10001 | 0x7e2960db | open（path=A0,mode=A1） |
+| 0x10002 | 0x7e29640e | close |
+| 0x10003 | 0x7e296798 | **write** |
+| 0x10004 | 0x7e296cd0 | 句柄操作（读偏移 +480，4 参 ret72） |
+| 0x10005 | 0x7e296da5 | read |
+| 0x10007 | 0x7e297053 | **tell**（读 `(308,a2)` 当前位置，1 参） |
+| 0x10008 | 0x7e297076 | **seek**（d3=whence 0/1/2，d2=offset，写 `(308,a2)`） |
+| 0x10009 | 0x7e2970fc | 目录/路径操作（调目录服务 `0x7e1c8dac`，4 参 ret84） |
+| 0x1000a | 0x7e297281 | 句柄/杂项（ret4） |
+| 0x1000c | 0x7e29728e | 4 参 ret48 |
+| 0x10006/0e/0f/10 | 0x7e2913b4 | 默认/错误分支 |
+
+**rename/delete/mkdir 不在本 write-veneer 家族**：0x10007/0x10008 是
+tell/seek（操作句柄偏移 +308），0x10004 是句柄操作（+480）。目录类操作
+（rename/delete/mkdir）走独立目录服务 `0x7e1c8dac` 家族（0x10009 已见调用），
+镜像中另有 `remove_file %s is_dir(%d)`@`0x7e4889e9`、`mkdir ret(%d)`@`0x7e485f55`
+等字符串可作后续定位线索。**本轮未证明 rename/delete 的具体 veneer，标 blocked。**
+
+### 3.3 消息路径是同步的（proven-static，关键约束）
+
+write/read 的消息路径 `call 0x7e13452b` 为**投递+等待结果**（返回后立刻读
+`(4,sp)` 结果槽），即调用方任务阻塞到 FILEFGND（任务 `0x12`，入口 `0x7e28dd2f`）
+完成。与 Hook 2 绘制的纯异步投递不同。**因此 SD 写/改名绝不可在按键/绘制
+回调内直接调用**——会阻塞 GUI/显示任务。UI 配置落盘必须延迟到 FILEFGND/file
+任务或专用后台任务执行；按键/绘制回调只置标志/投异步消息。
+
+### 3.4 动态证据：最小可用 write-hook 证明（proven-model，本次新增）
+
+`tools/ep5_sd_write_hook_probe.c` + `tools/validate_sd_write_hook_probe.py`
+（pinned CPU `6adb3bef`，MAIN SHA `dfe255e4…`）。真实执行 write veneer
+`0x7e29159b`，合成 buf/size/count/file：拦截后端选择器 `0x7e2914f1` 强制消息
+路径（返回 0），拦截 RTOS 消息后端 `0x7e13452b` 记录组包并写回结果。结果全真：
+
+```json
+{"write_veneer":"0x7e29159b","message_path":true,"msg_0x10003":true,
+ "channel_0x22":true,"param_marshaled":true,"result_returned":true,
+ "frame40_restored":true,"direct_branch_control":true,"physical_camera_test":false}
+```
+
+- 消息号 `0x10003`、通道 `0x22`（取自全局 `0x7e11f938`）正确；
+- 参数块 buf/size/count/file 与入参一致（组包忠实）；
+- 后端结果经 `(4,sp)` 返回，`ret […],40` 后 SP 复原到合成帧；
+- **分支选择对照**：强制选择器返回 1 → 命中直接后端 `0x7e296798`（四参一致），
+  证明 message/direct 两条分支都可被正确选择。
+
+复现：`python tools/validate_sd_write_hook_probe.py`（exit 0）。
+
+### 3.5 Hook 3 小结
+
+- **proven-static**：write veneer 四参/参数块/消息号/通道/ret40 契约；FILEFGND
+  分发表全量 sub→后端映射；tell/seek 命名；消息路径同步语义。
+- **proven-model**：真实 write veneer 执行 + 消息组包 + 结果返回 + 帧复原 +
+  message/direct 分支选择对照。
+- **blocked / 未证明**：rename/delete/mkdir 的具体 veneer（属目录服务
+  `0x7e1c8dac` 家族，本轮未定位）；FILEFGND 对消息的实际消费与物理 SD
+  写入/时延；多文件原子提交（临时名+rename+读回）尚未在模型验证。
+- **接线建议**：复用 write veneer `0x7e29159b`（与既有 read 同构，可加
+  `_ep5_file_write`/`_ep5_native_file_write`，无需改 ABI v1）。UI 配置写必须
+  在 FILEFGND/file 任务上下文执行，按键/绘制回调内只置标志。原子落盘沿用
+  `tools/prepare_native_core_card.py` 的临时名+目录 rename+读回 SHA-256 方案。
 
 ## Hook 4：标准 JPEG pre-encode
 
