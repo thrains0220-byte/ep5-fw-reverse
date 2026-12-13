@@ -1,16 +1,26 @@
-# E-P5 启动状态机、原厂回退与一次性载荷（W5 H1/H2）
+# E-P5 启动状态机、原厂回退与一次性载荷（W5 H1/H2，W6 接线）
 
-2026-12-13。适用分支 `thrains0220-byte/ep5-w5-hardening`，插件契约 `EP5_PLUGIN_CONTRACT_V1`。
+2026-12-14。适用分支 `thrains0220-byte/ep5-w6-boot-wiring`（基线 `52099d6`），插件契约 `EP5_PLUGIN_CONTRACT_V1`。
 
 **证据级别固定为 `model-verified`：`installable=false`、`camera_ready=false`、`physical_camera_test=false`。** 本文件描述的是模型层可复现的行为，不是机身行为；真机启动、更新入口和看门狗仍需实测。
 
-> **接线状态（重要，先读这一段）：交付镜像里 `ep5_core_boot_notice()` 没有任何生产调用者。**
-> `grep -rn ep5_core_boot_notice` 只命中 `firmware/core/stage1.c` 的定义、`stage1.h` 的声明与
-> `tests/fixtures/w5_guard_target.c` 的调用；补丁表里也没有会调用它的 site。因此本文第 3、6 节的
-> “SD/USB 更新入口旁路”“看门狗/未知复位保持”**目前只在 fixture 与 MN103 模型里生效**，
-> 交付镜像没人调用时 Stage1 的行为与 W4 完全相同（tier2 场景 5：恰好 1 次 `open`）。
-> 这是**休眠 API**，不是已接线的保护：真机前必须闭合“可靠的上电接线点 + 复位原因来源”，
-> 两项都属 blocked，不得用模型结论替代。
+> **接线状态（重要，先读这一段）：`ep5_core_boot_notice()` 现在有生产调用者。**
+> W5 交付的休眠 API 在 W6 接线：交付镜像的 `_ep5_file_entry` 富层（`firmware/core/native_veneers.S`）
+> 的**第一条指令**调用 `ep5_core_boot_probe()`，它是 Stage1 唯一能碰到卡的入口。探针自己从**精确
+> stock 镜像**读两个事实，不再由调用方声明：
+>
+> | 参数 | 来源（E-P5 1.8 指令/数据） | 证据 |
+> |---|---|---|
+> | `entry` | 上电因子全局 `0x60523a04`；stock boot 路径在 `0x7e1cf0e2`–`0x7e1cf0f4` 先写默认值 `0x01000001`，再按 `0x7e4233d0` 的 10 项表替换 | 仅 stock 默认值算“正常入口”，其余一律 `EP5_ENTRY_UNPROVEN` → STOCK |
+> | `reset` | 16 位启动状态字 `0x8900`；stock 启动报告器 `0x7e152784` 用 `btst 1/2/4` 打印 `[SYS WANA]EXT_NMI_INT!` / `WATCHDOG_TIMEROVER` / `FATAL_SYSTEM_ERROR`；整幅镜像无任何写入 | bit2 → 看门狗保持；bit1/bit4/未命名位 → 未知复位保持；全 0 → 冷启动 |
+>
+> 编译出的 `_ep5_file_entry`（`0x7e1282ba`）第一条就是 `call _ep5_core_boot_probe`（`0x7e128583`），
+> 之后才是 stock `_ep5_native_file_receive` 与 `call _ep5_core_file_tick`（`0x7e1285b9`）；
+> 所以 notice 严格早于任何 EP5 文件 I/O、补丁执行和插件加载（见第 3.1 节）。
+>
+> **仍未证明（blocked，不得当成机上保护）**：stock boot 路径是否在第一次 FILEFGND tick 之前
+> 就把上电因子写成 `0x01000001`；`0x8900` 是否真的跨看门狗复位锁存并在断电后清零。两项都只能
+> 由真机确认；模型只能证明“给定这两个字的值，交付代码的判定如第 3/6 节所述”。
 
 ## 1. 状态机
 
@@ -40,7 +50,7 @@ STOCK <-> UPDATE_CHECK -> VALIDATE -> LOAD_ADDON -> HEALTH_CHECK -> RUN
 
 | 实例 | 入口 | 决定 | 不决定 |
 |---|---|---|---|
-| Stage1 | `ep5_core_boot_notice(entry, reset, limit)`（`firmware/core/stage1.h`） | 是否读取卡上 `CORE.BIN`、是否进入加载 | 插件清单与注册表 |
+| Stage1 | `ep5_core_boot_probe()` → `ep5_core_boot_notice(entry, reset, limit)`（`firmware/core/stage1.h`） | 是否读取卡上 `CORE.BIN`、是否进入加载 | 插件清单与注册表 |
 | 卡上核心 | `ep5_boot_policy_open(&state.policy, 1, 0)`（`native_runtime.c:ep5_core_start`） | 清单/资产/模块/健康检查、异常熔断、一次性载荷 | 更新入口与复位原因（Stage1 已判） |
 
 Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`：为 0 时**不打开任何文件**，也不初始化 bootstrap。因此“旁路”不是靠事后丢弃结果，而是根本不产生文件 I/O。
@@ -49,11 +59,37 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 
 ## 3. 官方 OK/SD 与 USB 更新入口（H1）
 
-- 平台调用 `ep5_core_boot_notice(EP5_ENTRY_SD_UPDATE, …)` 或 `EP5_ENTRY_USB_UPDATE` 时，策略立即进入 `STOCK`（`EP5_REASON_UPDATE_ENTRY`），`addons=0`。
-- 该保持**不能**在本启动内被重新武装：`ep5_boot_policy_rearm()` 拒绝非 `EP5_ENTRY_NORMAL` 的入口。
-- MN103 目标模型证据（tier2 `w5-boot-guard-target-8`，场景 0/1）：300 次空闲 tick 后 `opens == 0`，`state == STOCK`、`reason == UPDATE_ENTRY`、`addons == 0`，且 `ep5_core_before_jpeg()` 返回 0、`ep5_core_wait()` 返回 passthrough，即原厂拍照路径完整。
-- 这证明的是**给定正确入口输入时加载器不碰卡**；它不证明机身能正确识别“OK+电源 SD 更新”或 USB 更新入口，也不证明更新流程不经过被挂钩的 FILEFGND tick。**真机入口仍为 blocked**（见第 8 节）。
-- **再次强调**：上述三条都是模型证据。交付镜像中该 API 无调用者，所以机上行为仍等于 W4；在接线并实测前，不要把本节的结论当作“更新时不会碰卡”的机上保证。
+- Stock 只用**一个** 32 位上电因子描述“这次怎么开机”：`0x60523a04`。boot 路径在
+  `0x7e1cf0e2` 先 `call 0x7e14ae9b` 读硬件输入，`0x7e1cf0f0` 写默认 `0x01000001`，输入 <10 时
+  再用 `0x7e4233d0` 的 10 项表覆写（`0x7e1cf0fb`–`0x7e1cf107`）。表中可能出现的值：
+  `0x01000001`、`0x01000002`、`0x01000003`、`0x0c`、`0x100`、`0x400`、`0x121c`、`0x1506`。
+- 探针只把 `0x01000001`（stock 自己无条件写入的默认值）当成正常入口；其余值（包括表里的低值）
+  报 `EP5_ENTRY_UNPROVEN`，`ep5_boot_policy_begin()` 直接 `STOCK`（`EP5_REASON_ENTRY_UNPROVEN`），
+  `addons=0`。**不去猜哪个值等于 SD 更新、哪个等于 USB 更新**，两者结果相同（不碰卡）且不污染
+  结构化记录。
+- 该保持**不能**在本启动内被重新武装：`ep5_boot_policy_rearm()` 拒绝任何非 `EP5_ENTRY_NORMAL`。
+- 迟到证据：stock boot 路径可能在本次会话第一次空闲 tick 之后才写因子。因此在尚未进入卡上核心
+  （`bootstrap.ops == NULL`）之前，`ep5_core_file_tick()` 每个 tick 用
+  `ep5_boot_policy_recheck()` 重读因子；只要还没读卡，迟到的非正常值仍然保持 `STOCK`。
+  `recheck` 只收紧：已经处于 `STOCK` 的记录保留第一个原因与异常计数。
+- 模型证据：tier2 `w5-boot-guard-target-16` 场景 0/1（300 次 idle tick 后 `opens == 0`）、
+  场景 9/10（因子为 `0x01000002` / `0x1506` 时 `opens == 0`、`reason == ENTRY_UNPROVEN`）、
+  场景 15（探针后才写非正常因子，`opens == 0`）。
+- **真机入口仍为 blocked**：不知道机身如何把“OK+电源”或 USB 更新映射到上电因子，也不知道
+  更新流程是否会经过被挂钩的 FILEFGND tick。模型只能证明“给定这两个字的值，加载器不碰卡”。
+
+### 3.1 生产调用点与执行顺序
+
+| 事实 | 证据 |
+|---|---|
+| 生产调用点是 `_ep5_file_entry` 的第一条指令 | `native_veneers.S`；编译后 `0x7e1282ba: call _ep5_core_boot_probe`（目标 `0x7e128583`） |
+| 早于 stock 文件接收 | 第二条指令 `call _ep5_native_file_receive`（stock `0x7e28de40`） |
+| 早于 EP5 文件 I/O、补丁执行、插件加载 | `call _ep5_core_file_tick`（`0x7e1285b9`）在探针之后；`CORE.BIN` 的所有 open/read 都在该 tick 内 |
+| 幂等 | `ep5_core_boot_probe()` 首行 `if(noticed)return;`，一次启动只有第一次生效 |
+| 无人调用时的行为仍为 W4 | 只有直接调 `ep5_core_boot_notice()` 的 fixture 不设 `probed`，`recheck` 不参与（tier2 场景 5：恰好 1 次 `open`） |
+
+`tests/test_boot_status.py` 对上面三行做静态断言（源级顺序 + 探针唯一性），tier2 场景 8
+对同一链路做行为断言（冷启动时恰好 1 次 `open`，即加载器未被旁路）。
 
 ## 4. 原厂回退条件（逐项可复现）
 
@@ -101,15 +137,33 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 | 计数单位 | “异常启动尝试”，不是 tick：同一次失败只在 256 tick 的重试点计一次 | tier2 场景 4：精确 3 次 `open`，`abnormal==3` |
 | 达到阈值 | `rearm` 永久拒绝（本次会话），`addons=0`，原因 `EP5_REASON_ABORT_LIMIT` | tier1 `abort_limit` |
 | 复位策略 | 一次成功进入 `RUN` 清零计数；挂载纪元变化清零测试载荷消耗 | tier1 `healthy_resets` |
-| 看门狗复位 | 策略直接 `STOCK`（`EP5_REASON_WATCHDOG_HOLD`），且不可 rearm | tier1 `watchdog`、tier2 场景 2 |
-| 复位原因未知 | 同样 `STOCK`（`EP5_REASON_RESET_UNKNOWN`），原因未证明即不许自动运行 | tier1 `unknown_reset`、tier2 场景 3 |
-| 未上报 notice | 加载器保持 W4 行为（tier2 场景 5 证明仍会尝试一次），文档要求平台必须在上电时调用 notice | tier2 场景 5 |
+| 看门狗复位 | 策略直接 `STOCK`（`EP5_REASON_WATCHDOG_HOLD`），且不可 rearm | 探针读 `0x8900` bit2；tier2 场景 11、tier1 `watchdog` |
+| 复位原因未知 | 同样 `STOCK`（`EP5_REASON_RESET_UNKNOWN`），原因未证明即不许自动运行 | 探针读 `0x8900` 的 bit1/bit4/未命名位；tier2 场景 12–14、tier1 `unknown_reset` |
+| 复位原因为全 0 | 记为冷启动（`EP5_RESET_COLD`），允许继续 | tier2 场景 8 |
+| 未上报 notice | 加载器保持 W4 行为（tier2 场景 5 证明仍会尝试一次）；生产镜像不再走这条路（探针总是先执行） | tier2 场景 5 |
+
+### 6.1 复位原因来源（W6）
+
+- 来源是 stock 自己的 16 位启动状态字 `0x8900`。stock 启动报告器 `0x7e152784` 在
+  `0x7e15284a` / `0x7e15285f` / `0x7e152874` 三次 `mov (0x8900),d0` + `btst 1/2/4`，分别打印
+  `0x7e1be05f [SYS WANA]EXT_NMI_INT!`、`0x7e1be077 [SYS WANA]WATCHDOG_TIMEROVER`、
+  `0x7e1be095 [SYS WANA]FATAL_SYSTEM_ERROR`。整幅 MAIN（15,728,576 B）里没有对 `0x8900` 的写入，
+  所以它只能由硬件/复位事件置位。
+- 映射：`bit2(0x0004)` → `EP5_RESET_WATCHDOG`；`bit1(0x0002)`、`bit4(0x0010)` 或任何未命名位
+  → `EP5_RESET_UNKNOWN`；全 0 → `EP5_RESET_COLD`。只有全 0 才产生冷启动，**没有用常量冒充冷启动**。
+- 安全边界（必须一起读）：状态字全 0 只意味着“没有记录到异常原因”，不等于“已证明干净上电”。
+  如果 SoC 在任何复位后都先清掉该字，看门狗复位就会看起来像冷启动；那意味着看门狗保护在机上
+  不生效，而我们**不冒充**它生效。真实锁存/清除语义仍需真机确认（第 8 节）。
+- 误挡风险：若目标机型在正常上电时也置了 bit1/bit4（例如开机自检报错），则每次启动都会
+  `STOCK`，插件完全不跑（安全但无用）。该情形需在真机首测时核对 `0x8900` 的冷启动值。
 
 三条边界必须一起读：
 
 1. **计数不持久化**。ABI v1 没有写原语，且拍摄回调内禁止文件 I/O；掉电半状态无法证明安全。因此熔断只在一次上电会话内有效。
-2. 因为 (1)，**跨复位循环的保护只能来自“复位原因”判定**：真机若把看门狗复位正确上报为 `EP5_RESET_WATCHDOG`/`EP5_RESET_UNKNOWN`，策略就不跑插件；上报错误或无法上报时本层不提供保护。
-3. 读取真实复位原因与更新入口属于平台接线，**blocked**（第 8 节）。在此之前不得声称“看门狗后不会重跑插件”。
+2. 因为 (1)，**跨复位循环的保护只能来自“复位原因”判定**：真机若把看门狗复位正确上报为
+   `EP5_RESET_WATCHDOG`/`EP5_RESET_UNKNOWN`，策略就不跑插件；上报错误或无法上报时本层不提供保护。
+3. 生产读数是 `0x8900`（第 6.1 节），所以保护强度完全取决于该字的真机锁存语义；该语义未证明，
+   属 blocked（第 8 节）。在此之前不得声称“看门狗后不会重跑插件”。
 
 ## 7. 结构化回退记录
 
@@ -119,8 +173,8 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 |---|---|
 | `state` | 当前状态（第 1 节枚举） |
 | `reason` | 最近一次回退原因（`EP5_REASON_*`，0 表示无失败） |
-| `entry` | 本次启动入口（普通 / SD 更新 / USB 更新） |
-| `reset` | 本次复位原因（冷启动 / 看门狗 / 未知） |
+| `entry` | 本次启动入口（普通 0 / SD 更新 1 / USB 更新 2 / 未能命名 3） |
+| `reset` | 本次复位原因（冷启动 0 / 看门狗 1 / 未知 2） |
 | `abnormal` | 当前会话连续异常尝试数 |
 | `limit` | 阈值 |
 | `addons` | 1=允许附加代码，0=原厂路径 |
@@ -130,26 +184,35 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 
 ## 8. 未证明 / blocked
 
-0. **接线本身（生产未接线）**：`ep5_core_boot_notice()` 在交付镜像里没有调用者，因此第 3、6 节的入口/复位保护在机上不生效。需要（a）一个经字节校验的新 patch site 或等价的上电接线点，（b）可靠的复位原因来源；两者都未证实，属 blocked。
-1. **真机 SD 更新入口与 USB 更新入口**：不知道机身如何暴露入口状态，也不知道更新流程是否经过被挂钩的 FILEFGND tick；模型只能证明“给定入口输入时加载器不碰卡”。
-2. **真机复位原因来源**：没有已证实的寄存器/标志读取方式；`EP5_RESET_COLD` 目前由平台（模型/未来的接线）声明，不能自行推断。
+0. **接线已实装，机上语义未证实**：`ep5_core_boot_probe()` 在交付镜像里由 `_ep5_file_entry` 第一
+   条指令调用（第 3.1 节）。剩下两件事属 blocked：（a）stock boot 路径是否在第一次 FILEFGND tick
+   之前把上电因子（`0x60523a04`）写成 `0x01000001`；（b）`0x8900` 启动状态字是否真的跨看门狗复位
+   锁存、断电后清零。两项都只能由真机确认。
+1. **真机 SD 更新入口与 USB 更新入口**：不知道机身把“OK+电源”/USB 更新映射到哪个上电因子值，
+   也不知道更新流程是否经过被挂钩的 FILEFGND tick；模型只能证明“给定上电因子与状态字时加载器
+   不碰卡”。因此本层不把任何一个值命名为 SD/USB 更新，只保留“非默认即保持”。
+2. **真机复位原因锁存语义**：`0x8900` 的读者、字符串与“无写入”已按字节核对，但“全 0 等于干净
+   上电”仍是一个未验证的推断；若 SoC 在任何复位后先清字，看门狗就会看起来像冷启动。
 3. **跨启动熔断计数持久化**：无写/删原语，且不得在拍摄回调写卡；需要 ABI 新能力 + 掉电原子写设计。
 4. **一次性载荷的自动删除**：同上。
-5. **栈高水位**：CPU 模型不统计，W5 未伪造数值（沿用 W4 结论）。
+5. **栈高水位**：CPU 模型不统计，W5/W6 未伪造数值（沿用 W4 结论）。
 
-以上四项都写进 `docs/verification/README.md` 的证据边界，不得以模型结论替代机身结论。
+以上都写进 `docs/verification/README.md` 的证据边界，不得以模型结论替代机身结论。
 
 ## 9. 复现
 
 ```powershell
 # 宿主状态机与一次性载荷（tier1）
 wsl --exec python3 -m unittest tests.test_boot_policy -v
+wsl --exec python3 -m unittest tests.test_boot_status -v
 wsl --exec python3 -m unittest tests.test_core_startup -v
-# MN103 目标模型：8 个加载器/缓冲负控制（tier2）
+# MN103 目标模型：16 个加载器/缓冲/生产探针负控制（tier2）
 wsl --exec python3 tools/verify_w5_guard.py --out build/deploy/w5-guard
 # 完整 tier 证据
 python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json --force
 wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json --force
 ```
 
-`tools/verify_w5_guard.py` 的场景：0=SD 更新入口、1=USB 更新入口、2=看门狗复位、3=复位原因未知、4=无 `CORE.BIN` 熔断、5=未上报 notice 的 W4 行为、6=缓冲状态迁移/维护顺序、7=对齐与容量错误。
+`tools/verify_w5_guard.py` 的场景：0=SD 更新入口、1=USB 更新入口、2=看门狗复位、3=复位原因未知、
+4=无 `CORE.BIN` 熔断、5=未上报 notice 的 W4 行为、6=缓冲状态迁移/维护顺序、7=对齐与容量错误、
+8–15=生产探针路径（冷启动、两个非默认上电因子、看门狗位、NMI/fatal/未命名位、迟到因子）。

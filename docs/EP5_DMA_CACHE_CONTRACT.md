@@ -90,7 +90,7 @@ ops->invalidate / clean / barrier 全部非空
 | `maintenance_order` | 完成前没有任何 invalidate/clean |
 | `abi_has_no_cache_op` | 冻结 ABI 尺寸/偏移断言（插件拿不到 cache/MMIO） |
 
-MN103 目标模型（tier2 `w5-boot-guard-target-8` 场景 6/7，真实 MN103 机器码）：状态迁移 10 个返回值、维护序列 `bibcb`、行尾 padding 拒绝、越界拒绝、四组几何拒绝。
+MN103 目标模型（tier2 `w5-boot-guard-target-16` 场景 6/7，真实 MN103 机器码）：状态迁移 10 个返回值、维护序列 `bibcb`、行尾 padding 拒绝、越界拒绝、四组几何拒绝。
 
 ## 7. 尺寸、内存与性能影响
 
@@ -104,7 +104,8 @@ MN103 目标模型（tier2 `w5-boot-guard-target-8` 场景 6/7，真实 MN103 �
 
 - 每次拍摄的 `data_sync`（原厂刷新）从 2 次增加到 6 次（claim 3 + submit 2 + 发送前 1），模型场景 3–6 实测 `data_sync_calls=7`（含一次注册期调用）。这是“先正确后优化”，H7 才做预算。
 - 失败代价（必须与上面的 `data_sync` 成本一起读）：守卫拒绝 **不等于** 回原厂提交，而是该次拍摄以 `0x9a06` 结束。真机若帧不整行对齐，就是“每次拍摄都失败”，比性能开销严重得多。
-- `CORE.BIN` 余量从 1,404 B 降到 **76 B**：任何后续核心增长都必须先重新评估分区，不能直接塞进去。
+- `CORE.BIN` 余量从 1,404 B 降到 **76 B**，W6 接线后为 **72 B**（13,536 / 20,408 B）：任何后续核心增长都必须先重新评估分区，不能直接塞进去。
+- W6 只改 Stage1（生产启动探针与上电/复位来源读取），`CORE.BIN` 因此只增加 4 字节（`ep5_boot_policy_begin` 的入口判定）；arena 4096/3072/1024 与 ABI v1 未变。
 - 插件、色表、`LIST.TXT` 的字节与哈希与 W4 逐字节相同（见 W5 报告第 5 节）。
 
 ## 8. 未证明 / blocked

@@ -1,6 +1,6 @@
 # E-P5 EP5MODS 卡包部署与恢复
 
-2026-12-13。适用分支 `thrains0220-byte/ep5-architecture-research`，插件契约 `EP5_PLUGIN_CONTRACT_V1`。本文描述**研究候选卡包**的目录、部署、切换、真机验收矩阵和恢复步骤。
+2026-12-14。适用分支 `thrains0220-byte/ep5-w6-boot-wiring`（基线 `52099d6`），插件契约 `EP5_PLUGIN_CONTRACT_V1`。本文描述**研究候选卡包**的目录、部署、切换、真机验收矩阵和恢复步骤。
 
 **当前状态固定为：`installable=false`、`camera_ready=false`、`physical_camera_test=false`。** 模型证据全部通过不等于真机可用；未完成第 6 节矩阵前不得声称 `camera-verified`。
 
@@ -77,7 +77,7 @@ python -X utf8 tools/verify_native_card.py --card build/deploy/film-grain `
 
 ### 1.2 Stage1 是否必须
 
-**必须。** `EP5MODS/` 只是数据结构，卡上核心要被原厂旁路加载：实验 Stage1（`Stage1.research.bin`，3,604 B memory）由实验升级容器写入，之后才在 FILEFGND 空闲点读取 `C:\EP5MODS\CORE.BIN`。Stage1 与容器见 `docs/NATIVE_CORE_TRIAL.txt` 与 `tools/build_native_core_trial.py`；`CORE.BIN` 与 `Stage1.research.bin` 都不是官方升级 BIN。
+**必须。** `EP5MODS/` 只是数据结构，卡上核心要被原厂旁路加载：实验 Stage1（`Stage1.research.bin`，4,564 B memory / 4,380 B initialized，W6 接线后数字）由实验升级容器写入，之后才在 FILEFGND 空闲点读取 `C:\EP5MODS\CORE.BIN`。Stage1 与容器见 `docs/NATIVE_CORE_TRIAL.txt` 与 `tools/build_native_core_trial.py`；`CORE.BIN` 与 `Stage1.research.bin` 都不是官方升级 BIN。
 
 官方恢复包与 EP5 核心完全独立：恢复卡只放原厂 1.8 镜像与原厂 `DCOLYMP` 目录，不得包含 `CORE.BIN`、`LIST.TXT`、`Stage1.research.bin` 或任何插件/资产；恢复包按自身 SHA-256 指纹核对，详见第 8 节。
 
@@ -143,10 +143,10 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 | 9 | 官方恢复 | 恢复包可用，恢复后复测 3 张基准照片 | 未执行 |
 | 10 | 性能 | 全幅 17³/33³/grain 的处理耗时与可再拍间隔 | 未执行 |
 | 11 | 栈高水位 | MN103 全幅调用链实测 | **blocked**：现有 CPU 模型只在固定栈区执行，不统计高水位 |
-| 12 | 更新入口旁路 | 候选卡在卡时按 OK+电源进入 SD 更新 / USB 更新，不得读取 `EP5MODS` | **模型已验证、真机 blocked**：tier2 场景 0/1 证明入口输入正确时加载器零次打开文件；机身如何暴露入口未测 |
+| 12 | 更新入口旁路 | 候选卡在卡时按 OK+电源进入 SD 更新 / USB 更新，不得读取 `EP5MODS` | **模型已验证、真机 blocked**：tier2 场景 0/1（显式入口）与 9/10/15（生产探针从上电因子判非默认）证明加载器零次打开文件；机身把哪个上电因子用于更新未测 |
 | 13 | 一次性载荷与熔断 | `TEST.E5P` 只跑一次、坏测试包回正式载荷、连续 3 次异常回 stock | **模型已验证**（tier1 + tier2 场景 2–5）；跨启动计数与看门狗复位的真机策略 blocked |
 | 14 | 帧缓冲对齐 | 机身 claim 的帧起点/行距/分配为 32 B 整行 | **blocked**：模型帧满足，真机未测；不满足会 fail closed——**该次拍摄以 `EP5_REC_IO_ERROR (0x9a06)` 结束**（不是静默出原厂图，见 `docs/EP5_DMA_CACHE_CONTRACT.md` 第 2 节） |
-| 15 | 启动策略接线 | 上电时由可靠接线点调用 `ep5_core_boot_notice()` 并提供复位原因 | **blocked**：交付镜像无调用者，H1 的更新旁路/看门狗保持目前只在模型生效 |
+| 15 | 启动策略接线 | 上电时由可靠接线点调用 `ep5_core_boot_notice()` 并提供复位原因 | **生产已接线、真机 blocked**：`_ep5_file_entry` 第一条指令调 `ep5_core_boot_probe()`，参数由 `0x60523a04` 上电因子与 `0x8900` 启动状态字导出（见 `docs/EP5_BOOT_POLICY.md` 第 3.1/6.1 节）。待验证：stock boot 是否在首次 FILEFGND tick 前写默认因子、状态字是否跨看门狗复位锁存 |
 
 逐格记录模板见 `docs/verification/hardware-acceptance.template.md`。全部为实测通过之前保持：
 
@@ -186,8 +186,8 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 - **Stage1 常驻时按下 OK+电源进入 SD 更新入口会发生什么，没有证据**：更新流程是否也经过被挂钩的 FILEFGND tick、更新期间卡上 `EP5MODS/CORE.BIN` 是否被读取、更新成功后 Stage1 是否仍在候选区，均未测。
 - **USB 更新路径未纳入本项目证据**。`docs/UPDATE_LED.md` 明确不要把其它机型的 USB 更新行为套到 E-P5；本轮没有 USB 更新实测。
 - 因此不能声称“更新路径已被插件边界完全隔离”，只能声称“更新器代码未被补丁修改，且核心/插件不会在更新请求构造路径上注册”。
-- **W5 的旁路 API 目前没有任何生产调用者（休眠 API）**：`ep5_core_boot_notice(entry, reset, limit)` 只被 `tests/fixtures/w5_guard_target.c` 调用，补丁表里没有接线点。**因此交付镜像在机上仍是 W4 行为**（tier2 场景 5：无 notice 时恰好 1 次 `open`），下列模型证据只在 fixture/MN103 模型中生效。在没有可靠的上电接线点与复位原因来源之前不要强行接线（两者都属 blocked）；真机试验前必须闭合该接线，否则不得声称更新入口已隔离。
-- **W5 增加了模型层旁路证据（仍不改变上面的 blocked）**：Stage1 通过 `ep5_core_boot_notice(entry, reset, limit)` 取得入口与复位原因；入口为 SD/USB 更新时策略立即进入 `STOCK`，`ep5_core_file_tick()` 连一次 `open` 都不做。MN103 目标模型场景 0/1 实测 300 次 tick 后 `opens==0`、`addons==0`、所有钩子 passthrough（`tools/verify_w5_guard.py`）。这证明的是“给定正确入口输入时加载器不碰卡”，**不证明机身能正确识别入口**，也不证明更新流程不经过被挂钩的 FILEFGND tick。
+- **W6 已接线（取代 W5 的“休眠 API”结论）**：`ep5_core_boot_probe()` 现在由交付镜像的 `_ep5_file_entry` 第一条指令调用（编译后 `0x7e1282ba: call _ep5_core_boot_probe`），参数从 stock 镜像的 `0x60523a04` 上电因子与 `0x8900` 启动状态字导出。因此“更新时不会碰卡”和“看门狗/异常复位不重跑插件”已在**模型层**成为交付代码的属性，而不是 fixture 注入；但两项真机前提（上电因子的写入时机、状态字的锁存语义）仍未证实，见 `docs/EP5_BOOT_POLICY.md` 第 8 节。
+- **W6 把 W5 的模型证据接到生产路径上（仍不改变上面的 blocked）**：Stage1 的生产探针读 stock 上电因子与启动状态字；入环非默认因子、看门狗位、其它异常位均保持 `STOCK`。MN103 目标模型实测（`w5-boot-guard-target-16` 场景 8–15）300 次 tick 后 `opens==0`。这证明的是“给定这两个字的值，交付代码不碰卡”，**不证明机身能正确产生这两个值**，也不证明更新流程不经过被挂钩的 FILEFGND tick。
 - 复位原因同样只有模型输入：看门狗或未知复位一律 `STOCK`（`EP5_REASON_WATCHDOG_HOLD` / `EP5_REASON_RESET_UNKNOWN`），但“机身如何上报复位原因”未证实。
 
 ### 8.3 强制操作规则
@@ -210,4 +210,4 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 - 永久 draining 没有已证明的强制取消方法；真机试验必须有外部停止条件和独立恢复包。
 - 连续异常启动熔断只在一次上电会话内有效：ABI v1 没有写/删原语，跨启动计数与掉电原子性未实现（见 `docs/EP5_BOOT_POLICY.md` 第 8 节）。
 - 帧缓冲按 32 B 整行做 clean/invalidate；机身缓冲不满足时拍摄会 fail closed（`docs/EP5_DMA_CACHE_CONTRACT.md` 第 4/8 节）。
-- `CORE.BIN` 余量只剩 76 B（20,404 / 20,480），后续核心增长必须先重新评估分区。
+- `CORE.BIN` 余量只剩 72 B（20,408 / 20,480，W6 接线后的实测值）；Stage1 占用 4,564 / 8,176 B，后续核心增长必须先重新评估分区。
