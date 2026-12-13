@@ -58,7 +58,7 @@ C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
                 "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager",
                 "tests.test_boot_policy", "tests.test_boot_status", "tests.test_dma_guard",
                 "tests.test_lut_plugin_contract", "tests.test_plugin_contract",
-                "tests.test_lut_camera_menu", "tests.test_camera_ui"]
+                "tests.test_lut_camera_menu", "tests.test_camera_ui", "tests.test_ui_plugin"]
 GUI_TESTS = ["tests.test_studio_gui"]
 
 GUI_PROBE = ("import tkinter\n"
@@ -95,7 +95,11 @@ TIER_SPECS = {
         "firmware/lut_camera_menu.c", "firmware/lut_bank.c", "firmware/lut_menu.c",
         "firmware/lut_menu_adapter.c", "firmware/look_store.c",
         "tests/test_camera_ui.c", "tests/test_camera_ui.py",
-        "tests/test_lut_camera_menu.c", "tests/test_lut_camera_menu.py"]},
+        "tests/test_lut_camera_menu.c", "tests/test_lut_camera_menu.py",
+        "plugins/ui/plugin.c", "plugins/ui/ui_plugin.h",
+        "tests/test_ui_plugin.c", "tests/test_ui_plugin.py",
+        "firmware/lut_job.c", "firmware/lut_menu_index.c", "firmware/lut_wheel.c",
+        "firmware/lut_wheel_view.c", "firmware/lut_wheel_draw.c"]},
     "2": {"needs": "mn103", "sources": [
         "plugins/film/plugin.c", "plugins/film/grain_plugin.c", "plugins/film/build_variant.py",
         "plugins/film/verify_target.py", "plugins/film/target_fixture.c", "plugins/lut/plugin.c",
@@ -105,7 +109,15 @@ TIER_SPECS = {
         "firmware/core/stage1.c", "firmware/core/bootstrap.c",
         "firmware/core/boot_policy.c", "firmware/core/dma_guard.c",
         "tests/fixtures/w5_guard_target.c", "tests/fixtures/w5_guard_probe.c",
-        "tests/fixtures/w5_target.ld", "tools/verify_w5_guard.py"]},
+        "tests/fixtures/w5_target.ld", "tools/verify_w5_guard.py",
+        "plugins/ui/plugin.c", "plugins/ui/ui_plugin.h",
+        "tests/fixtures/ui_core_target.c", "tests/fixtures/ui_core_target.ld",
+        "tools/ep5_ui_smoke_probe.c", "tools/verify_ui_smoke.py", "tools/build_camera_ui.py",
+        "firmware/camera_ui.c", "firmware/camera_ui_gui.c", "firmware/core/camera_ui_api.h",
+        "firmware/lut_camera_menu.c", "firmware/lut_bank.c", "firmware/lut_job.c",
+        "firmware/lut_menu.c", "firmware/lut_menu_index.c", "firmware/look_store.c",
+        "firmware/lut_menu_adapter.c", "firmware/lut_wheel.c", "firmware/lut_wheel_view.c",
+        "firmware/lut_wheel_draw.c"]},
     "3": {"needs": "mn103", "sources": [
         "firmware/core/stage1.c", "firmware/core/bootstrap.c", "firmware/core/native_runtime.c",
         "firmware/core/startup.c", "firmware/core/photo_core.c", "firmware/core/ep5_rec.c",
@@ -267,7 +279,11 @@ def steps_for(tier, work):
                 dict(name="w5-boot-guard-target-18",
                      argv=[python, "-X", "utf8", "tools/verify_w5_guard.py",
                            "--out", str(work / "w5-guard")],
-                     out_dir=work / "w5-guard")]
+                     out_dir=work / "w5-guard"),
+                dict(name="ui-module-load-smoke",
+                     argv=[python, "-X", "utf8", "tools/verify_ui_smoke.py",
+                           "--out", str(work / "ui-smoke")],
+                     out_dir=work / "ui-smoke", counts=("cases",))]
     return [dict(name="native-core-integration",
                  argv=[python, "-X", "utf8", "tools/verify_native_core.py",
                        "--out", str(work / "native-core")],
