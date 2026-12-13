@@ -90,7 +90,7 @@ ops->invalidate / clean / barrier 全部非空
 | `maintenance_order` | 完成前没有任何 invalidate/clean |
 | `abi_has_no_cache_op` | 冻结 ABI 尺寸/偏移断言（插件拿不到 cache/MMIO） |
 
-MN103 目标模型（tier2 `w5-boot-guard-target-16` 场景 6/7，真实 MN103 机器码）：状态迁移 10 个返回值、维护序列 `bibcb`、行尾 padding 拒绝、越界拒绝、四组几何拒绝。
+MN103 目标模型（tier2 `w5-boot-guard-target-18` 场景 6/7，真实 MN103 机器码）：状态迁移 10 个返回值、维护序列 `bibcb`、行尾 padding 拒绝、越界拒绝、四组几何拒绝。
 
 ## 7. 尺寸、内存与性能影响
 

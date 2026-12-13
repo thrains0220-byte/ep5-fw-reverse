@@ -77,7 +77,7 @@ python -X utf8 tools/verify_native_card.py --card build/deploy/film-grain `
 
 ### 1.2 Stage1 是否必须
 
-**必须。** `EP5MODS/` 只是数据结构，卡上核心要被原厂旁路加载：实验 Stage1（`Stage1.research.bin`，4,564 B memory / 4,380 B initialized，W6 接线后数字）由实验升级容器写入，之后才在 FILEFGND 空闲点读取 `C:\EP5MODS\CORE.BIN`。Stage1 与容器见 `docs/NATIVE_CORE_TRIAL.txt` 与 `tools/build_native_core_trial.py`；`CORE.BIN` 与 `Stage1.research.bin` 都不是官方升级 BIN。
+**必须。** `EP5MODS/` 只是数据结构，卡上核心要被原厂旁路加载：实验 Stage1（`Stage1.research.bin`，4,644 B memory / 4,460 B initialized，W6 复审修复后数字）由实验升级容器写入，之后才在 FILEFGND 空闲点读取 `C:\EP5MODS\CORE.BIN`。Stage1 与容器见 `docs/NATIVE_CORE_TRIAL.txt` 与 `tools/build_native_core_trial.py`；`CORE.BIN` 与 `Stage1.research.bin` 都不是官方升级 BIN。
 
 官方恢复包与 EP5 核心完全独立：恢复卡只放原厂 1.8 镜像与原厂 `DCOLYMP` 目录，不得包含 `CORE.BIN`、`LIST.TXT`、`Stage1.research.bin` 或任何插件/资产；恢复包按自身 SHA-256 指纹核对，详见第 8 节。
 
@@ -187,7 +187,7 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 - **USB 更新路径未纳入本项目证据**。`docs/UPDATE_LED.md` 明确不要把其它机型的 USB 更新行为套到 E-P5；本轮没有 USB 更新实测。
 - 因此不能声称“更新路径已被插件边界完全隔离”，只能声称“更新器代码未被补丁修改，且核心/插件不会在更新请求构造路径上注册”。
 - **W6 已接线（取代 W5 的“休眠 API”结论）**：`ep5_core_boot_probe()` 现在由交付镜像的 `_ep5_file_entry` 第一条指令调用（编译后 `0x7e1282ba: call _ep5_core_boot_probe`），参数从 stock 镜像的 `0x60523a04` 上电因子与 `0x8900` 启动状态字导出。因此“更新时不会碰卡”和“看门狗/异常复位不重跑插件”已在**模型层**成为交付代码的属性，而不是 fixture 注入；但两项真机前提（上电因子的写入时机、状态字的锁存语义）仍未证实，见 `docs/EP5_BOOT_POLICY.md` 第 8 节。
-- **W6 把 W5 的模型证据接到生产路径上（仍不改变上面的 blocked）**：Stage1 的生产探针读 stock 上电因子与启动状态字；入环非默认因子、看门狗位、其它异常位均保持 `STOCK`。MN103 目标模型实测（`w5-boot-guard-target-16` 场景 8–15）300 次 tick 后 `opens==0`。这证明的是“给定这两个字的值，交付代码不碰卡”，**不证明机身能正确产生这两个值**，也不证明更新流程不经过被挂钩的 FILEFGND tick。
+- **W6 把 W5 的模型证据接到生产路径上（仍不改变上面的 blocked）**：Stage1 的生产探针读 stock 上电因子与启动状态字；入环非默认因子、看门狗位、其它异常位均保持 `STOCK`。MN103 目标模型实测（`w5-boot-guard-target-18` 场景 8–15）300 次 tick 后 `opens==0`；场景 16/17 证明探针之后才出现的异常复位原因只会追加保持、不会被放宽。这证明的是“给定这两个字的值，交付代码不碰卡”，**不证明机身能正确产生这两个值**，也不证明更新流程不经过被挂钩的 FILEFGND tick。
 - 复位原因同样只有模型输入：看门狗或未知复位一律 `STOCK`（`EP5_REASON_WATCHDOG_HOLD` / `EP5_REASON_RESET_UNKNOWN`），但“机身如何上报复位原因”未证实。
 
 ### 8.3 强制操作规则
@@ -210,4 +210,4 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 - 永久 draining 没有已证明的强制取消方法；真机试验必须有外部停止条件和独立恢复包。
 - 连续异常启动熔断只在一次上电会话内有效：ABI v1 没有写/删原语，跨启动计数与掉电原子性未实现（见 `docs/EP5_BOOT_POLICY.md` 第 8 节）。
 - 帧缓冲按 32 B 整行做 clean/invalidate；机身缓冲不满足时拍摄会 fail closed（`docs/EP5_DMA_CACHE_CONTRACT.md` 第 4/8 节）。
-- `CORE.BIN` 余量只剩 72 B（20,408 / 20,480，W6 接线后的实测值）；Stage1 占用 4,564 / 8,176 B，后续核心增长必须先重新评估分区。
+- `CORE.BIN` 余量只剩 72 B（20,408 / 20,480，W6 接线后的实测值）；Stage1 占用 4,644 / 8,176 B，后续核心增长必须先重新评估分区。

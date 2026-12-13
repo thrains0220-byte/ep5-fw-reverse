@@ -69,7 +69,7 @@ v1 的 LUT 数据由平台拥有，须在整个模块注册期间保持有效且
 | DM/cache 合同 | `dma_guard.c` 的 `FREE -> DMA_WRITE -> READY -> CPU_READ -> FREE`；基座独占 clean/invalidate/barrier；整缓存行对齐否则 fail closed |
 | 固件身份 | `tools/stock_identity.py` 在打补丁前核对完整镜像 SHA-256、机型/版本、8 个补丁点与候选区；`tools/verify_recovery_card.py` 校验恢复卡独立性 |
 
-尺寸（W6 接线后实测）：Stage1 initialized/memory **4,380 / 4,564 B**（区间上限 8,176 B）；`CORE.BIN` **13,536 / 20,408 B**（上限 20,480，余 72 B），package 13,600 B。三个插件的 initialized/memory/package/arena 与 W1–W4 完全相同。
+尺寸（W6 接线后实测）：Stage1 initialized/memory **4,460 / 4,644 B**（区间上限 8,176 B）；`CORE.BIN` **13,536 / 20,408 B**（上限 20,480，余 72 B），package 13,600 B。三个插件的 initialized/memory/package/arena 与 W1–W4 完全相同。
 
 ## 验证与继续施工
 

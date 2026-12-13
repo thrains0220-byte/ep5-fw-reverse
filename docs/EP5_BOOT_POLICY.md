@@ -12,10 +12,10 @@
 > | 参数 | 来源（E-P5 1.8 指令/数据） | 证据 |
 > |---|---|---|
 > | `entry` | 上电因子全局 `0x60523a04`；stock boot 路径在 `0x7e1cf0e2`–`0x7e1cf0f4` 先写默认值 `0x01000001`，再按 `0x7e4233d0` 的 10 项表替换 | 仅 stock 默认值算“正常入口”，其余一律 `EP5_ENTRY_UNPROVEN` → STOCK |
-> | `reset` | 16 位启动状态字 `0x8900`；stock 启动报告器 `0x7e152784` 用 `btst 1/2/4` 打印 `[SYS WANA]EXT_NMI_INT!` / `WATCHDOG_TIMEROVER` / `FATAL_SYSTEM_ERROR`；整幅镜像无任何写入 | bit2 → 看门狗保持；bit1/bit4/未命名位 → 未知复位保持；全 0 → 冷启动 |
+> | `reset` | 16 位启动状态字 `0x8900`；stock 启动报告器 `0x7e152784` 用 `btst 1/2/4` 打印 `[SYS WANA]EXT_NMI_INT!` / `WATCHDOG_TIMEROVER` / `FATAL_SYSTEM_ERROR`；`0x7e100000`–`0x7e300000` 的启动/服务代码区无任何写入（见 §6.1） | bit2 → 看门狗保持；bit1/bit4/未命名位 → 未知复位保持；全 0 → 冷启动 |
 >
-> 编译出的 `_ep5_file_entry`（`0x7e1282ba`）第一条就是 `call _ep5_core_boot_probe`（`0x7e128583`），
-> 之后才是 stock `_ep5_native_file_receive` 与 `call _ep5_core_file_tick`（`0x7e1285b9`）；
+> 编译出的 `_ep5_file_entry`（`0x7e1282ba`）先 `add -64,sp`（`save_all`），第一条 `call` 就是 `0x7e1282d1: call _ep5_core_boot_probe`（目标 `0x7e1285b1`），返回后 `restore_all` 恢复包括 `mdr` 的寄存器，
+> 之后才是 stock `_ep5_native_file_receive`（`0x7e1282ef`）与 `call _ep5_core_file_tick`（`0x7e128315`）；
 > 所以 notice 严格早于任何 EP5 文件 I/O、补丁执行和插件加载（见第 3.1 节）。
 >
 > **仍未证明（blocked，不得当成机上保护）**：stock boot 路径是否在第一次 FILEFGND tick 之前
@@ -71,8 +71,10 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 - 迟到证据：stock boot 路径可能在本次会话第一次空闲 tick 之后才写因子。因此在尚未进入卡上核心
   （`bootstrap.ops == NULL`）之前，`ep5_core_file_tick()` 每个 tick 用
   `ep5_boot_policy_recheck()` 重读因子；只要还没读卡，迟到的非正常值仍然保持 `STOCK`。
-  `recheck` 只收紧：已经处于 `STOCK` 的记录保留第一个原因与异常计数。
-- 模型证据：tier2 `w5-boot-guard-target-16` 场景 0/1（300 次 idle tick 后 `opens == 0`）、
+  `recheck` 真正只收紧：已经处于 `STOCK` 的记录保留第一个原因与异常计数；非 `EP5_ENTRY_NORMAL`
+  的入口、以及任何非 `COLD` 的复位原因（看门狗位 → `WATCHDOG_HOLD`、其它 → `RESET_UNKNOWN`）
+  都会落 `STOCK`，并且永远不会把已记录的异常原因改写成冷启动（tier2 场景 16/17 是这一条的负控制）。
+- 模型证据：tier2 `w5-boot-guard-target-18` 场景 0/1（300 次 idle tick 后 `opens == 0`）、
   场景 9/10（因子为 `0x01000002` / `0x1506` 时 `opens == 0`、`reason == ENTRY_UNPROVEN`）、
   场景 15（探针后才写非正常因子，`opens == 0`）。
 - **真机入口仍为 blocked**：不知道机身如何把“OK+电源”或 USB 更新映射到上电因子，也不知道
@@ -82,14 +84,26 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 
 | 事实 | 证据 |
 |---|---|
-| 生产调用点是 `_ep5_file_entry` 的第一条指令 | `native_veneers.S`；编译后 `0x7e1282ba: call _ep5_core_boot_probe`（目标 `0x7e128583`） |
-| 早于 stock 文件接收 | 第二条指令 `call _ep5_native_file_receive`（stock `0x7e28de40`） |
-| 早于 EP5 文件 I/O、补丁执行、插件加载 | `call _ep5_core_file_tick`（`0x7e1285b9`）在探针之后；`CORE.BIN` 的所有 open/read 都在该 tick 内 |
+| 生产调用点是 `_ep5_file_entry` 的第一条有效操作 | `native_veneers.S`；编译后 `0x7e1282ba: add -64,sp`（`save_all`），`0x7e1282d1: call _ep5_core_boot_probe`（目标 `0x7e1285b1`），是该富层的**第一条 `call`** |
+| 调用的寄存器被完整保存/恢复（含 `mdr`） | `save_all` 写 `(24..52,sp)` 与 `mov mdr,d0`→`(56,sp)`，`restore_all` 在返回后按原序恢复；见第 3.2 节 |
+| 早于 stock 文件接收 | 富层里的第二条 `call` 是 `0x7e1282ef: call _ep5_native_file_receive`（stock `0x7e28de40`） |
+| 早于 EP5 文件 I/O、补丁执行、插件加载 | `0x7e128315: call _ep5_core_file_tick` 在探针之后；`CORE.BIN` 的所有 open/read 都在该 tick 内 |
 | 幂等 | `ep5_core_boot_probe()` 首行 `if(noticed)return;`，一次启动只有第一次生效 |
 | 无人调用时的行为仍为 W4 | 只有直接调 `ep5_core_boot_notice()` 的 fixture 不设 `probed`，`recheck` 不参与（tier2 场景 5：恰好 1 次 `open`） |
 
-`tests/test_boot_status.py` 对上面三行做静态断言（源级顺序 + 探针唯一性），tier2 场景 8
-对同一链路做行为断言（冷启动时恰好 1 次 `open`，即加载器未被旁路）。
+`tests/test_boot_status.py` 对上面做静态断言：`save_all < 探针 < restore_all < file_receive < file_tick`
+的源级顺序、`ep5_core_boot_probe` 在生产源码里只有 `native_veneers.S` 一处调用（逐文件精确计数，
+注释先被剔除）、`ep5_core_boot_notice` 只出现于 `stage1.c`（定义 + 探针内的唯一调用）与 `stage1.h`（声明）。
+`tools/build_native_core.py` 对**编译产物**再做一次同样的断言（唯一调用、第一条调用、`mdr` 配对括住探针），
+所以构建失败而不是测试失败；tier2 场景 8 对同一链路做行为断言（冷启动恰好 1 次 `open`，加载器未被旁路）。
+
+### 3.2 为什么这次调用要保存 mdr
+
+`native_veneers.S` 里每个钩子都用 `save_all`/`restore_all` 保存 `d0/d1/a0/a1/d2/d3/a2/a3/mdr`，
+因为 stock 调用点可能依赖 `mdr` 存活，而 MN103 GCC 对 `mul`/`div` **不会**自动保存 `mdr`。W6 初审
+指出探针调用是文件里唯一没被包裹的钩子调用（当时探针链里没有乘除法，所以安全），现在已按同一约定
+包裹：将来有人在 `boot_status.c`/探针链里加入乘法或除法，也不会静默破坏 stock 文件路径。
+代价是每条 FILEFGND 消息多 64 B 栈帧；探针本身在本次启动已 notice 后两条指令即返回。
 
 ## 4. 原厂回退条件（逐项可复现）
 
@@ -207,7 +221,7 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 wsl --exec python3 -m unittest tests.test_boot_policy -v
 wsl --exec python3 -m unittest tests.test_boot_status -v
 wsl --exec python3 -m unittest tests.test_core_startup -v
-# MN103 目标模型：16 个加载器/缓冲/生产探针负控制（tier2）
+# MN103 目标模型：18 个加载器/缓冲/生产探针负控制（tier2）
 wsl --exec python3 tools/verify_w5_guard.py --out build/deploy/w5-guard
 # 完整 tier 证据
 python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json --force
@@ -216,4 +230,5 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 
 `tools/verify_w5_guard.py` 的场景：0=SD 更新入口、1=USB 更新入口、2=看门狗复位、3=复位原因未知、
 4=无 `CORE.BIN` 熔断、5=未上报 notice 的 W4 行为、6=缓冲状态迁移/维护顺序、7=对齐与容量错误、
-8–15=生产探针路径（冷启动、两个非默认上电因子、看门狗位、NMI/fatal/未命名位、迟到因子）。
+8–15=生产探针路径（冷启动、两个非默认上电因子、看门狗位、NMI/fatal/未命名位、迟到因子）、
+16–17=only-tighten 负控制（探针后才报看门狗/未知复位，必须保持 STOCK 且不被改回冷启动）。
