@@ -31,6 +31,7 @@ class CoreStartupTests(unittest.TestCase):
                                    "tests/fixtures/core_startup_host.c", "firmware/core/startup.c",
                                    "firmware/core/boot_policy.c",
                                    "firmware/core/module_manager.c", "firmware/core/photo_core.c",
+                                   "firmware/core/camera_ui_service.c",
                                    "firmware/core/runtime.c", "firmware/film.c", "firmware/lut.c",
                                    "-o", exe], cwd=ROOT, capture_output=True, timeout=90)
         if compiled.returncode:

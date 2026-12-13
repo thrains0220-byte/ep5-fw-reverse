@@ -196,7 +196,7 @@ static void entry_case(void)
     memcpy(&model.ops.member, &value, sizeof value); \
 } while (0)
     TOKEN(file_tick); TOKEN(before_send); TOKEN(sent); TOKEN(wait); TOKEN(before_jpeg);
-    TOKEN(before_release); TOKEN(released); TOKEN(list); TOKEN(caller_status);
+    TOKEN(before_release); TOKEN(released); TOKEN(list); TOKEN(caller_status); TOKEN(ui_tick);
 #undef TOKEN
     answer = &model.ops;
     if (is("ops_null")) answer = NULL;

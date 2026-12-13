@@ -248,8 +248,8 @@ class PhotoCoreContractHostTests(unittest.TestCase):
         compiled = subprocess.run(
             [*cls.prefix, "cc", "-std=c99", "-O1", "-Wall", "-Wextra", "-Werror",
              "-ffreestanding", "-fno-builtin", "-fno-pie", "-no-pie", "-Ifirmware/core",
-             source_arg, "firmware/core/photo_core.c", "firmware/core/runtime.c",
-             "firmware/film.c", "firmware/lut.c", "-o", exe],
+             source_arg, "firmware/core/photo_core.c", "firmware/core/camera_ui_service.c",
+             "firmware/core/runtime.c", "firmware/film.c", "firmware/lut.c", "-o", exe],
             cwd=ROOT, capture_output=True, timeout=90)
         if compiled.returncode:
             raise RuntimeError(compiled.stderr.decode("utf-8", errors="replace"))

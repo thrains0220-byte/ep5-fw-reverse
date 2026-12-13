@@ -71,7 +71,7 @@ class CoreBootstrapTests(unittest.TestCase):
 
     def test_invalid_ops_and_callback_addresses_never_publish(self):
         for name in ("ops_null", "ops_below", "ops_partial", "ops_unaligned", "ops_abi", "ops_bytes",
-                     "callback_null", *(f"callback_{i}" for i in range(9))):
+                     "callback_null", *(f"callback_{i}" for i in range(10))):
             self.case(name)
 
     def test_published_table_cannot_be_retried(self):

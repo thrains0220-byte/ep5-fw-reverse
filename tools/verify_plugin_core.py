@@ -22,7 +22,7 @@ from tools.native_probe import REVISION,build_probe
 def build_core(build):
     build.mkdir(parents=True,exist_ok=True)
     sources=[ROOT/'tests/fixtures/plugin_core_target.c',
-             *(ROOT/'firmware'/name for name in ('core/photo_core.c','core/plugin_loader.c',
+             *(ROOT/'firmware'/name for name in ('core/photo_core.c','core/camera_ui_service.c','core/plugin_loader.c',
                                                  'core/module_manager.c','core/runtime.c','film.c','lut.c'))]
     flags=['-std=c99','-O2','-mno-am33','-ffreestanding','-fno-builtin',
            '-fno-tree-loop-distribute-patterns','-fno-pic','-fno-common',

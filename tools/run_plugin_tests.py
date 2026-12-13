@@ -59,7 +59,7 @@ C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
                 "tests.test_boot_policy", "tests.test_boot_status", "tests.test_dma_guard",
                 "tests.test_lut_plugin_contract", "tests.test_plugin_contract",
                 "tests.test_lut_camera_menu", "tests.test_camera_ui", "tests.test_ui_plugin",
-                "tests.test_ui_static"]
+                "tests.test_ui_static", "tests.test_ui_service"]
 GUI_TESTS = ["tests.test_studio_gui"]
 
 GUI_PROBE = ("import tkinter\n"
@@ -103,6 +103,10 @@ TIER_SPECS = {
         "firmware/lut_wheel_view.c", "firmware/lut_wheel_draw.c",
         "firmware/core/ui_static.c", "firmware/core/ui_static.h",
         "tests/test_ui_static.py", "tests/fixtures/ui_static_host.c",
+        "firmware/core/camera_ui_service.c", "firmware/core/camera_ui_service.h",
+        "firmware/core/ui_owner.c", "firmware/core/ui_owner.h",
+        "firmware/core/native_api.h", "firmware/core/photo_core.c", "firmware/core/photo_core.h",
+        "tests/test_ui_service.py", "tests/fixtures/ui_service_host.c",
         "tests/test_ui_memory_audit.py", "tools/audit_ui_memory.py",
         "tests/fixtures/ui_memory_manifest.json"]},
     "2": {"needs": "mn103", "sources": [
@@ -130,6 +134,8 @@ TIER_SPECS = {
         "firmware/core/photo_mode.h", "firmware/core/native_api.h",
         "firmware/core/ui_static.c", "firmware/core/ui_static.h",
         "tools/build_ui_static.py", "tools/audit_ui_final.py",
+        "firmware/core/camera_ui_service.c", "firmware/core/camera_ui_service.h",
+        "firmware/core/ui_owner.c", "firmware/core/ui_owner.h",
         "tools/verify_native_core.py", "tools/build_native_core.py",
         "tools/stock_identity.py", "tests/native_core_integration_probe.c"]},
     "gui": {"needs": "gui", "sources": [

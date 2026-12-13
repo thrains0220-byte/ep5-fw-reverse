@@ -37,6 +37,7 @@ class ModuleManagerHostTests(unittest.TestCase):
                                  "-ffreestanding", "-fno-builtin", "-fno-pie", "-no-pie",
                                  "-Ifirmware/core", "tests/fixtures/module_manager_host.c",
                                  "firmware/core/module_manager.c", "firmware/core/photo_core.c",
+                                 "firmware/core/camera_ui_service.c",
                                  "firmware/core/runtime.c", "firmware/film.c", "firmware/lut.c",
                                  "-o", cls.exe], cwd=ROOT, capture_output=True, timeout=90)
         if result.returncode:

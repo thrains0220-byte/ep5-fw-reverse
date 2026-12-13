@@ -38,6 +38,8 @@ static unsigned opens,reads,closes,polls,syncs,dsyncs,allocs,sends,receives,code
 static unsigned reached,pause_send,transport_error,malformed_reply,stale_reply;
 static uint32_t wire,first_wire,previous_wire,stop_address=STOP;
 static int scenario,debug_trace;
+/* W12: the published camera-UI service state word block in the core (.bss). */
+static uint32_t ui_addr,published_at_first_core_open,ui_core_open_seen;
 static unsigned with_mono,codec_phase;
 static uint8_t reference[16];
 static const uint8_t colors[16]={76,84,76,255,29,255,29,107,149,43,149,21,255,128,0,128};
@@ -115,6 +117,12 @@ int hle_check(cpu_t *cpu)
     if(pc==0x7e2914f1){r[0]=1;return 0;}
     if(pc==0x7e2960db) {
         REQUIRE(!live&&equals(b,"rb"));++opens;
+        /* W12: the core publishes the v2 service when it is entered, and the
+         * first card operation it performs is the second open of the boot (the
+         * first one is Stage1 loading CORE.BIN). From then on the service must
+         * already be live, before any UI file work can happen. */
+        if(opens==2&&!ui_core_open_seen++)published_at_first_core_open=ui_addr?mem_rd(ui_addr,4):0;
+        if(opens>=2)REQUIRE(ui_addr&&mem_rd(ui_addr,4)==1);
         if(equals(a,"C:\\EP5MODS\\CORE.BIN"))live=scenario==1?0:1;
         else if(equals(a,"C:\\EP5MODS\\LIST.TXT"))live=2;
         else if(equals(a,"C:\\EP5MODS\\LUT.E5P"))live=3;
@@ -188,7 +196,7 @@ static void tick(void)
 }
 int main(int argc,char **argv)
 {
-    if(argc!=11)return 2;
+    if(argc!=11&&argc!=12)return 2;
     if(atoi(argv[7])==8)REQUIRE(0); /* fail-closed host assertion regression */
     debug_trace=getenv("EP5_NATIVE_TRACE")!=0;
     image=malloc(IMAGE_BYTES);pixels=malloc(FRAME_BYTES);
@@ -198,6 +206,7 @@ int main(int argc,char **argv)
     list_n=load(argv[6],list_file,sizeof list_file);scenario=atoi(argv[7]);
     for(unsigned i=0;i+8<=list_n;++i)if(!memcmp(list_file+i,"MONO.E5P",8))with_mono=1;
     uint32_t bootstrap=strtoul(argv[8],0,0),state=strtoul(argv[9],0,0),finish=strtoul(argv[10],0,0);
+    ui_addr=argc>11?strtoul(argv[11],0,0):0;
     mmio[0x70]=3;
     /* The stock default power-on factor. Without it the production probe reports
      * an unproven entry and correctly holds STOCK, so nothing would load. */
@@ -208,6 +217,13 @@ int main(int argc,char **argv)
         printf("{\"scenario\":%d,\"bootstrap_rejected\":true,\"opens\":%u,\"closes\":%u}\n",scenario,opens,closes);return 0;
     }
     REQUIRE(!live&&syncs==2+with_mono&&opens==4+with_mono&&closes==opens&&allocs==1);
+    /* W12: the core published the additive camera-UI service, the static module
+     * at EP5_UI_BASE accepted the v2 env and registered its ops, and the mount
+     * lease is non-zero. A module that answered EP5_CORE_UNSUPPORTED would leave
+     * phase FAILED here. */
+    REQUIRE(published_at_first_core_open==1);
+    REQUIRE(mem_rd(ui_addr,4)==1&&mem_rd(ui_addr+4,4)==1);
+    REQUIRE(mem_rd(ui_addr+8,4)&&mem_rd(ui_addr+12,4)==1);
     /* Runtime state starts with startup.core. A loaded registry has two effects. */
     REQUIRE(mem_rd(state+8*32,4)==1+with_mono); /* owner + seven 32-bit effect fields */
     mem_wr(CONTEXT+84,SETTINGS,4);
@@ -281,7 +297,9 @@ int main(int argc,char **argv)
     /* Base-owned cache maintenance, W5: a processed frame must show at least the
      * claim fence+invalidate+fence and the submit clean+fence of the buffer guard. */
     if (scenario == 0 || scenario >= 3) REQUIRE(dsyncs >= 5);
-    printf("{\"scenario\":%d,\"opens\":%u,\"reads\":%u,\"closes\":%u,\"polls\":%u,\"exec_sync_calls\":%u,\"data_sync_calls\":%u,\"sends\":%u,\"receives\":%u,\"codecs\":%u,\"frees\":%u,\"yields\":%u,\"first_wire\":%u,\"last_wire\":%u,\"instructions\":%llu,\"physical_camera_test\":false}\n",
-        scenario,opens,reads,closes,polls,syncs,dsyncs,sends,receives,codecs,frees,yields,first_wire,previous_wire,(unsigned long long)total_instructions);
+    printf("{\"scenario\":%d,\"ui_published\":%u,\"ui_phase\":%u,\"ui_mount\":%u,\"ui_retries\":%u,\"ui_published_at_first_core_open\":%u,\"opens\":%u,\"reads\":%u,\"closes\":%u,\"polls\":%u,\"exec_sync_calls\":%u,\"data_sync_calls\":%u,\"sends\":%u,\"receives\":%u,\"codecs\":%u,\"frees\":%u,\"yields\":%u,\"first_wire\":%u,\"last_wire\":%u,\"instructions\":%llu,\"physical_camera_test\":false}\n",
+        scenario,mem_rd(ui_addr,4),mem_rd(ui_addr+4,4),mem_rd(ui_addr+8,4),mem_rd(ui_addr+12,4),
+        published_at_first_core_open,opens,reads,closes,polls,syncs,dsyncs,sends,receives,codecs,frees,
+        yields,first_wire,previous_wire,(unsigned long long)total_instructions);
     return 0;
 }

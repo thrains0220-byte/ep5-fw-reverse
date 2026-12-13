@@ -39,6 +39,81 @@ def aligned_words_into(image,low,high):
     return found
 
 
+def calls_of(disassembly,symbol):
+    """Return the direct call targets, in order, of one function body.
+
+    None when the symbol does not appear at all, [] when it has no direct call,
+    so a caller can tell a missing function from a function without calls.
+    """
+    call=re.compile(r'\bcalls?\s+[0-9a-f]+\s+<([^>]+)>')
+    order=None
+    for line in disassembly:
+        header=re.match(r'^[0-9a-f]+ <([^>]+)>:',line)
+        if header and not header.group(1).startswith('.'):
+            if order is not None: break
+            order=[] if header.group(1)==symbol else None
+        elif order is not None:
+            match=call.search(line)
+            if match: order.append(match.group(1))
+    return order
+
+
+def body_lines(disassembly,symbol):
+    """Return the instruction lines of one function, ignoring its local labels."""
+    body=None
+    for line in disassembly:
+        header=re.match(r'^[0-9a-f]+ <([^>]+)>:',line)
+        if header and not header.group(1).startswith('.'):
+            if body is not None: break
+            body=[] if header.group(1)==symbol else None
+        elif body is not None:
+            body.append(line)
+    return body
+
+
+def check_camera_ui_glue(disassembly,symbols):
+    """Fail the build unless the Stage1 image owns the W12 activation call point.
+
+    The UI must be started and driven from the file task, before that tick's
+    file work, so `_ep5_ui_owner_tick` has to be the first call of
+    `_ep5_core_file_tick`. The write veneer, the hook surface and the module
+    entry constant are part of the same delivery and are pinned here.
+    """
+    for needed in ('_ep5_ui_owner_tick','_ep5_ui_owner_event','_ep5_ui_owner_surface',
+                   '_ep5_ui_owner_release','_ep5_ui_owner_ops','_ep5_ui_owner_mount',
+                   '_ep5_file_write','_ep5_native_file_write'):
+        if needed not in symbols:
+            raise ValueError('Stage1 is missing the W12 camera-UI glue: '+needed)
+    order=calls_of(disassembly,'_ep5_core_file_tick') or []
+    if '_ep5_ui_owner_tick' not in order:
+        raise ValueError('the file tick never calls the camera-UI call point: %s' %', '.join(order))
+    body=body_lines(disassembly,'_ep5_core_file_tick') or []
+    ui=next((i for i,line in enumerate(body) if '<_ep5_ui_owner_tick>' in line),None)
+    # Before the loader tick and before the first indirect call (ops->file_tick):
+    # nothing on this path may touch the card before the service is published and
+    # the UI started, and the UI itself runs on the same file task.
+    loader=next((i for i,line in enumerate(body) if '<_ep5_bootstrap_tick>' in line),None)
+    if loader is None:
+        raise ValueError('the file tick no longer drives the loader')
+    indirect=[i for i,line in enumerate(body) if re.search(r'\b(calls?|jx)\s+\(',line)]
+    if ui is None or ui>loader or (indirect and indirect[0]<ui):
+        raise ValueError('the camera-UI call point moved after the loader/file work: %d/%d/%s'
+                         %(ui if ui is not None else -1,loader,indirect[:2]))
+    write_order=calls_of(disassembly,'_ep5_file_write')
+    if write_order!=['_ep5_native_file_write']:
+        raise ValueError('the write veneer does not forward to 0x7e29159b: %s' %write_order)
+    if symbols['_ep5_native_file_write']!=0x7e29159b:
+        raise ValueError('the write veneer target moved: %#x' %symbols['_ep5_native_file_write'])
+    return dict(call_point_first_in_file_tick=True,file_tick_calls=order[:4],
+                ui_owner_tick=symbols['_ep5_ui_owner_tick'],
+                ui_owner_event=symbols['_ep5_ui_owner_event'],
+                ui_owner_surface=symbols['_ep5_ui_owner_surface'],
+                ui_owner_release=symbols['_ep5_ui_owner_release'],
+                write_veneer=symbols['_ep5_file_write'],
+                write_target=symbols['_ep5_native_file_write'],
+                write_veneer_forward=write_order)
+
+
 def check_boot_probe_order(disassembly):
     """Fail the build unless the FILEFGND veneer announces the boot first.
 
@@ -93,6 +168,44 @@ def check_boot_probe_order(disassembly):
     return dict(probe_calls=1,veneer_calls=order[:3],mdr_saved=True)
 
 
+def v2_api_words(raw,symbols,label):
+    """Read the published v2 object out of the linked image, word by word.
+
+    The core advertises the camera-UI service through this object, so its exact
+    bytes - not a source-level promise - are what the audit has to see: a v1
+    header of `sizeof(struct ep5_core_api)`, ABI 1, the profile word, the v1
+    capability bits plus EP5_CAP_CAMERA_UI_V2, the v2 size and three non-null
+    service pointers.
+    """
+    address=symbols.get(label)
+    if address is None or not BASE<=address<BASE+len(raw):
+        return None
+    offset=address-BASE
+    words=struct.unpack('<10I',raw[offset:offset+40])
+    # struct ep5_core_api_v2 on MN103: 6 v1 words (bytes, abi, profile,
+    # capabilities, photo_register, photo_unregister), then v2_bytes, then the
+    # three additive service pointers.
+    v1_bytes,v1_abi,v1_profile,v1_caps=words[:4]
+    photo=words[4:6]
+    v2_bytes=words[6]
+    pointers=words[7:10]
+    if not all(photo):
+        raise ValueError('published api lost the v1 photo entries')
+    expected_caps=0x1|0x2|0x4|0x8|0x10|0x20  # PHOTO, CFG01, SCRATCH, SEED, FRAME_V1, CAMERA_UI_V2
+    if v1_bytes!=24 or v1_abi!=1 or v1_profile!=0x45108180 or v2_bytes!=40:
+        raise ValueError('published camera-UI api object is malformed: %r' % (words,))
+    if (v1_caps&expected_caps)!=expected_caps:
+        raise ValueError('published api lost a capability bit: %#x' % v1_caps)
+    if not all(pointers):
+        raise ValueError('published api is missing a service entry point')
+    return dict(address=address,v1_bytes=v1_bytes,v1_abi=v1_abi,v1_profile=v1_profile,
+                v1_capabilities=v1_caps,v2_bytes=v2_bytes,
+                camera_ui_register=pointers[0],camera_ui_unregister=pointers[1],
+                service_query=pointers[2],service_id=2,capability_bit=0x20,
+                ui_service_state=symbols.get('_ep5_ui_service_state'),
+                ui_tick=symbols.get('_ui_tick'),ui_entry=0x7e120080)
+
+
 def build_stage1(out, stock, ui_static=None):
     """Produce a decoded research overlay, never an updater container.
 
@@ -124,7 +237,7 @@ def build_stage1(out, stock, ui_static=None):
         raise ValueError('UI initialized image is larger than the safe region')
     sources=[ROOT/'firmware'/name for name in ('core/native_veneers.S','core/stage1.c',
         'core/bootstrap.c','core/boot_policy.c','core/boot_status.c','core/ep5_rec_io.S',
-        'ep5_art_finish.S','core/runtime.c')]
+        'ep5_art_finish.S','core/runtime.c','core/ui_owner.c')]
     flags=['-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
            '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
            '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']
@@ -137,6 +250,7 @@ def build_stage1(out, stock, ui_static=None):
     if plain!=am33:raise ValueError('non-MN103 instructions in stage1')
     (out/'stage1.s').write_text('\n'.join(plain)+'\n')
     probe_order=check_boot_probe_order(plain)
+    camera_ui_glue=check_camera_ui_glue(plain,symbols)
     checked([X/'mn10300-elf-objcopy','-O','binary',elf,flat])
     initialized=symbols['_ep5_stage1_initialized_end']-STAGE1_BASE
     memory=symbols['_ep5_stage1_memory_end']-STAGE1_BASE
@@ -200,7 +314,7 @@ def build_stage1(out, stock, ui_static=None):
         arena_bytes=ARENA_LIMIT-ARENA_BASE,abi_v1_layout_changed=False,
         unchanged_bytes_only_within_declared_edits=True,ui_region_within_boot_copy=0x7e110000<=UI_BASE<UI_LIMIT<=0x7e1c1800)
     report=dict(base=hex(STAGE1_BASE),initialized_bytes=initialized,memory_bytes=memory,
-        boot_probe_order=probe_order,
+        boot_probe_order=probe_order,camera_ui_glue=camera_ui_glue,
         symbols={k:hex(v) for k,v in symbols.items()},edits=edits,regions=regions,
         ui=dict(base=hex(UI_BASE),limit=hex(UI_LIMIT),entry=hex(ui['entry']),
             initialized_bytes=ui['initialized_bytes'],bss_bytes=ui['bss_bytes'],
@@ -221,7 +335,8 @@ def build_runtime(out):
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
     sources=[ROOT/'firmware'/name for name in ('core/native_runtime.c','core/ep5_rec.c',
         'core/startup.c','core/module_manager.c','core/photo_core.c','core/plugin_loader.c',
-        'core/boot_policy.c','core/dma_guard.c','core/runtime.c','film.c')]
+        'core/boot_policy.c','core/dma_guard.c','core/runtime.c','film.c',
+        'core/camera_ui_service.c')]
     flags=['-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
            '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
            '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']
@@ -246,13 +361,24 @@ def build_runtime(out):
     payload=header+raw;(out/'CORE.BIN').write_bytes(payload)
     # W11 size gate: the runtime must still fit the reserved 20,480 B slot and
     # the 4 KiB plugin arena is untouched (no UI bytes are linked into the core).
+    # W12: the 896 B the UI service needs are taken from the startup scratch
+    # buffer, so the scratch size is part of the delivered contract.
+    scratch=int(re.search(r'#define\s+EP5_CORE_STARTUP_SCRATCH\s+(\d+)u',
+                          (ROOT/'firmware/core/native_runtime.c').read_text()).group(1))
+    if scratch!=3200:raise ValueError('startup scratch is %d B, the W10 split plan fixes 3,200 B' % scratch)
     if memory>CORE_SLOT_BYTES:raise ValueError('runtime memory %d B exceeds the %d B slot' % (memory,CORE_SLOT_BYTES))
     if len(payload)>CORE_SLOT_BYTES:raise ValueError('CORE.BIN %d B exceeds the %d B slot' % (len(payload),CORE_SLOT_BYTES))
     if ARENA_LIMIT-ARENA_BASE!=4096:raise ValueError('the plugin arena is no longer 4 KiB')
+    # W12: the published camera-UI service is a delivered object, so its words
+    # are read back from the flat image rather than trusted from the source.
+    api_words=v2_api_words(raw,symbols,'_ep5_core_api_v2')
+    if api_words is None:
+        raise ValueError('the runtime does not publish ep5_core_api_v2')
     files=[*sources,*sorted((ROOT/'firmware/core').glob('*.h')),ROOT/'firmware/core/native_runtime.ld',
            ROOT/'firmware/core/plugin_config.h',ROOT/'firmware/film.h',ROOT/'firmware/lut.h',
            ROOT/'plugins/lut/lut_plugin.h',ROOT/'tools/build_native_core.py']
     report=dict(load_base=hex(BASE),initialized_bytes=initialized,memory_bytes=memory,entry_offset=entry,
+                startup_scratch_bytes=scratch,camera_ui_service=api_words,
                 sha256=hashlib.sha256(payload).hexdigest(),package_bytes=len(payload),
                 slot_bytes=CORE_SLOT_BYTES,slot_headroom=CORE_SLOT_BYTES-memory,
                 core_bin_limit_bytes=CORE_SLOT_BYTES,arena_bytes=ARENA_LIMIT-ARENA_BASE,

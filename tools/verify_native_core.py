@@ -88,10 +88,22 @@ def verify(out,full=False,reuse=False):
             core_file=out/'broken-core.bin';core_file.write_bytes(broken)
         cmd=[runner,out/'stage1/MAIN.overlay.bin',core_file,card/'EP5MODS/LUT.E5P',mono_input,
              card/'EP5MODS/L0000001.LUT',manifest,str(scenario),
-             stage1['symbols']['_bootstrap'],hex(syms['_state']),stage1['symbols']['_ep5_art_neutral_finish']]
+             stage1['symbols']['_bootstrap'],hex(syms['_state']),stage1['symbols']['_ep5_art_neutral_finish'],
+             hex(syms['_ep5_ui_service_state'])]
         run=subprocess.run([str(p) for p in cmd],capture_output=True,text=True,timeout=3600 if full else 60)
         if run.returncode or 'abort at ' in run.stderr:raise RuntimeError(f'scenario {scenario}: {run.stdout[-2000:]}\n{run.stderr[-10000:]}')
-        cases.append(json.loads(run.stdout))
+        case=json.loads(run.stdout)
+        # W12: every capture scenario must run with the camera-UI service live,
+        # published before the core's first card operation, and the mount lease
+        # issued once. The photo path itself is the unchanged stock path.
+        if scenario not in (1,2):
+            for key,value in (('ui_published',1),('ui_phase',1),('ui_retries',1),
+                              ('ui_published_at_first_core_open',1)):
+                if case.get(key)!=value:
+                    raise RuntimeError(f'scenario {scenario}: {key}={case.get(key)} != {value}')
+            if not case.get('ui_mount'):
+                raise RuntimeError(f'scenario {scenario}: no camera-UI mount lease')
+        cases.append(case)
     report=dict(scope='Production native Stage1/card core/plugins at their linked addresses; explicit file, ISP, queue and codec backends.',
         physical_camera_test=False,installable=False,camera_ready=False,
         cpu_source_revision=REVISION,main_sha256=MAIN_SHA256,

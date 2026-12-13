@@ -164,6 +164,19 @@ def build_ui_static(out_dir):
     for site in ("___ep5_ui_bss_start", "___ep5_ui_memory_end", "___ep5_ui_image_end"):
         if not UI_BASE < symbols[site] <= UI_LIMIT:
             raise ValueError("%s is outside the UI region: %#x" % (site, symbols[site]))
+    # W12 activation contract: the core hands the module its service context as
+    # EP5_UI_BASE + EP5_UI_CTX_OFFSET, and the module's private `state` (which
+    # starts with `struct ep5_camera_ui`) must be that first .bss object. If the
+    # image moves, the core constant below no longer matches and this raises.
+    if "_state" not in symbols:
+        raise ValueError("the UI image no longer exports the module state object")
+    if symbols["_state"] != symbols["___ep5_ui_bss_start"] or \
+            symbols["_state"] != UI_BASE + initialized:
+        raise ValueError("module state is not the first .bss object at %#x" % symbols["_state"])
+    header = (ROOT / "firmware/core/native_api.h").read_text(encoding="utf-8")
+    pinned = re.search(r"#define\s+EP5_UI_CTX_OFFSET\s+(0x[0-9a-fA-F]+|\d+)", header)
+    if not pinned or int(pinned.group(1), 0) != initialized:
+        raise ValueError("EP5_UI_CTX_OFFSET does not match the image span %d B" % initialized)
     report = dict(
         module="camera_ui",
         placement="static in the delivered MAIN overlay at a fixed base (no loader, no relocation)",
@@ -183,7 +196,10 @@ def build_ui_static(out_dir):
             ("start", "_ep5_ui_static_start"), ("plugin_start", "_ep5_plugin_start"),
             ("plugin_stop", "_ep5_plugin_stop"), ("boot_guard", "_ep5_ui_boot_guard"),
             ("bss_start", "___ep5_ui_bss_start"), ("image_end", "___ep5_ui_image_end"),
-            ("memory_end", "___ep5_ui_memory_end"))},
+            ("memory_end", "___ep5_ui_memory_end"), ("state", "_state"))},
+        service_context=dict(address=symbols["_state"],
+                             offset=symbols["_state"] - UI_BASE,
+                             contract="firmware/core/native_api.h EP5_UI_CTX_OFFSET"),
         bin_sha256=hashlib.sha256(raw).hexdigest(),
         elf_sha256=hashlib.sha256(elf.read_bytes()).hexdigest(),
         plain_mn103_instruction_set=True,

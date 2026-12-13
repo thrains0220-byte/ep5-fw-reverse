@@ -450,6 +450,7 @@ class FilmPluginHostTests(unittest.TestCase):
              "-fno-pie", "-no-pie", "-Ifirmware/core", "-Ifirmware",
              source_arg, "plugins/film/plugin.c", "firmware/film_fx.c",
              "firmware/film.c", "firmware/lut.c", "firmware/core/photo_core.c",
+             "firmware/core/camera_ui_service.c",
              "firmware/core/runtime.c", "-Wl,--wrap=ep5_film_fx_apply",
              "-Wl,--wrap=ep5_film_fx_scratch_bytes", "-o", exe],
             cwd=ROOT, capture_output=True, timeout=90)
@@ -465,6 +466,7 @@ class FilmPluginHostTests(unittest.TestCase):
              "-fno-pie", "-no-pie", "-Ifirmware/core", "-Ifirmware",
              source_arg, "plugins/film/plugin.c", "firmware/film_fx.c",
              "firmware/film.c", "firmware/lut.c", "firmware/core/photo_core.c",
+             "firmware/core/camera_ui_service.c",
              "firmware/core/runtime.c",
              "-Wl,--wrap=ep5_film_fx_apply",
              "-Wl,--wrap=ep5_film_fx_scratch_bytes", "-o", grain_exe],
