@@ -32,7 +32,8 @@ class BootPolicyHostTests(unittest.TestCase):
         cls.exe = path
         result = subprocess.run([*cls.prefix, "cc", "-std=c99", "-O1", "-Wall", "-Wextra", "-Werror",
                                  "-ffreestanding", "-fno-builtin", "-fno-pie", "-no-pie",
-                                 "-Ifirmware/core", "tests/fixtures/boot_policy_host.c",
+                                 "-Ifirmware", "-Ifirmware/core",
+                                 "tests/fixtures/boot_policy_host.c",
                                  "firmware/core/boot_policy.c", "-o", cls.exe],
                                 cwd=ROOT, capture_output=True, timeout=90)
         if result.returncode:
@@ -70,3 +71,6 @@ class BootPolicyHostTests(unittest.TestCase):
 
     def test_test_module_name_fits_the_frozen_83_grammar(self):
         self.check_case("test_module_name")
+
+    def test_every_startup_failure_keeps_its_own_reason(self):
+        self.check_case("failure_reason_map")

@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "boot_policy.h"
+#include "startup.h" /* enum ep5_startup_error order; types only, no code */
 
 static uint32_t following(uint32_t state)
 {
@@ -17,6 +18,21 @@ static void stock(struct ep5_boot_policy *policy, uint32_t reason)
     policy->state = EP5_STOCK;
     policy->addons = 0;
     policy->reason = reason;
+}
+
+/* Indexed by enum ep5_startup_error, in declaration order. */
+static const uint8_t failure_reason[EP5_BOOT_UNHEALTHY + 1u] = {
+    EP5_REASON_NONE, EP5_REASON_MANIFEST, EP5_REASON_IO, EP5_REASON_ASSET,
+    EP5_REASON_SPACE, EP5_REASON_CONFIG, EP5_REASON_MODULE, EP5_REASON_UNSUPPORTED,
+    EP5_REASON_HEALTH
+};
+typedef char ep5_failure_reason_table[
+    sizeof failure_reason == (size_t)EP5_BOOT_UNHEALTHY + 1u ? 1 : -1];
+
+uint32_t ep5_boot_reason_for(uint32_t startup_error)
+{
+    return startup_error < sizeof failure_reason ? failure_reason[startup_error]
+                                                 : EP5_REASON_CORE;
 }
 
 int ep5_boot_policy_begin(struct ep5_boot_policy *policy, uint32_t entry, uint32_t reset,

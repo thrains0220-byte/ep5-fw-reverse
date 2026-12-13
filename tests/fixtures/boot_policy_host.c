@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "boot_policy.h"
+#include "startup.h" /* enum ep5_startup_error: the reason mapping is indexed by it */
 
 static struct ep5_boot_policy policy;
 
@@ -114,6 +115,27 @@ int main(int argc, char **argv)
         assert(policy.test_consumed == 1 && policy.epoch == 2);
         ep5_boot_policy_media(&policy, 0);
         assert(policy.epoch == 2);
+    } else if (!strcmp(test, "failure_reason_map")) {
+        /* Every startup failure keeps its own reason; a card read/close/tell
+         * error must not look like a bad core image. */
+        assert(ep5_boot_reason_for(EP5_BOOT_NO_ERROR) == EP5_REASON_NONE);
+        assert(ep5_boot_reason_for(EP5_BOOT_MANIFEST) == EP5_REASON_MANIFEST);
+        assert(ep5_boot_reason_for(EP5_BOOT_IO) == EP5_REASON_IO);
+        assert(ep5_boot_reason_for(EP5_BOOT_ASSET) == EP5_REASON_ASSET);
+        assert(ep5_boot_reason_for(EP5_BOOT_SPACE) == EP5_REASON_SPACE);
+        assert(ep5_boot_reason_for(EP5_BOOT_CONFIG) == EP5_REASON_CONFIG);
+        assert(ep5_boot_reason_for(EP5_BOOT_MODULE) == EP5_REASON_MODULE);
+        assert(ep5_boot_reason_for(EP5_BOOT_UNSUPPORTED) == EP5_REASON_UNSUPPORTED);
+        assert(ep5_boot_reason_for(EP5_BOOT_UNHEALTHY) == EP5_REASON_HEALTH);
+        assert(EP5_REASON_IO != EP5_REASON_CORE && EP5_REASON_IO != EP5_REASON_NONE);
+        /* Out-of-range codes fall back to the generic core reason. */
+        assert(ep5_boot_reason_for(EP5_BOOT_UNHEALTHY + 1u) == EP5_REASON_CORE);
+        assert(ep5_boot_reason_for(0xffffffffu) == EP5_REASON_CORE);
+        /* The reason survives in the record exactly as reported. */
+        assert(ep5_boot_policy_begin(&policy, EP5_ENTRY_NORMAL, EP5_RESET_COLD, 3) == 1);
+        ep5_boot_policy_fail(&policy, ep5_boot_reason_for(EP5_BOOT_IO));
+        assert(policy.state == EP5_STOCK && policy.reason == EP5_REASON_IO);
+        assert(policy.abnormal == 1 && !policy.addons);
     } else if (!strcmp(test, "test_module_name")) {
         assert(!strcmp(EP5_BOOT_TEST_MODULE, "TEST.E5P"));
         /* The frozen 8.3 startup grammar accepts the one-shot module name. */

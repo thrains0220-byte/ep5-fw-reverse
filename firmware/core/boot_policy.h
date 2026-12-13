@@ -26,7 +26,7 @@ enum ep5_boot_entry { EP5_ENTRY_NORMAL, EP5_ENTRY_SD_UPDATE, EP5_ENTRY_USB_UPDAT
 enum ep5_boot_reset { EP5_RESET_COLD, EP5_RESET_WATCHDOG, EP5_RESET_UNKNOWN };
 enum ep5_boot_reason {
     EP5_REASON_NONE, EP5_REASON_UPDATE_ENTRY, EP5_REASON_WATCHDOG_HOLD,
-    EP5_REASON_RESET_UNKNOWN, EP5_REASON_ABORT_LIMIT, EP5_REASON_CORE,
+    EP5_REASON_RESET_UNKNOWN, EP5_REASON_ABORT_LIMIT, EP5_REASON_CORE, EP5_REASON_IO,
     EP5_REASON_MANIFEST, EP5_REASON_ASSET, EP5_REASON_SPACE, EP5_REASON_CONFIG,
     EP5_REASON_MODULE, EP5_REASON_UNSUPPORTED, EP5_REASON_HEALTH, EP5_REASON_ILLEGAL_STEP
 };
@@ -64,5 +64,9 @@ int ep5_boot_policy_rearm(struct ep5_boot_policy *);
 int ep5_boot_policy_test_once(struct ep5_boot_policy *);
 /* A new non-zero mount epoch re-arms the one-shot test payload. */
 void ep5_boot_policy_media(struct ep5_boot_policy *, uint32_t epoch);
+/* Map an enum ep5_startup_error value (declaration order) onto a reason. A card
+ * read/close/tell failure therefore stays distinguishable from a bad core image
+ * in the structured record. Out-of-range values fall back to EP5_REASON_CORE. */
+uint32_t ep5_boot_reason_for(uint32_t startup_error);
 
 #endif

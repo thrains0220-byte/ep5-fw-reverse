@@ -202,22 +202,17 @@ static int quiescent(void *ctx,const struct ep5_photo_core *core)
 static void leave_reader(void)
 {uint32_t psw=boot->lock();state.reader=0;boot->unlock(psw);}
 
-/* Indexed by enum ep5_startup_error, in declaration order. */
-static const uint8_t failure_reason[9]={
-    EP5_REASON_NONE,EP5_REASON_MANIFEST,EP5_REASON_CORE,EP5_REASON_ASSET,EP5_REASON_SPACE,
-    EP5_REASON_CONFIG,EP5_REASON_MODULE,EP5_REASON_UNSUPPORTED,EP5_REASON_HEALTH};
-typedef char ep5_failure_reason_table[(sizeof failure_reason)==EP5_BOOT_UNHEALTHY+1u?1:-1];
 static void report_failure(void)
 {
-    uint32_t error=(uint32_t)state.startup.error;
-    ep5_boot_policy_fail(&state.policy,
-        error<sizeof failure_reason?failure_reason[error]:EP5_REASON_CORE);
+    ep5_boot_policy_fail(&state.policy,ep5_boot_reason_for((uint32_t)state.startup.error));
 }
 static void file_tick(void)
 {
     if(!cpu0())return;
     /* A stock hold (bad card, open breaker) performs no file I/O at all and keeps
-     * every hook on the original firmware path. */
+     * every hook on the original firmware path. Note that the entry/reset gate
+     * above only acts once the platform calls ep5_core_boot_notice(); the shipped
+     * image has no production caller yet (docs/EP5_BOOT_POLICY.md section 3). */
     if(!ep5_boot_policy_addons(&state.policy))return;
     if(state.startup.phase==EP5_BOOT_FAILED||state.startup.phase==EP5_BOOT_MISSING) {
         if(++state.retry==256) {
@@ -308,7 +303,9 @@ static int claim(void *ctx,uint32_t token,struct ep5_image *image,unsigned *enco
     /* FREE -> DMA_WRITE -> READY -> CPU_READ. The producer already completed, so
      * the base fences and invalidates before any pixel is read; the state machine
      * refuses the claim when a cache line, the capacity or a scratch region is
-     * unsafe. A refused claim never reaches a plugin or an encoder. */
+     * unsafe. A refused claim never reaches a plugin or an encoder, and it ends
+     * that shot with EP5_REC_IO_ERROR (0x9a06): it does not silently fall back to
+     * a stock submission (firmware/core/ep5_rec.c). */
     if(!ep5_buf_dma_begin(&state.guard,&cache_ops,0,state.frame,(size_t)4608u*3456u*2u,9216u,
                           4608u,3456u,EP5_CACHE_LINE_DEFAULT))return 0;
     for(unsigned i=0;i<EP5_STARTUP_LIMIT;++i)if(state.slots[i].live &&
