@@ -57,7 +57,8 @@ HOST_TESTS = ["tests.test_native_card_bridge", "tests.test_native_core_card",
 C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
                 "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager",
                 "tests.test_boot_policy", "tests.test_boot_status", "tests.test_dma_guard",
-                "tests.test_lut_plugin_contract", "tests.test_plugin_contract"]
+                "tests.test_lut_plugin_contract", "tests.test_plugin_contract",
+                "tests.test_lut_camera_menu", "tests.test_camera_ui"]
 GUI_TESTS = ["tests.test_studio_gui"]
 
 GUI_PROBE = ("import tkinter\n"
@@ -87,7 +88,14 @@ TIER_SPECS = {
         "firmware/core/dma_guard.c", "firmware/core/dma_guard.h",
         "tests/test_boot_policy.py", "tests/test_boot_status.py", "tests/test_dma_guard.py",
         "tests/fixtures/boot_policy_host.c", "tests/fixtures/boot_status_host.c",
-        "tests/fixtures/dma_guard_host.c", "tools/stock_identity.py"]},
+        "tests/fixtures/dma_guard_host.c", "tools/stock_identity.py",
+        "firmware/core/camera_ui_api.h", "firmware/core/photo_mode.h",
+        "firmware/camera_ui.h", "firmware/camera_ui.c",
+        "firmware/camera_ui_gui.h", "firmware/camera_ui_gui.c",
+        "firmware/lut_camera_menu.c", "firmware/lut_bank.c", "firmware/lut_menu.c",
+        "firmware/lut_menu_adapter.c", "firmware/look_store.c",
+        "tests/test_camera_ui.c", "tests/test_camera_ui.py",
+        "tests/test_lut_camera_menu.c", "tests/test_lut_camera_menu.py"]},
     "2": {"needs": "mn103", "sources": [
         "plugins/film/plugin.c", "plugins/film/grain_plugin.c", "plugins/film/build_variant.py",
         "plugins/film/verify_target.py", "plugins/film/target_fixture.c", "plugins/lut/plugin.c",
@@ -102,6 +110,7 @@ TIER_SPECS = {
         "firmware/core/stage1.c", "firmware/core/bootstrap.c", "firmware/core/native_runtime.c",
         "firmware/core/startup.c", "firmware/core/photo_core.c", "firmware/core/ep5_rec.c",
         "firmware/core/boot_policy.c", "firmware/core/dma_guard.c",
+        "firmware/core/photo_mode.h",
         "tools/verify_native_core.py", "tools/build_native_core.py",
         "tools/stock_identity.py", "tests/native_core_integration_probe.c"]},
     "gui": {"needs": "gui", "sources": [

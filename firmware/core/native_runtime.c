@@ -7,6 +7,7 @@
 #include "plugin_config.h"
 #include "ep5_rec.h"
 #include "boot_policy.h"
+#include "photo_mode.h"
 #include "dma_guard.h"
 #include "../../plugins/lut/lut_plugin.h"
 
@@ -239,7 +240,8 @@ static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[1
        (uintptr_t)context!=(uintptr_t)frame+60u||
        word(frame+44)!=0x7e3f242fu||half(frame+44+104)!=0x1001u||
        half(frame+44+166)!=0||half(frame+44+128)!=1||
-       half(packet)!=1||half(packet+2)!=3||half(packet+4)||half(packet+6)!=73||
+       half(packet)!=1||half(packet+2)!=3||half(packet+4)||
+       ep5_photo_carrier_for(half(packet+6))!=EP5_CARRIER_ART_PINHOLE_I||
        word(packet+76)||packet[96]!=1||packet[157])return;
     const uint8_t *settings=(const uint8_t *)(uintptr_t)word(context+84);
     if(!settings||half(settings+17442))return;
