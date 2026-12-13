@@ -58,7 +58,8 @@ C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
                 "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager",
                 "tests.test_boot_policy", "tests.test_boot_status", "tests.test_dma_guard",
                 "tests.test_lut_plugin_contract", "tests.test_plugin_contract",
-                "tests.test_lut_camera_menu", "tests.test_camera_ui", "tests.test_ui_plugin"]
+                "tests.test_lut_camera_menu", "tests.test_camera_ui", "tests.test_ui_plugin",
+                "tests.test_ui_static"]
 GUI_TESTS = ["tests.test_studio_gui"]
 
 GUI_PROBE = ("import tkinter\n"
@@ -99,7 +100,11 @@ TIER_SPECS = {
         "plugins/ui/plugin.c", "plugins/ui/ui_plugin.h",
         "tests/test_ui_plugin.c", "tests/test_ui_plugin.py",
         "firmware/lut_job.c", "firmware/lut_menu_index.c", "firmware/lut_wheel.c",
-        "firmware/lut_wheel_view.c", "firmware/lut_wheel_draw.c"]},
+        "firmware/lut_wheel_view.c", "firmware/lut_wheel_draw.c",
+        "firmware/core/ui_static.c", "firmware/core/ui_static.h",
+        "tests/test_ui_static.py", "tests/fixtures/ui_static_host.c",
+        "tests/test_ui_memory_audit.py", "tools/audit_ui_memory.py",
+        "tests/fixtures/ui_memory_manifest.json"]},
     "2": {"needs": "mn103", "sources": [
         "plugins/film/plugin.c", "plugins/film/grain_plugin.c", "plugins/film/build_variant.py",
         "plugins/film/verify_target.py", "plugins/film/target_fixture.c", "plugins/lut/plugin.c",
@@ -122,7 +127,9 @@ TIER_SPECS = {
         "firmware/core/stage1.c", "firmware/core/bootstrap.c", "firmware/core/native_runtime.c",
         "firmware/core/startup.c", "firmware/core/photo_core.c", "firmware/core/ep5_rec.c",
         "firmware/core/boot_policy.c", "firmware/core/dma_guard.c",
-        "firmware/core/photo_mode.h",
+        "firmware/core/photo_mode.h", "firmware/core/native_api.h",
+        "firmware/core/ui_static.c", "firmware/core/ui_static.h",
+        "tools/build_ui_static.py", "tools/audit_ui_final.py",
         "tools/verify_native_core.py", "tools/build_native_core.py",
         "tools/stock_identity.py", "tests/native_core_integration_probe.c"]},
     "gui": {"needs": "gui", "sources": [

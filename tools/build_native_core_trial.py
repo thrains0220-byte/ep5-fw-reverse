@@ -14,6 +14,35 @@ from tools import stock_identity
 
 CARD_FILE='DCOLYMP/E1089999.BIN'
 ADDRESSES={address for address,_,_ in stock_identity.PATCH_SITES}
+UI_BASE=0x7e120080
+UI_LIMIT=0x7e128000
+STAGE1_BASE=0x7e128010
+
+
+def compose(stock,overlay,stage1_bytes,ui_bytes,profile):
+    """Rebuild the delivered MAIN overlay from stock plus its declared regions.
+
+    Every byte of the overlay must be explained: the eight stock patch sites, the
+    Stage1 window and - since W11 - the camera-UI static region. Nothing else may
+    differ, so a container can never carry an undeclared edit.
+    """
+    if len(profile['edits'])!=8 or {int(e['address'],16) for e in profile['edits']}!=ADDRESSES:
+        raise ValueError('unexpected native patch set')
+    regions={int(r['address'],16) for r in profile['regions']}
+    if regions!={STAGE1_BASE,UI_BASE}:
+        raise ValueError('unexpected native static regions: %s' % sorted(hex(r) for r in regions))
+    edits=[(int(e['address'],16)-CPU_BASE,bytes.fromhex(e['before']),bytes.fromhex(e['after']))
+           for e in profile['edits']]
+    # Both static regions live in freshly erased flash, so their "before" bytes
+    # are the erased run itself.
+    edits.append((UI_BASE-CPU_BASE,b'\xff'*len(ui_bytes),ui_bytes))
+    edits.append((STAGE1_BASE-CPU_BASE,b'\xff'*len(stage1_bytes),stage1_bytes))
+    expected=bytearray(stock)
+    for offset,before,after in edits:
+        if expected[offset:offset+len(before)]!=before:raise ValueError('original patch bytes differ')
+        expected[offset:offset+len(before)]=after
+    if bytes(expected)!=overlay:raise ValueError('overlay contains undeclared changes')
+    return edits
 
 
 def archive(path,files):
@@ -52,19 +81,15 @@ def build(stock_path,build_path,out,source_archive=None):
     stock_identity.verify(main)
     overlay=(build_path/'stage1/MAIN.overlay.bin').read_bytes()
     stage1=(build_path/'stage1/stage1.bin').read_bytes();profile=fast['stage1']
+    ui_bytes=(build_path/'stage1/ui-static/ui-static.bin').read_bytes()
     if (hashlib.sha256(main).hexdigest()!=profile['main_sha256'] or
         hashlib.sha256(overlay).hexdigest()!=profile['overlay_sha256'] or
         hashlib.sha256(stage1).hexdigest()!=profile['stage1_sha256'] or
+        hashlib.sha256(ui_bytes).hexdigest()!=profile['ui']['bin_sha256'] or
         full['stage1']['overlay_sha256']!=profile['overlay_sha256']):raise ValueError('changed native overlay')
-    if len(profile['edits'])!=8 or {int(e['address'],16) for e in profile['edits']}!=ADDRESSES:
-        raise ValueError('unexpected native patch set')
-    edits=[(int(e['address'],16)-CPU_BASE,bytes.fromhex(e['before']),bytes.fromhex(e['after'])) for e in profile['edits']]
-    edits.append((0x7e128010-CPU_BASE,b'\xff'*len(stage1),stage1))
-    expected=bytearray(main)
-    for offset,before,after in edits:
-        if expected[offset:offset+len(before)]!=before:raise ValueError('original patch bytes differ')
-        expected[offset:offset+len(before)]=after
-    if bytes(expected)!=overlay:raise ValueError('overlay contains undeclared changes')
+    if (int(profile['ui']['base'],16)!=UI_BASE or int(profile['ui']['limit'],16)!=UI_LIMIT or
+        profile['ui']['memory_bytes']>UI_LIMIT-UI_BASE):raise ValueError('changed UI region contract')
+    edits=compose(main,overlay,stage1,ui_bytes,profile)
     candidate=build_update(stock,edits)
     parsed=oly_container.parse(candidate)
     if (bytes(parsed[0].payload)!=overlay or parsed[1:]!=blocks[1:] or
@@ -83,6 +108,9 @@ def build(stock_path,build_path,out,source_archive=None):
         '包内 DCOLYMP 与 EP5MODS 是两类文件：前者安装 Stage1，后者是每次开机读取的核心和插件。\n'
         '使用独立备份卡，先备份照片；两文件夹均保留在卡根目录。原厂恢复包须放另一张卡，不能混放。\n'
         '核对卡上升级文件SHA-256，再使用仓库已核对的 E-P5 SD 更新方式。READ-SD-UPDATE.txt 附原有说明；其中RC2实拍只证明历史包，不能当成本版验证。\n'
+        '本版把相机 UI 模块静态写入 MAIN 覆盖镜像 (0x7e120080-0x7e128000, 32,640 B 区域)，'
+        'BSS 4,080 B 由模块入口清零，不从卡上流式装载。随包核心仍只发布 ABI v1，不提供相机 UI 服务，'
+        '因此该 UI 目前处于待机：入口返回 UNSUPPORTED，原厂菜单不受影响。\n'
         '正常启动后默认名单加载 LUT.E5P 和 Warm Negative 17³ 色表；它是未按本机校色的原创测试风格。\n'
         '当前入口：ART 针孔 I、对比度0、4:3、最大尺寸JPEG/RAW+JPEG、ISO200基线、处理阶段0。\n'
         '高处理阶段、其它ART/画幅/输出类型均旁路原厂；不能把所有无效果情况当作加载成功。\n'
@@ -113,6 +141,10 @@ def build(stock_path,build_path,out,source_archive=None):
         {CARD_FILE:stock,'READ-ME.txt':recovery_note,'READ-SD-UPDATE.txt':(ROOT/'docs/NATIVE_CORE_TRIAL.txt').read_bytes()})
     result={'trial_only':True,'camera_ready':False,'physical_camera_test':False,'container_valid':True,
             'firmware_sha256':digest,'stock_sha256':STOCK_SHA256,'stage1_sha256':profile['stage1_sha256'],
+            'ui_region':dict(base=profile['ui']['base'],limit=profile['ui']['limit'],
+                memory_bytes=profile['ui']['memory_bytes'],bin_sha256=profile['ui']['bin_sha256'],
+                static_in_image=True,active=False,
+                active_blocker='the packaged core advertises ABI v1 only; a v2 core must publish EP5_CORE_CAMERA_UI'),
             'core_sha256':full['core']['sha256'],'changed_blocks':['MAIN'],'unchanged_blocks':[1,2,3],
             'decoded_main_matches_cpu_test':True,'archives':[trial,recovery]}
     (out/'manifest.json').write_text(json.dumps(result,indent=2)+'\n')

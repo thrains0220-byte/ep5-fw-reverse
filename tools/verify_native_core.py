@@ -46,6 +46,8 @@ def verify(out,full=False,reuse=False):
         for path,digest in ((out/'stage1/MAIN.overlay.bin',stage1['overlay_sha256']),
                             (out/'stage1/stage1.bin',stage1['stage1_sha256']),
                             (out/'stage1/stage1.elf',stage1['elf_sha256']),
+                            (out/'stage1/ui-static/ui-static.bin',stage1['ui']['bin_sha256']),
+                            (out/'stage1/ui-static/ui-static.elf',stage1['ui']['elf_sha256']),
                             (out/'core/CORE.BIN',core['sha256']),(out/'core/core.elf',core['elf_sha256'])):
             if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:raise ValueError('changed built binary: '+str(path))
     else:stage1=build_stage1(out/'stage1',image);core=build_runtime(out/'core')
