@@ -480,4 +480,76 @@ write/read 的消息路径 `call 0x7e13452b` 为**投递+等待结果**（返回
 
 ## Hook 4：标准 JPEG pre-encode
 
-（进行中；现有 before_jpeg 仅限 ART 针孔 I 路径，标准路径待证。）
+现有 `before_jpeg`（`firmware/core/native_runtime.c:338`）被
+`state.rec.context==context && word(request)==state.frame && geometry 匹配`
+门控，只对 ART 针孔 I 注册过的捕获生效；标准拍摄走另一条路径，绕过它。
+本节定位标准路径并证明其 pre-encode 插入点。
+
+### 4.1 标准 vs ART 路径分支（proven-static）
+
+REC 调用方（含 `0x7e3f2a13`）：
+
+- `0x7e3f2983`：`movhu (a2),d0`，`a2=d3+88` → 读 **ctx+88**（尺寸/模式码）。
+- `0x7e3f2992`：`a0=d3(ctx), d0=3`，`call 0x7e3ed3ca,[d2,a2,a3],60`；
+  `exthu d0; cmp 1`；≠1 → `jmp 0x7e3f2a49`（跳过）。即门控 `0x7e3ed3ca(ctx,3)==1`。
+- `0x7e3f29a3`：再读 ctx+88，`cmp 4111(0x100F)`；**≠0x100F → `0x7e3f2a1a`**
+  （`call 0x7e3ed85c,[d2,a2,a3],56`，ART/ alternate 路径，现有针孔 I hook 所在）。
+- **==0x100F → 落入 `0x7e3f29ab`** 组参数块，最终 `0x7e3f2a13`：
+  `call 0x7e3f4884,[d2,d3,a2,a3],16`（**标准 REC MISC YC2JPG**），`a0=d3(ctx)`、
+  `a1=d2(sp+12 参数块)`。
+
+调用方参数块（a1=sp+12）：`+0=(12,sp)`（`0x7e23d708` 结果）、`+4/+6/+8/+10`
+为 getter `0x7e3f8c43/0x7e3f8c2f` 结果、`+28=(40,sp)=0`、`+36=(48,sp)` 标志
+（依 ctx+17454 模式 ∈{1,2,4,5,6,7} 时 `or 2`）。
+
+### 4.2 YC2JPG 入口 `0x7e3f4884` 契约（proven-static）
+
+- 入口 `add -376,sp`；`a3=a1(param)`、`(8,sp)=a0(ctx)`；`d3=(84,a0)`（ctx+84 句柄）。
+- `a0=17454+d3`、`movhu (a0),d0`（d3+17454 模式）；`d1=(17456,d3)`；
+  `call 0x7e3f8c8b,[],0`。从 `0x7e55295c` 拷 10 字到 sp+28（量化/ Huffman 表选择）。
+- 内部子调用（编码相关）：`0x7e3f55c4`×3、`0x7e3f5ed5`、`0x7e3f5f3a`、
+  `0x7e3f5a55`×2、`0x7e3f6558`×2、getter `0x7e3f8c2f/43`、表 setup `0x7e3f0464`。
+- 两个收尾：`0x7e3f4b93` 与 `0x7e3f4d78` 均 `ret [d2,d3,a2,a3],16`。
+
+**插入点**：入口 `0x7e3f4884`（或调用点 `0x7e3f2a13` 的 5 字节 cd call）。
+在入口拦截可在编码前拿到 ctx+param，是 LUT/Film 处理的天然挂点；实际像素
+处理需 YC 缓冲区布局（经 ctx 偏移引用，本轮未完全展开）。
+
+### 4.3 动态证据：最小可用插入点证明（proven-model，本次新增）
+
+`tools/ep5_jpeg_hook_probe.c` + `tools/validate_jpeg_hook_probe.py`
+（pinned CPU `6adb3bef`，MAIN SHA `dfe255e4…`）。合成 ctx/param，以
+`call 0x7e3f4884,[d2,d3,a2,a3],16` 进入；拦截入口读 A0/A1 及参数块字，
+经帧 16 返回（返回址 `[SP+16]`，SP+=16）。结果全真：
+
+```json
+{"jpeg_entry":"0x7e3f4884","standard_path_entry_hook":true,"ctx_param_read":true,
+ "param_block_readable":true,"frame16_restored":true,"bad_ctx_aborts":true,
+ "mode_select":"ctx+88==0x100F && gate 0x7e3ed3ca(ctx,3)==1","physical_camera_test":false}
+```
+
+- 入口被命中，ctx/param 与入参一致，参数块 +0/+4/+28/+36 可读；
+- 哨兵结果经 D0 返回，`ret` 后 SP 复原到合成帧（帧 16 契约）；
+- **负向对照**：关闭拦截 + 坏 ctx（`0xdead0000`）→ 真实入口在 `0x7e3f488b`
+  解引用 `(84,ctx)` → `unmapped read dead0054` 中止，证明 hook 必须提供合法 ctx。
+
+复现：`python tools/validate_jpeg_hook_probe.py`（exit 0）。
+
+### 4.4 模式矩阵（部分）与小结
+
+**已证选择条件**：标准 YC2JPG 路径 ⇔ `ctx+88==0x100F(4111)` 且
+`0x7e3ed3ca(ctx,3)==1`；否则走 ART/alternate `0x7e3ed85c`。另见 ctx+88==0x100D
+（4109）触发 `0x7e3efdf9`。**0x100F 是否对应全幅 4:3、以及其余尺寸/纵横比
+（缩略图、alternate-aspect）的完整矩阵本轮未证明**，标 partial。
+
+- **proven-static**：标准/ART 分支条件；YC2JPG 入口四参/帧 16/参数块/ctx 偏移/
+  编码子调用/双 ret 点；现有 before_jpeg 为 ART-only。
+- **proven-model**：标准 YC2JPG 入口可拦截（插入点契约）+ ctx/param 读取 +
+  帧 16 复原 + 坏 ctx 中止负向对照。
+- **blocked / 未证明**：真实 REC 路径动态执行到入口（需完整 REC 上下文）；
+  YC 缓冲区布局与 LUT/Film 像素处理；实际 JPEG 编码输出；全幅 4:3 确认与
+  完整模式矩阵；缩略图/alternate-aspect 路径。
+- **接线建议**：在入口 `0x7e3f4884`（或调用点 `0x7e3f2a13`）挂 pre-encode
+  wrapper，先对 YC 缓冲做 LUT/Film 再转原函数；要“摆脱针孔 I 依赖”，需让
+  标准捕获也注册 `state.rec`（或为标准路径另设独立 hook），不能复用现有
+  ART-only 门控。新 UI/处理代码放独立 E5P1/region，勿增 CORE.BIN（余量 72 B）。
