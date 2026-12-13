@@ -16,7 +16,7 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 CARD = ROOT / "looks/EP5-Caduceus29-OneCard-FX.zip"
-MODULES = ("camera_ui", "lut_camera_menu", "lut_bank", "lut_job", "lut_menu",
+MODULES = ("camera_ui", "camera_ui_gui", "lut_camera_menu", "lut_bank", "lut_job", "lut_menu",
            "lut_menu_index", "look_store", "lut_menu_adapter", "lut_wheel",
            "lut_wheel_view", "lut_wheel_draw")
 
@@ -90,6 +90,9 @@ class CameraUiTest(unittest.TestCase):
 
     def test_abi_v2_is_additive_and_publishes_the_service(self):
         self.assertIn("ABI_OK", self.run_ui("--abi"))
+
+    def test_gui_input_matches_the_proven_dispatcher_shape(self):
+        self.assertIn("GUI_OK", self.run_ui("--gui"))
 
     def test_config_survives_restart_and_isolates_cards(self):
         a, b = self.persistence_card(), self.persistence_card()

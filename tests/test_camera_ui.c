@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "camera_ui.h"
+#include "camera_ui_gui.h"
 #include "core/photo_mode.h"
 
 #define MOUNT 17u
@@ -335,6 +336,51 @@ static void trace(const char *page)
     assert(ep5_camera_ui_draw(&ui,MOUNT,&surface,NULL));
 }
 
+static void gui_slice(void)
+{
+    struct ep5_camera_ui_ops const *ops=ep5_camera_ui_ops();
+    open_root();
+    assert(ep5_ui_gui_bind(&ui,MOUNT));
+    struct ep5_ui_gui_object *o=ep5_ui_gui_object();
+    assert(o->descriptor==1 && o->state==EP5_UI_ST_ROOT_LUT && o->count==1);
+    assert(o->callback==EP5_UI_GUI_IDLE_CALLBACK);
+    assert(ep5_ui_gui_read_state(o)==0x0101u);
+    assert(o->dispatch==ep5_ui_gui_dispatch);
+    assert(ep5_ui_gui_dispatch(0,0x9006,0,0)==EP5_UI_GUI_NULL_OBJECT);
+    assert(ep5_ui_gui_dispatch(o,0x9999,0,0)==EP5_UI_GUI_UNKNOWN_EVENT);
+    uint8_t saved=o->state; o->state=EP5_UI_GUI_STATES+1;
+    assert(ep5_ui_gui_dispatch(o,0x9006,0,0)==EP5_UI_GUI_STATE_RANGE);
+    o->state=saved;
+    assert(ep5_ui_gui_dispatch(o,0x9006,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_ROOT_FILM);
+    assert(o->callback==EP5_UI_GUI_IDLE_CALLBACK);
+    assert(ep5_ui_gui_dispatch(o,0x9004,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_ROOT_LUT);
+    assert(ep5_ui_gui_dispatch(o,0x9006,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_ROOT_FILM);
+    assert(ep5_ui_gui_dispatch(o,0x900c,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_FILM_TOGGLE);
+    assert(ep5_ui_gui_dispatch(o,0x900c,0,0)==EP5_UI_GUI_OK && ui.cfg.film_on);
+    assert(ep5_ui_gui_dispatch(o,0x9014,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_ROOT_FILM);
+    assert(ep5_ui_gui_dispatch(o,0x9006,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_ROOT_PLUGINS);
+    assert(ep5_ui_gui_dispatch(o,0x900c,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_PLUGINS);
+    assert(ep5_ui_gui_dispatch(o,0x900c,0,0)==EP5_UI_GUI_OK && !(ui.cfg.plugin_mask&1u));
+    assert(ep5_ui_gui_dispatch(o,0x9014,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_ROOT_PLUGINS);
+    assert(ep5_ui_gui_dispatch(o,0x9006,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_ROOT_OFF);
+    assert(ep5_ui_gui_dispatch(o,0x9006,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_ROOT_STATUS);
+    assert(ep5_ui_gui_dispatch(o,0x900c,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_STATUS);
+    assert(ep5_ui_gui_dispatch(o,0x9014,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_ROOT_STATUS);
+    while (o->state!=EP5_UI_ST_ROOT_LUT)
+        assert(ep5_ui_gui_dispatch(o,0x9004,0,0)==EP5_UI_GUI_OK);
+    assert(ep5_ui_gui_dispatch(o,0x900c,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_LUT);
+    assert(ep5_ui_gui_dispatch(o,0x900c,0,0)==EP5_UI_GUI_OK);
+    assert(finish(MOUNT)==EP5_LUT_JOB_INDEX_READY || ui.lut.looks.state==EP5_LUT_MENU_READY);
+    assert(ep5_ui_gui_dispatch(o,0x9014,0,0)==EP5_UI_GUI_OK);
+    assert(ep5_ui_gui_dispatch(o,0x9014,0,0)==EP5_UI_GUI_OK && o->state==EP5_UI_ST_ROOT_LUT);
+    const struct ep5_ui_descriptor *d=ep5_ui_gui_descriptor();
+    assert(d->states==EP5_UI_GUI_STATES && d->events==8 && d->rows==8 && d->wide==0);
+    assert(ops->service==EP5_CORE_CAMERA_UI);
+    ep5_camera_ui_close(&ui,MOUNT);
+    assert(opened==closed);
+    puts("GUI_OK");
+}
+
 int main(int argc, char **argv)
 {
     struct ep5_look_io card={NULL,open_file,read_file,close_file};
@@ -342,6 +388,7 @@ int main(int argc, char **argv)
     if (argc==2 && !strcmp(argv[1],"--browse")) browse();
     else if (argc==2 && !strcmp(argv[1],"--photo")) photo_matrix();
     else if (argc==2 && !strcmp(argv[1],"--abi")) abi();
+    else if (argc==2 && !strcmp(argv[1],"--gui")) gui_slice();
     else if (argc==3 && !strcmp(argv[1],"--persist")) persist(argv[2],0);
     else if (argc==4 && !strcmp(argv[1],"--persist")) persist(argv[2],atoi(argv[3]));
     else if (argc==3 && !strcmp(argv[1],"--trace")) trace(argv[2]);
