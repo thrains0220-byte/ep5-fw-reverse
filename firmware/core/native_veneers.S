@@ -138,6 +138,10 @@ _ep5_caller_entry:
 
     .global _ep5_file_entry
 _ep5_file_entry:
+    /* Production boot notice: the first instruction of the only hook through
+     * which Stage1 can reach the card. It runs before the file tick, before any
+     * EP5 file operation, patch execution or plug-in load, and it is idempotent. */
+    call _ep5_core_boot_probe,[],0
     call _ep5_native_file_receive,[a2],8
     cmp 0,d0
     beq .Lfile_message

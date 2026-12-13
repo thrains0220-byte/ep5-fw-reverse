@@ -7,18 +7,25 @@
  * and why the CPU started; once the notice says STOCK the loader never touches
  * the card, so a held boot cannot run add-on code.
  *
- * STATUS: DORMANT IN THE SHIPPED IMAGE. No production caller exists yet, and the
- * patch table has no site that would supply one. Until a byte-verified entry
- * point and a reset-cause source exist (both blocked), the loader behaves
- * exactly like W4 when nobody calls this; the update-entry bypass, the watchdog
- * hold and the unknown-reset hold are proven in fixtures/model only. See
- * docs/EP5_BOOT_POLICY.md section 3.
+ * WIRING STATUS: THIS API HAS A PRODUCTION CALLER. `ep5_core_boot_probe()` is
+ * called from the first instruction of the shipped `_ep5_file_entry` veneer
+ * (firmware/core/native_veneers.S), which is the only hook through which Stage1
+ * can ever reach the card. The probe derives both arguments from the exact stock
+ * image (firmware/core/boot_status.c) instead of taking them from a caller:
  *
- * The stock SD/USB update entries must call this with EP5_ENTRY_SD_UPDATE or
- * EP5_ENTRY_USB_UPDATE (or simply never call ep5_core_file_tick) so that the
- * candidate card is not read during an update. Reading the true entry and reset
- * cause from the camera is not proven yet; see docs/EP5_BOOT_POLICY.md. */
+ *   entry <- stock power-on factor at 0x60523a04 (only the stock default
+ *            0x01000001 counts as a normal entry)
+ *   reset <- stock boot status word at 0x8900 (watchdog bit, other abnormal
+ *            bits, or an all-clear word)
+ *
+ * What is still unproven is the camera side: whether the stock boot path
+ * publishes the factor before the first FILEFGND tick, and whether the status
+ * word really latches a reset cause across a watchdog reset. See
+ * docs/EP5_BOOT_POLICY.md section 3 and section 8. */
 void ep5_core_boot_notice(uint32_t entry, uint32_t reset, uint32_t limit);
+/* Production entry: idempotent, reads the stock status sources and gives the
+ * notice once. Called before any EP5 file I/O, patch execution or plug-in load. */
+void ep5_core_boot_probe(void);
 /* Structured, read-only fallback record: state, reason, entry, reset, streak. */
 extern struct ep5_boot_policy ep5_core_boot_record;
 #endif

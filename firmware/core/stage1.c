@@ -3,6 +3,7 @@
  * every imaging hook preserves the original firmware path. */
 #include "bootstrap.h"
 #include "stage1.h"
+#include "boot_status.h"
 extern void *ep5_file_open(const char *,const char *);
 extern int32_t ep5_file_read(void *,uint32_t,uint32_t,void *);
 extern int32_t ep5_file_close(void *);
@@ -16,8 +17,8 @@ extern void ep5_instruction_sync(void),ep5_data_sync(void),ep5_art_neutral_finis
 extern int32_t ep5_rec_receive(uint8_t [16]);
 extern int32_t ep5_rec_yield(void);
 static struct ep5_bootstrap bootstrap;
-static uint32_t initialized,retry_ticks,noticed;
-/* Zero until the platform reports the entry and reset cause: an unreported boot
+static uint32_t initialized,retry_ticks,noticed,probed;
+/* Zero until the boot probe reports the entry and reset cause: an unreported boot
  * holds STOCK and never reads the card. */
 struct ep5_boot_policy ep5_core_boot_record;
 
@@ -46,6 +47,17 @@ void ep5_core_boot_notice(uint32_t entry,uint32_t reset,uint32_t limit)
     noticed=1;
     (void)ep5_boot_policy_begin(&ep5_core_boot_record,entry,reset,limit);
 }
+/* Production entry, called from the head of the FILEFGND veneer before the tick
+ * that can open a file. The two arguments come from the stock image, so a boot
+ * that nobody described still cannot run add-on code by accident. First call
+ * wins: a later call cannot re-arm or re-describe this boot. */
+void ep5_core_boot_probe(void)
+{
+    if(noticed)return;
+    probed=1;
+    ep5_core_boot_notice(ep5_boot_status_entry(),ep5_boot_status_reset(),
+        EP5_BOOT_ABORT_LIMIT_DEFAULT);
+}
 /* Map the observed loader progress onto the policy state machine. Forward steps
  * only; a rejected step records EP5_REASON_ILLEGAL_STEP and returns to STOCK. */
 static void advance(uint32_t target)
@@ -62,7 +74,17 @@ void ep5_core_file_tick(void)
     /* Official SD/USB update entries, a watchdog reset, an unknown reset cause or
      * an open abort breaker never reach this point: the card stays untouched and
      * every hook keeps the original firmware path. */
-    if(noticed&&!ep5_boot_policy_addons(&ep5_core_boot_record))return;
+    if(noticed) {
+        /* The stock boot path publishes the power-on factor once the power source
+         * is known, which can happen after this session's first idle tick. While
+         * no core has been entered, re-read it: a late non-normal source still
+         * keeps the card untouched. A record that already holds STOCK is never
+         * rewritten, so its first reason survives. */
+        if(probed&&!bootstrap.ops&&ep5_boot_policy_addons(&ep5_core_boot_record))
+            (void)ep5_boot_policy_recheck(&ep5_core_boot_record,ep5_boot_status_entry(),
+                ep5_core_boot_record.reset);
+        if(!ep5_boot_policy_addons(&ep5_core_boot_record))return;
+    }
     if(!initialized) {
         const struct ep5_bootstrap_platform p={&api,
             (uint8_t *)(uintptr_t)(EP5_RUNTIME_BASE+0x40000000u),EP5_RUNTIME_LIMIT-EP5_RUNTIME_BASE,
