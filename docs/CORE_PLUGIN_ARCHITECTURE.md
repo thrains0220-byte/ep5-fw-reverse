@@ -62,7 +62,7 @@ v1 的 LUT 数据由平台拥有，须在整个模块注册期间保持有效且
 | 项 | 内容 |
 |---|---|
 | 启动状态机 | `STOCK <-> UPDATE_CHECK -> VALIDATE -> LOAD_ADDON -> HEALTH_CHECK -> RUN`（`firmware/core/boot_policy.c`）；任何失败记录 `EP5_REASON_*` 并回 `STOCK`，`RUN` 不可跳步到达 |
-| 更新入口旁路 | Stage1 由 `ep5_core_boot_notice(entry,reset,limit)` 取得入口；SD/USB 更新入口、看门狗复位、复位原因未知一律不读卡、不跑插件。**该 API 在交付镜像中无生产调用者（休眠），保护目前只在 fixture/模型中生效**，见 `EP5_BOOT_POLICY.md` 的开头说明 |
+| 更新入口旁路 | Stage1 的 `ep5_core_boot_probe()` 由 `_ep5_file_entry` 第一条指令调用，从 stock 上电因子（`0x60523a04`）与启动状态字（`0x8900`）导出入口/复位原因；非默认因子、看门狗复位、复位原因未知一律不读卡、不跑插件。**交付代码已接线，真机前提未证实**，见 `EP5_BOOT_POLICY.md` 第 3.1/6.1 节与第 8 节 |
 | 健康检查 | `startup.c:healthy()` 在发布前校验 slot 状态、arena 归属、对齐与 owner 归属；失败不发布并回原厂 |
 | 一次性测试载荷 | `TEST.E5P` 行每个挂载纪元执行一次，消耗后丢弃该行 → 下一轮跑正式载荷；文件不会被删除（无写/删原语） |
 | 异常熔断 | 连续 3 次异常尝试后本会话内不再加载插件；成功 `RUN` 清零；计数不跨上电持久化 |
