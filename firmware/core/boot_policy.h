@@ -19,8 +19,12 @@ enum ep5_boot_state {
     EP5_HEALTH_CHECK, EP5_RUN
 };
 /* How this boot was entered. The platform supplies it; nothing here guesses it
- * from a filename, a version string or a prefix signature. */
-enum ep5_boot_entry { EP5_ENTRY_NORMAL, EP5_ENTRY_SD_UPDATE, EP5_ENTRY_USB_UPDATE };
+ * from a filename, a version string or a prefix signature. EP5_ENTRY_UNPROVEN is
+ * a power-on source the platform can recognise but not name, and it holds STOCK
+ * exactly like the two update entries. */
+enum ep5_boot_entry {
+    EP5_ENTRY_NORMAL, EP5_ENTRY_SD_UPDATE, EP5_ENTRY_USB_UPDATE, EP5_ENTRY_UNPROVEN
+};
 /* Why the CPU started. Anything but a proven cold start holds STOCK, because a
  * watchdog reset is not proven safe for add-on code. */
 enum ep5_boot_reset { EP5_RESET_COLD, EP5_RESET_WATCHDOG, EP5_RESET_UNKNOWN };
@@ -28,7 +32,8 @@ enum ep5_boot_reason {
     EP5_REASON_NONE, EP5_REASON_UPDATE_ENTRY, EP5_REASON_WATCHDOG_HOLD,
     EP5_REASON_RESET_UNKNOWN, EP5_REASON_ABORT_LIMIT, EP5_REASON_CORE, EP5_REASON_IO,
     EP5_REASON_MANIFEST, EP5_REASON_ASSET, EP5_REASON_SPACE, EP5_REASON_CONFIG,
-    EP5_REASON_MODULE, EP5_REASON_UNSUPPORTED, EP5_REASON_HEALTH, EP5_REASON_ILLEGAL_STEP
+    EP5_REASON_MODULE, EP5_REASON_UNSUPPORTED, EP5_REASON_HEALTH, EP5_REASON_ILLEGAL_STEP,
+    EP5_REASON_ENTRY_UNPROVEN
 };
 #define EP5_BOOT_ABORT_LIMIT_DEFAULT 3u
 /* One-shot test payload: a LIST.TXT row with this module basename executes at
@@ -55,6 +60,10 @@ int ep5_boot_policy_step(struct ep5_boot_policy *, uint32_t state);
 int ep5_boot_policy_advance(struct ep5_boot_policy *, uint32_t state);
 /* Fallback: record the reason, increment the streak and land in STOCK. */
 void ep5_boot_policy_fail(struct ep5_boot_policy *, uint32_t reason);
+/* Late entry evidence: while the loader is still armed, hold STOCK when the
+ * platform can no longer vouch for a normal entry. It never re-arms, never
+ * touches the streak and never rewrites a record that is already held. */
+int ep5_boot_policy_recheck(struct ep5_boot_policy *, uint32_t entry, uint32_t reset);
 /* A completed RUN proves this session healthy and clears the streak. */
 void ep5_boot_policy_healthy(struct ep5_boot_policy *);
 int ep5_boot_policy_addons(const struct ep5_boot_policy *);

@@ -47,9 +47,12 @@ int ep5_boot_policy_begin(struct ep5_boot_policy *policy, uint32_t entry, uint32
     policy->addons = 1;
     policy->steps = 1;
     /* The official SD and USB update entries never run add-on code and never
-     * read the candidate card. */
-    if (entry == EP5_ENTRY_SD_UPDATE || entry == EP5_ENTRY_USB_UPDATE) {
-        stock(policy, EP5_REASON_UPDATE_ENTRY);
+     * read the candidate card. Every other entry but a normal one holds STOCK
+     * for the same reason: a power-on source we cannot name is not evidence of
+     * a normal boot. */
+    if (entry != EP5_ENTRY_NORMAL) {
+        stock(policy, entry == EP5_ENTRY_UNPROVEN ? EP5_REASON_ENTRY_UNPROVEN
+                                                  : EP5_REASON_UPDATE_ENTRY);
         return 0;
     }
     /* A watchdog reset is unproven: hold stock instead of re-running add-ons. */
@@ -100,6 +103,20 @@ void ep5_boot_policy_fail(struct ep5_boot_policy *policy, uint32_t reason)
     stock(policy, reason);
 }
 
+int ep5_boot_policy_recheck(struct ep5_boot_policy *policy, uint32_t entry, uint32_t reset)
+{
+    /* Only tighten: a record that already holds STOCK keeps its first reason, and
+     * a caller that has lost its normal entry cannot re-arm inside this boot. */
+    if (!policy || !policy->addons) return 0;
+    policy->reset = reset;
+    if (entry != EP5_ENTRY_NORMAL) {
+        policy->entry = entry;
+        stock(policy, EP5_REASON_ENTRY_UNPROVEN);
+        return 0;
+    }
+    return 1;
+}
+
 int ep5_boot_policy_advance(struct ep5_boot_policy *policy, uint32_t state)
 {
     if (!policy || !policy->addons || policy->state == EP5_STOCK) return 0;
@@ -127,7 +144,8 @@ int ep5_boot_policy_rearm(struct ep5_boot_policy *policy)
     /* The entry and reset cause are properties of this boot, so a hold caused by
      * either one can never be re-armed inside the same boot. */
     if (policy->entry != EP5_ENTRY_NORMAL) {
-        policy->reason = EP5_REASON_UPDATE_ENTRY;
+        policy->reason = policy->entry == EP5_ENTRY_UNPROVEN ? EP5_REASON_ENTRY_UNPROVEN
+                                                            : EP5_REASON_UPDATE_ENTRY;
         return 0;
     }
     if (policy->reset != EP5_RESET_COLD) {
