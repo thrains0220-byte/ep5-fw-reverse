@@ -167,13 +167,14 @@ void ep5_probe(void)
         /* Production path: nothing supplies the entry or the reset cause. The
          * fixture only presets the two stock words and then calls the shipped
          * probe, so the argument mapping is the shipped one. */
-        static const uint32_t factors[8] = {EP5_STOCK_POWERON_FACTOR_NORMAL,
+        static const uint32_t factors[10] = {EP5_STOCK_POWERON_FACTOR_NORMAL,
             0x01000002u, 0x00001506u, EP5_STOCK_POWERON_FACTOR_NORMAL,
             EP5_STOCK_POWERON_FACTOR_NORMAL, EP5_STOCK_POWERON_FACTOR_NORMAL,
+            EP5_STOCK_POWERON_FACTOR_NORMAL, EP5_STOCK_POWERON_FACTOR_NORMAL,
             EP5_STOCK_POWERON_FACTOR_NORMAL, EP5_STOCK_POWERON_FACTOR_NORMAL};
-        static const uint16_t words[8] = {0u, 0u, 0u,
+        static const uint16_t words[10] = {0u, 0u, 0u,
             EP5_STOCK_RESET_STATUS_WATCHDOG, EP5_STOCK_RESET_STATUS_NMI,
-            EP5_STOCK_RESET_STATUS_FATAL, 0x8000u, 0u};
+            EP5_STOCK_RESET_STATUS_FATAL, 0x8000u, 0u, 0u, 0u};
         unsigned slot = scenario - 8;
         *(volatile uint16_t *)(uintptr_t)EP5_STOCK_RESET_STATUS_ADDRESS = words[slot];
         *(volatile uint32_t *)(uintptr_t)EP5_STOCK_POWERON_FACTOR_ADDRESS = factors[slot];
@@ -181,6 +182,16 @@ void ep5_probe(void)
         if (scenario == 15) {
             /* A power source published only after the first notice still holds. */
             *(volatile uint32_t *)(uintptr_t)EP5_STOCK_POWERON_FACTOR_ADDRESS = 0x01000002u;
+        }
+        if (scenario >= 16) {
+            /* Negative control for the only-tighten contract: after an armed cold
+             * notice, a later abnormal reset cause must add a hold and must never
+             * be relaxed back to a cold start. */
+            uint32_t later = scenario == 16 ? EP5_RESET_WATCHDOG : EP5_RESET_UNKNOWN;
+            RESULT[13] = (uint32_t)ep5_boot_policy_recheck(&ep5_core_boot_record,
+                                                           EP5_ENTRY_NORMAL, later);
+            RESULT[14] = ep5_core_boot_record.reset;
+            RESULT[15] = ep5_core_boot_record.reason;
         }
         for (unsigned i = 0; i < (scenario == 8 ? 10u : 300u); ++i) ep5_core_file_tick();
         RESULT[8] = opens;

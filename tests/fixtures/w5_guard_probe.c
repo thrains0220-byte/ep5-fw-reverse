@@ -98,7 +98,7 @@ int main(int argc, char **argv)
     if (argc != 3) return 2;
     code_bytes = read_file(argv[1], core, sizeof core);
     scenario = (unsigned)strtoul(argv[2], NULL, 0);
-    if (!code_bytes || scenario > 15) return 2;
+    if (!code_bytes || scenario > 17) return 2;
     memset(low, 0, sizeof low);
     memset(control, 0, sizeof control);
     control[0] = (uint8_t)scenario;

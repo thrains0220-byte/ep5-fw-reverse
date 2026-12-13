@@ -83,6 +83,32 @@ int main(int argc, char **argv)
         assert(!ep5_boot_policy_recheck(&policy, EP5_ENTRY_NORMAL, EP5_RESET_WATCHDOG));
         assert(policy.reason == EP5_REASON_WATCHDOG_HOLD && policy.reset == EP5_RESET_WATCHDOG);
         assert(policy.abnormal == 0);
+    } else if (!strcmp(test, "recheck_reset_holds")) {
+        /* A later reset cause can only add a hold, never replace one with COLD. */
+        assert(ep5_boot_policy_begin(&policy, EP5_ENTRY_NORMAL, EP5_RESET_COLD, 0) == 1);
+        assert(ep5_boot_policy_recheck(&policy, EP5_ENTRY_NORMAL, EP5_RESET_WATCHDOG) == 0);
+        assert(policy.state == EP5_STOCK && policy.addons == 0);
+        assert(policy.reset == EP5_RESET_WATCHDOG && policy.reason == EP5_REASON_WATCHDOG_HOLD);
+        assert(policy.entry == EP5_ENTRY_NORMAL && policy.abnormal == 0);
+        assert(ep5_boot_policy_begin(&policy, EP5_ENTRY_NORMAL, EP5_RESET_COLD, 0) == 1);
+        assert(ep5_boot_policy_recheck(&policy, EP5_ENTRY_NORMAL, EP5_RESET_UNKNOWN) == 0);
+        assert(policy.reset == EP5_RESET_UNKNOWN && policy.reason == EP5_REASON_RESET_UNKNOWN);
+        assert(!ep5_boot_policy_addons(&policy));
+        /* A caller that still reports COLD does not restart the boot. */
+        assert(ep5_boot_policy_recheck(&policy, EP5_ENTRY_NORMAL, EP5_RESET_COLD) == 0);
+        assert(policy.reset == EP5_RESET_UNKNOWN && policy.reason == EP5_REASON_RESET_UNKNOWN);
+    } else if (!strcmp(test, "recheck_never_relaxes")) {
+        /* An armed record that somehow carries an abnormal cause stays held even
+         * if a later recheck reports COLD: never relax, always keep STOCK. */
+        assert(ep5_boot_policy_begin(&policy, EP5_ENTRY_NORMAL, EP5_RESET_COLD, 0) == 1);
+        policy.reset = EP5_RESET_WATCHDOG;
+        assert(ep5_boot_policy_recheck(&policy, EP5_ENTRY_NORMAL, EP5_RESET_COLD) == 0);
+        assert(policy.state == EP5_STOCK && policy.addons == 0);
+        assert(policy.reset == EP5_RESET_WATCHDOG && policy.reason == EP5_REASON_WATCHDOG_HOLD);
+        assert(ep5_boot_policy_begin(&policy, EP5_ENTRY_NORMAL, EP5_RESET_COLD, 0) == 1);
+        policy.reset = EP5_RESET_UNKNOWN;
+        assert(ep5_boot_policy_recheck(&policy, EP5_ENTRY_NORMAL, EP5_RESET_COLD) == 0);
+        assert(policy.reason == EP5_REASON_RESET_UNKNOWN && !policy.addons);
     } else if (!strcmp(test, "recheck_passes")) {
         assert(ep5_boot_policy_begin(&policy, EP5_ENTRY_NORMAL, EP5_RESET_COLD, 0) == 1);
         assert(ep5_boot_policy_recheck(&policy, EP5_ENTRY_NORMAL, EP5_RESET_COLD) == 1);

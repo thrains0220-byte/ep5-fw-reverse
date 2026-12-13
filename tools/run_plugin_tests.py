@@ -255,7 +255,7 @@ def steps_for(tier, work):
                 dict(name="film-plugin-host",
                      argv=[python, "-X", "utf8", "-m", "unittest",
                            "tests.test_film_plugin", "-v"]),
-                dict(name="w5-boot-guard-target-16",
+                dict(name="w5-boot-guard-target-18",
                      argv=[python, "-X", "utf8", "tools/verify_w5_guard.py",
                            "--out", str(work / "w5-guard")],
                      out_dir=work / "w5-guard")]

@@ -105,13 +105,27 @@ void ep5_boot_policy_fail(struct ep5_boot_policy *policy, uint32_t reason)
 
 int ep5_boot_policy_recheck(struct ep5_boot_policy *policy, uint32_t entry, uint32_t reset)
 {
-    /* Only tighten: a record that already holds STOCK keeps its first reason, and
-     * a caller that has lost its normal entry cannot re-arm inside this boot. */
+    /* Only tighten. A record that already holds STOCK keeps its first reason, a
+     * caller that has lost its normal entry cannot re-arm inside this boot, and a
+     * later reset cause can only ever add a hold - it can never replace a recorded
+     * abnormal cause with a cold start. */
     if (!policy || !policy->addons) return 0;
-    policy->reset = reset;
     if (entry != EP5_ENTRY_NORMAL) {
         policy->entry = entry;
         stock(policy, EP5_REASON_ENTRY_UNPROVEN);
+        return 0;
+    }
+    if (policy->reset != EP5_RESET_COLD) {
+        /* A recorded abnormal cause is never relaxed, not even by a caller that now
+         * reports a cold start: the hold it already implies is kept. */
+        stock(policy, policy->reset == EP5_RESET_WATCHDOG ? EP5_REASON_WATCHDOG_HOLD
+                                                         : EP5_REASON_RESET_UNKNOWN);
+        return 0;
+    }
+    if (reset != EP5_RESET_COLD) {
+        policy->reset = reset;
+        stock(policy, reset == EP5_RESET_WATCHDOG ? EP5_REASON_WATCHDOG_HOLD
+                                                  : EP5_REASON_RESET_UNKNOWN);
         return 0;
     }
     return 1;

@@ -66,7 +66,7 @@ def verify(out):
     core = build_target(out)
     runner = build_probe(ROOT / "tests/fixtures/w5_guard_probe.c", out / "cpu")
     cases = []
-    for scenario in range(16):
+    for scenario in range(18):
         run = subprocess.run([str(runner), str(core), str(scenario)], capture_output=True,
                              text=True, timeout=120)
         if run.returncode:
@@ -138,11 +138,22 @@ def verify(out):
             require(words[2] == 3 and words[4] == 2, scenario,
                     "the probe did not hold STOCK with the unknown-reset reason")
             require(words[6] == 0, scenario, "add-ons stayed armed after an abnormal reset")
-        else:
-            # Scenario 15: the factor is published only after the first notice.
+        elif scenario == 15:
+            # The factor is published only after the first notice.
             require(words[8] == 0, scenario, f"late entry opened the card {words[8]} times")
             require(words[3] == 3 and words[2] == 15, scenario,
                     "a late unproven entry did not hold STOCK")
+        else:
+            # 16/17: only-tighten. An abnormal reset reported after an armed cold
+            # notice must hold STOCK and must never be relaxed back to COLD.
+            expected_reset, expected_reason = (1, 2) if scenario == 16 else (2, 3)
+            require(words[8] == 0, scenario, f"late abnormal reset opened the card {words[8]} times")
+            require(words[13] == 0, scenario, "recheck reported the record as still armed")
+            require(words[4] == expected_reset and words[2] == expected_reason, scenario,
+                    f"recheck recorded reset/reason {words[4]}/{words[2]}")
+            require(words[6] == 0, scenario, "add-ons stayed armed after a late abnormal reset")
+            require(words[14] == expected_reset and words[15] == expected_reason, scenario,
+                    "a later recheck rewrote the recorded cause")
         cases.append(dict(name=f"scenario-{scenario}", **case))
     report = dict(scope="Production Stage1 loader gate, boot policy and frame buffer guard executed "
                        "as MN103 target code with synthetic entry/reset/geometry inputs.",
