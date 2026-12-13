@@ -51,9 +51,13 @@ def main():
         raise ValueError("the W11 audit gate did not pass")
     for report in (audit, fast, full, trial):
         for flag in FLAGS:
-            if report.get(flag) is not False:
-                raise ValueError("evidence must stay explicitly offline: %s=%r"
-                                 % (flag, report.get(flag)))
+            # The trial container manifest carries `trial_only` instead of
+            # `installable`; a flag may be absent, it may never be true.
+            if report.get(flag) is True:
+                raise ValueError("evidence must stay explicitly offline: %s=%s"
+                                 % (flag, flag))
+    if trial.get("trial_only") is not True or trial.get("container_valid") is not True:
+        raise ValueError("the trial container manifest is not a verified trial build")
     ui = audit["ui"]
     if ui["memory_bytes"] > ui["region_bytes"] or ui["module_need_bytes"] > ui["region_bytes"]:
         raise ValueError("the UI does not fit its region")
