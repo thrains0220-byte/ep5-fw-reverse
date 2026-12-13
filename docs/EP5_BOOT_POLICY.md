@@ -147,8 +147,9 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 - 来源是 stock 自己的 16 位启动状态字 `0x8900`。stock 启动报告器 `0x7e152784` 在
   `0x7e15284a` / `0x7e15285f` / `0x7e152874` 三次 `mov (0x8900),d0` + `btst 1/2/4`，分别打印
   `0x7e1be05f [SYS WANA]EXT_NMI_INT!`、`0x7e1be077 [SYS WANA]WATCHDOG_TIMEROVER`、
-  `0x7e1be095 [SYS WANA]FATAL_SYSTEM_ERROR`。整幅 MAIN（15,728,576 B）里没有对 `0x8900` 的写入，
-  所以它只能由硬件/复位事件置位。
+  `0x7e1be095 [SYS WANA]FATAL_SYSTEM_ERROR`。在 `0x7e100000`–`0x7e300000` 的启动/服务代码区按指令边界
+  解码，只有这三条读指令、没有任何写指令（线性扫描出现的 `mov dN,(0x8900)` 命中都落在数据区，例如
+  `0x7e5335xx` 是 3 字节步进的数据表，窗口解码得到 `udf`/`break`）。因此记录位只能由硬件/复位事件置位。
 - 映射：`bit2(0x0004)` → `EP5_RESET_WATCHDOG`；`bit1(0x0002)`、`bit4(0x0010)` 或任何未命名位
   → `EP5_RESET_UNKNOWN`；全 0 → `EP5_RESET_COLD`。只有全 0 才产生冷启动，**没有用常量冒充冷启动**。
 - 安全边界（必须一起读）：状态字全 0 只意味着“没有记录到异常原因”，不等于“已证明干净上电”。

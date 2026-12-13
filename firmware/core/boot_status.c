@@ -42,10 +42,11 @@ uint32_t ep5_boot_status_entry(void)
 uint32_t ep5_boot_status_reset(void)
 {
     uint32_t word = ep5_boot_status_word();
-    /* The stock reporter has one string per bit and no clearing write anywhere in
-     * the image, so any recorded bit describes an abnormal reset. A watchdog is
-     * named as such; every other bit (and every bit this file does not name) is
-     * an unknown reset, which holds STOCK as well. */
+    /* The stock reporter has one string per bit and the boot/service code below
+     * 0x7e300000 never stores to 0x8900, so any recorded bit describes an abnormal
+     * reset instead of a value this firmware chose. A watchdog is named as such;
+     * every other bit (and every bit this file does not name) is an unknown reset,
+     * which holds STOCK as well. */
     if (word & EP5_STOCK_RESET_STATUS_WATCHDOG) return EP5_RESET_WATCHDOG;
     if (word & (EP5_STOCK_RESET_STATUS_NMI | EP5_STOCK_RESET_STATUS_FATAL)) return EP5_RESET_UNKNOWN;
     if (word) return EP5_RESET_UNKNOWN;

@@ -12,8 +12,9 @@
  *    (default 0x01000001) and then replaced by table[source] from the 10-entry
  *    table at 0x7e4233d0 when the hardware input is below 10;
  *  - the 16-bit boot status word at 0x8900, which the stock boot-status reporter
- *    at 0x7e152784 prints as [SYS WANA] warnings and which no instruction in the
- *    image ever writes.
+ *    at 0x7e152784 prints as [SYS WANA] warnings. Its only three instruction-boundary
+ *    reads are in that reporter and no store to it appears in the boot/service code
+ *    below 0x7e300000, so a recorded bit can only come from the SoC.
  *
  * Both reads are model-verified only: the camera-side ordering (is the factor
  * published before the first FILEFGND tick?) and the hardware meaning/clearing
