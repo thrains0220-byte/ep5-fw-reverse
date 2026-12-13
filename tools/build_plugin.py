@@ -127,6 +127,20 @@ def package_elf(data):
         target = alloc[s.info]
         for offset, info, addend in RELA.iter_unpack(content(s)):
             rtype, sym = info & 255, info >> 8
+            if rtype == 34:
+                # R_MN10300_ALIGN: gas alignment metadata (null symbol). It
+                # records a padding gap the linker would recompute under
+                # relaxation; packages are linked --no-relax, so the gap is
+                # already final. Validate it against the linked layout and
+                # reserve it against fixups; it never patches the payload.
+                if addend > 4 or not target.addr <= offset < target.addr + target.size:
+                    raise ValueError('alignment relocation outside its initialized section')
+                gap = -(target.addr + offset) % (1 << addend)
+                if offset + gap > target.addr + target.size:
+                    raise ValueError('alignment gap exceeds its initialized section')
+                if gap:
+                    occupied.append((offset, offset + gap))
+                continue
             if rtype not in widths:
                 raise ValueError(f'unsupported MN103 relocation type {rtype}')
             width = widths[rtype]
@@ -175,7 +189,7 @@ def package_elf(data):
     return package, report
 
 
-def build_plugin(source, out, extra_sources=()):
+def build_plugin(source, out, extra_sources=(), extra_cflags=()):
     # The cross-toolchain runs on Linux, including WSL on a Windows host.
     import fcntl
 
@@ -194,6 +208,7 @@ def build_plugin(source, out, extra_sources=()):
         tool('gcc', '-std=c99', '-Os', '-mno-am33', '-ffreestanding', '-fno-builtin',
              '-fno-pic', '-fno-common', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
              '-fno-tree-loop-distribute-patterns', '-Wall', '-Wextra', '-Werror', '-nostdlib',
+             *extra_cflags,
              '-I', ROOT / 'firmware', '-I', ROOT / 'firmware/core', *sources, '-T', script,
              '-Wl,--emit-relocs,--no-relax,--no-undefined', '-lgcc', '-o', elf)
         if tool('objdump', '-d', '-m', 'mn10300', elf) != tool('objdump', '-d', '-m', 'am33-2', elf):
