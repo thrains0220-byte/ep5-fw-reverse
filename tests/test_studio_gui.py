@@ -269,3 +269,86 @@ class StudioV2ExportTests(unittest.TestCase):
             finally:
                 studio.close(force=True)
                 studio._worker.join(timeout=3)
+
+
+def native_executable(plugin=False, payload_bytes=16):
+    """Minimal valid E5P1/CORE container used only to exercise the card writer."""
+    import struct
+    import zlib
+    payload = bytes(i & 0xff for i in range(payload_bytes))
+    h = ([0x31503545, 64, 1, 0x45108180, 89, payload_bytes, 4, payload_bytes, 0, 4, 0,
+          zlib.crc32(payload), 0, 0, 0, 0] if plugin else
+         [0x31433545, 64, 1, 0x45108180, 0x7e12a000, payload_bytes, payload_bytes + 4, 0,
+          zlib.crc32(payload), 0, 0, 0, 0, 0, 0, 0])
+    raw = struct.pack("<16I", *h)
+    h[-1] = zlib.crc32(raw[:60])
+    return struct.pack("<16I", *h) + payload
+
+
+class NativeCardDialogTests(unittest.TestCase):
+    def test_dialog_publishes_lut_and_grain_film_cards(self):
+        try:
+            root = Tk()
+        except TclError as exc:
+            if sys.platform != "win32" and "display" in str(exc):
+                self.skipTest("Tk display unavailable")
+            raise
+        root.withdraw()
+        self.addCleanup(gc.collect)
+        from ep5studio.app_v2 import NativeCardDialog
+        from ep5studio.native_card import inspect_card
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            studio = StudioV2(root, Library(path / "library"))
+            try:
+                limit = time.monotonic() + 12
+                while time.monotonic() < limit and not studio.looks:
+                    root.update()
+                    time.sleep(.015)
+                self.assertTrue(studio.looks)
+                studio.current_id = next(iter(studio.looks))
+                core, lut = path / "CORE.BIN", path / "LUT.E5P"
+                core.write_bytes(native_executable())
+                lut.write_bytes(native_executable(plugin=True))
+
+                with patch("ep5studio.app_v2.messagebox.showinfo"), \
+                     patch("ep5studio.app_v2.messagebox.showerror") as error:
+                    look = NativeCardDialog(studio, "look")
+                    with self.assertRaises(ValueError):
+                        look.requirements()
+                    look.vars["core"].set(str(core))
+                    look.vars["lut"].set(str(lut))
+                    look.vars["mono"].set("")
+                    look.out.set(str(path / "卡包-lut"))
+                    look.side.set(33)
+                    report = look.publish(look.requirements())
+                    look.window.destroy()
+                    error.assert_not_called()
+                self.assertEqual((path / "卡包-lut/EP5MODS/LIST.TXT").read_bytes(),
+                                 b"LUT.E5P L0000001.LUT\r\n")
+                self.assertEqual(len((path / "卡包-lut/EP5MODS/L0000001.LUT").read_bytes()), 24 + 33**3*6)
+                self.assertEqual(report["plugin_arena_bytes"], 3072)
+                self.assertFalse(report["camera_ready"])
+                self.assertEqual(inspect_card(path / "卡包-lut")["assets"]["L0000001.LUT"]["side"], 33)
+
+                with patch("ep5studio.app_v2.messagebox.showinfo"), \
+                     patch("ep5studio.app_v2.messagebox.showerror") as error:
+                    film = NativeCardDialog(studio, "film")
+                    film.vars["core"].set(str(core))
+                    film.vars["film"].set(str(lut))
+                    film.vars["film_manifest"].set("")
+                    film.vars["mono"].set("")
+                    film.grain.set(25)
+                    film.out.set(str(path / "卡包-film"))
+                    report = film.publish(film.requirements())
+                    film.window.destroy()
+                    error.assert_not_called()
+                self.assertEqual((path / "卡包-film/EP5MODS/LIST.TXT").read_bytes(),
+                                 b"GRAIN.E5P FILM0001.CFG\r\n")
+                cards = [w for w in descendants(root) if isinstance(w, ttk.Button)
+                         and "EP5MODS" in w.cget("text")]
+                self.assertEqual(len(cards), 2)
+                self.assertEqual(report["film"]["config"]["scratch_bytes"], 0)
+            finally:
+                studio.close(force=True)
+                studio._worker.join(timeout=3)

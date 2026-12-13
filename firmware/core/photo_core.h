@@ -26,6 +26,9 @@ extern const struct ep5_core_api ep5_core_api;
  * once, only with the native producer/queues drained and all modules stopped.
  * owner IDs must monotonically increase for this core session; never reuse. */
 void ep5_photo_core_init(struct ep5_photo_core *);
+int ep5_image_contract_valid(const struct ep5_image *);
+int ep5_photo_frame_valid(const struct ep5_image *, unsigned encoding,
+                          uint32_t width, uint32_t height);
 int ep5_core_plugin_env(struct ep5_plugin_env *, struct ep5_photo_core *, uint32_t owner);
 uint32_t ep5_core_photo_begin(struct ep5_photo_core *, uint32_t width, uint32_t height);
 int ep5_core_photo_ready(struct ep5_photo_core *, uint32_t token, const struct ep5_frame_backend *);

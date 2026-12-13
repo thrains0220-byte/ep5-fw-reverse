@@ -138,6 +138,20 @@ _ep5_caller_entry:
 
     .global _ep5_file_entry
 _ep5_file_entry:
+    /* Production boot notice: the first effective operation of the only hook
+     * through which Stage1 can reach the card. It runs before the stock file
+     * receive, before any EP5 file operation, patch execution or plug-in load,
+     * and it is idempotent.
+     *
+     * It is wrapped in the same save_all/restore_all pair as every other hook in
+     * this file because stock callers may rely on mdr surviving the call: MN103
+     * GCC does not preserve mdr around mul/div, so a future addition to the probe
+     * chain could otherwise corrupt the stock file path silently. The 64-byte
+     * frame is paid on each FILEFGND message; the probe itself returns after two
+     * instructions once it has noticed this boot. */
+    save_all
+    call _ep5_core_boot_probe,[],0
+    restore_all
     call _ep5_native_file_receive,[a2],8
     cmp 0,d0
     beq .Lfile_message

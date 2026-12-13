@@ -22,6 +22,17 @@ build\lut-studio-packenv\Scripts\pyinstaller.exe --distpath build/lut-studio-dis
 
 选择组别后，可以加入本组首个空槽，也可从列表选择要替换的 ART 槽位。点「另存卡包…」保存新的 ZIP。新包会继续留在编辑窗口，方便接着加入下一款。卡包的机内运行待真机验收。
 
+## 生成原生基座卡包（EP5MODS）
+
+右侧槽位面板底部有两个入口：
+
+- **💾 EP5MODS 卡包（LUT 直出）…**：选已构建的 `CORE.BIN`、`LUT.E5P`、可选 `MONO.E5P`，并选 17³ 或 33³ 格点。色表由当前选中风格的原始 `.cube` 现场重编译（库中保存的 17³ 表只在 17³ 时直接复用），写入 `EP5MODS/LIST.TXT`（CRLF）、`LUT.E5P`、`L0000001.LUT`、`CORE.BIN`。
+- **💾 EP5MODS 卡包（grain Film）…**：选 `CORE.BIN` 与 `plugins/film/build_variant.py` 产出的 grain-only `FILM_GRAIN.ep5p`（可附 `FILM_GRAIN.json`），设定颗粒强度。写入 `GRAIN.E5P` + `FILM0001.CFG`（`EP5CFG01`），空间 FX 全关、`scratch_bytes=0`；full 空间 FX 包（4,148 B）会被拒绝。
+
+两个入口都不在 GUI 里交叉编译：MN103 二进制要用文档里的 WSL 命令先生成。发布前会校验 E5P1/核心布局、arena（资产插件 3,072 B、无资产 1,024 B、总 4,096 B）、清单语法与 SHA-256 读回；失败不留下任何目录。卡包仍标 `installable=false`、`camera_ready=false`，部署与恢复见[部署文档](EP5_DEPLOYMENT.md)。
+
+超过 17³ 的源表在预览里会按所选格点重采样，33³ 预览镜像 `firmware/lut.c` 的四面体采样（宿主 C golden 哈希已纳入测试）。
+
 ## 界面布局
 
 - **左侧**：胶片库，按分类标签（彩色负片/反转片/黑白/电影/自定义）
@@ -97,8 +108,9 @@ build\lut-studio-packenv\Scripts\pyinstaller.exe --distpath build/lut-studio-dis
 
 ## 技术机制
 
-- 纯数据补丁（ROM 色度表 + 效果指针清零 + 菜单改名）
-- 无新增可执行代码，与已真机验证的 RC2 同风险等级
+- 纯数据补丁（ROM 色度表 + 菜单改名）
+- **原厂效果指针必须保持非零**：早前把 13 个效果指针清零的候选在真机上造成 ART 预览黑屏、快门无反应、关机卡住，见[事故记录](NEUTRALIZATION_FAILURE.md)与[全幅七片说明](FULL_7_FILM.md)。RC2 与后续安全版都保留原厂针孔效果
+- 无新增可执行代码；与已真机验证的 RC2 同一机制，但只有对应该版本的真机记录才能主张 `camera-verified`
 - 录像/共享模式全部重路由到原厂恒等表（模式 72 锚点）
 - RAW (ORF) 完全不受影响
 - 全幅 4608×3456，一次 JPEG 压缩
@@ -112,8 +124,12 @@ build\lut-studio-packenv\Scripts\pyinstaller.exe --distpath build/lut-studio-dis
 
 ## 文件索引
 
-- `ep5studio/app_v2.py` — UI 主程序
+- `ep5studio/app_v2.py` — UI 主程序（含 `EP5MODS` 卡包对话框）
+- `ep5studio/native_card.py` — 卡包写入/校验（CRLF 清单、arena、`EP5LUT01`/`EP5CFG01`、原子发布）
+- `ep5studio/preview.py` — 17³/33³ 预览（33³ 镜像固件四面体采样）
 - `ep5studio/firmware.py` — 固件构建接口
+- `tools/build_native_card.py` — 命令行卡包生成（LUT 17³/33³、grain-only Film）
+- `tools/verify_native_card.py` — 卡包校验（`--card` 静态 / `--build` MN103 模型）
 - `tools/build_custom_full.py` — 自定义 7 槽构建器
 - `tools/build_full_film.py` — 默认 7 槽构建器
 - `tools/cube_to_hq.py` — .cube → 9 节点曲线拟合

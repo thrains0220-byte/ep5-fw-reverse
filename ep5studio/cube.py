@@ -125,6 +125,10 @@ def compile_rgb17(cube: Cube) -> bytes:
     return compile_rgb_grid(cube, 17)
 
 
+def compile_rgb33(cube: Cube) -> bytes:
+    return compile_rgb_grid(cube, 33)
+
+
 def compile_rgb_grid(cube: Cube, side: int) -> bytes:
     if not isinstance(cube, Cube):
         raise TypeError("expected Cube")

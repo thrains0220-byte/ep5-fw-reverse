@@ -47,3 +47,23 @@ wsl --exec python3 -m unittest tests.test_native_film_writer -v
 1. **先确定整帧从哪来、交给谁。** 保存同一曝光、同一显影状态的编码前全幅像素与原厂主 JPEG。核对边缘和中心的像素排列、色调及色度位置，明确生产任务何时写完、编码任务何时接管、取消及连续拍摄时何时释放。现有 ART 线索只覆盖部分分支，普通拍摄另行验证。
 2. **再用固定表证明真机逐像素直出。** 分别用恒等表和非线性跨通道表，在纯 JPEG、RAW+JPEG 下保存全尺寸文件。用同源中性结果、套表一次及套表两次的离线结果检验去重，保留原始 JPEG、ORF 和处理耗时。
 3. **随后接入换表及取景。** 用两张可区分的卡上 LUT 验证菜单选择、照片风格匹配、换卡、损坏文件和关闭效果。取景与拍后回看另存证据。每次更新检查 Luminol 的 `main` 相对固定版本的改动，并为本表对应行补上 E-P5 的原文件、版本与测量结果。
+
+## W1–W4 插件对标落地（2026-12-13）
+
+W1–W4 已把“基座＋插件”从单体实验推进到可独立审查的插件生态雏形。核心、LUT/MONO/Film 插件、Studio 桥接、卡包与证据工具都在同一分支上跑通模型验证；**真机矩阵仍未执行**，因此本文所有数字都是模型证据。
+
+| 工作包 | 交付 | 关键证据 |
+|---|---|---|
+| W1 基座 | `EP5CFG01` 类型化配置、平台 scratch、能力位/错误码、packed 4:2:2 帧合同、LUT+Film 互斥 | `tests/test_plugin_contract.py`、`test_plugin_config.py`、`test_photo_core_contract.py`、`test_core_startup.py` |
+| W2 LUT | 独立重烘焙/插值工具、17³ 三线性 + 33³ 四面体、能力协商 | `tests/test_lut_rebake.py`、`tools/rebake_lut.py`、`tools/verify_plugin_core.py` 64+25 案例 |
+| W3 Film | grain-only 独立 E5P1（1,836 B）+ 空间 FX future 对照（4,148 B，non-deployable） | 6 个 MN103 双基址加载/处理/停止/重载案例；`plugins/film/verify_target.py` |
+| W4 Studio/卡包 | `EP5MODS` 桥接（`ep5studio/native_card.py`、`tools/build_native_card.py`）、33³ 预览、CRLF 清单、原子发布、`verify_native_card.py` 独立校验 | `tests/test_native_card_bridge.py`、`docs/EP5_DEPLOYMENT.md` |
+
+要点：
+
+- arena 仍是 4,096 B（资产插件 3,072 B、无资产插件 1,024 B、32 B 对齐）。默认部署的 Film 只用 grain-only 变体，**不打包 full 空间 FX**。
+- 冻结启动语法限制模块名 5–12 字符，所以 Film 的卡上文件名是 `GRAIN.E5P`（构建产物仍叫 `FILM_GRAIN.ep5p`）。
+- 卡包结构、切换与恢复见[部署文档](EP5_DEPLOYMENT.md)；证据写法见[验证模板](verification/README.md)。
+- 统一回归入口：`python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json`（宿主）、`python -X utf8 tools/run_plugin_tests.py --tier gui --out build/evidence/gui.json`（Tk 卡包对话框，无显示记 `blocked`）与 `wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json`（C/MN103 模型）。缺工具链时记录 `blocked`，不伪装成 skip；LUT 插件 C 契约与 plugin ABI 用例属于 tier 1。
+
+仍未闭合、不得跨越的差距：真实 ISP 打包/范围/色度位置、缓存与 DMA 可见性、全幅墙钟与连拍间隔、栈高水位、正常退出与官方恢复。全部报告保持 `installable=false`、`camera_ready=false`、`physical_camera_test=false`。

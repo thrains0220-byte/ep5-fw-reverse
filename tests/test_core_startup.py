@@ -29,6 +29,7 @@ class CoreStartupTests(unittest.TestCase):
                                    "-ffreestanding", "-fno-builtin", "-fno-pie", "-no-pie",
                                    "-fno-toplevel-reorder", "-Ifirmware/core",
                                    "tests/fixtures/core_startup_host.c", "firmware/core/startup.c",
+                                   "firmware/core/boot_policy.c",
                                    "firmware/core/module_manager.c", "firmware/core/photo_core.c",
                                    "firmware/core/runtime.c", "firmware/film.c", "firmware/lut.c",
                                    "-o", exe], cwd=ROOT, capture_output=True, timeout=90)
@@ -63,3 +64,18 @@ class CoreStartupTests(unittest.TestCase):
 
     def test_duplicate_or_invalid_manifest_basename(self):
         self.run_cases("manifest")
+
+    def test_typed_config_scratch_and_asset_mutual_exclusion(self):
+        self.run_cases("film", "mono_film", "lut_film")
+
+    def test_bad_config_scratch_allocation_and_overlap_fail_closed(self):
+        self.run_cases("cfg_bad", "cfg_version", "cfg_scratch", "cfg_overlap")
+
+    def test_film_stop_failure_retains_scratch_until_retry(self):
+        self.run_cases("film_stop")
+
+    def test_health_check_failure_never_publishes(self):
+        self.run_cases("health_empty", "health_orphan")
+
+    def test_one_shot_test_payload_runs_once_then_falls_back(self):
+        self.run_cases("one_shot_test", "one_shot_bad", "test_requires_policy")

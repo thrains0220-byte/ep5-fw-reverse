@@ -8,6 +8,7 @@ import zlib
 
 from ep5studio.wire import pack_lut,unpack_lut
 from tools.prepare_native_core_card import prepare,validate_core,validate_plugin
+from tools.verify_native_core import card_inputs
 
 
 def executable(plugin=False):
@@ -74,3 +75,47 @@ class NativeCoreCardTests(unittest.TestCase):
         out=self.root/'existing';out.mkdir();(out/'keep').write_bytes(b'unchanged')
         with self.assertRaises(FileExistsError):prepare(self.core,self.lut,self.mono,out)
         self.assertEqual((out/'keep').read_bytes(),b'unchanged')
+
+    def test_off_and_mono_cards_only_carry_the_listed_files(self):
+        prepare(self.core,self.lut,self.mono,self.root/'off',mode='off')
+        self.assertEqual(sorted(p.name for p in (self.root/'off/EP5MODS').iterdir()),
+                         ['CORE.BIN','LIST.TXT'])
+        report=prepare(self.core,self.lut,self.mono,self.root/'mono',mode='mono')
+        self.assertEqual(sorted(p.name for p in (self.root/'mono/EP5MODS').iterdir()),
+                         ['CORE.BIN','LIST.TXT','MONO.E5P'])
+        self.assertEqual(report['plugin_arena_bytes'],1024)
+        self.assertEqual(sorted(report['files']),['CORE.BIN','LIST.TXT','MONO.E5P'])
+
+    def test_crlf_manifest_chinese_directory_and_sha256_readback(self):
+        out=self.root/'中文 卡包 目录'
+        report=prepare(self.core,self.lut,self.mono,out,mode='lut-mono')
+        self.assertEqual((out/'EP5MODS/LIST.TXT').read_bytes(),
+                         b'LUT.E5P L0000001.LUT\r\nMONO.E5P\r\n')
+        self.assertEqual(report['plugin_arena_bytes'],4096)
+        self.assertFalse(report['camera_ready'])
+        lines=(out/'SHA256SUMS').read_text(encoding='ascii').splitlines()
+        self.assertEqual(len(lines),len(report['files']))
+        for line in lines:
+            digest,name=line.split('  ')
+            self.assertEqual(hashlib.sha256((out/name).read_bytes()).hexdigest(),digest)
+        from ep5studio.native_card import inspect_card
+        inspected=inspect_card(out)
+        self.assertEqual(inspected['plugin_arena_bytes'],4096)
+        self.assertEqual([row['module'] for row in inspected['entries']],['LUT.E5P','MONO.E5P'])
+        self.assertEqual(inspected['modes'],['lut-mono'])
+
+    def test_lut_only_card_uses_the_verified_mono_as_a_runner_input(self):
+        """The full-frame card omits MONO.E5P but the mono plugin is still verified."""
+        asset=self.root/'L0000001.LUT';asset.write_bytes(pack_lut(1,bytes(17**3*6)))
+        built={'CORE.BIN':self.core,'LUT.E5P':self.lut,'MONO.E5P':self.mono,'L0000001.LUT':asset}
+        full=prepare(self.core,self.lut,self.mono,self.root/'card-lut',mode='lut',asset=asset)
+        self.assertEqual(full['mode'],'lut')
+        self.assertNotIn('MONO.E5P',full['files'])
+        self.assertFalse((self.root/'card-lut/EP5MODS/MONO.E5P').exists())
+        self.assertEqual(card_inputs(self.root/'card-lut',full['files'],built),self.mono)
+        combined=prepare(self.core,self.lut,self.mono,self.root/'card-lut-mono',mode='lut-mono',asset=asset)
+        self.assertEqual(card_inputs(self.root/'card-lut-mono',combined['files'],built),
+                         self.root/'card-lut-mono/EP5MODS/MONO.E5P')
+        (self.root/'card-lut/EP5MODS/LUT.E5P').write_bytes(b'changed')
+        with self.assertRaises(ValueError):card_inputs(self.root/'card-lut',full['files'],built)
+        with self.assertRaises(ValueError):card_inputs(self.root/'card-lut',{'EXTRA.E5P':''},built)

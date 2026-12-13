@@ -1,0 +1,18 @@
+* text=auto
+
+# Card manifests: firmware/core/startup.c only accepts CRLF-terminated lines.
+LIST.TXT text eol=crlf
+
+# Card binaries must never be converted, merged or diffed as text.
+*.BIN binary
+*.E5P binary
+*.e5p binary
+*.ep5p binary
+*.CFG binary
+*.LUT binary
+
+# Evidence, documentation and CI stay LF so hashes and diffs are stable.
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.py text eol=lf

@@ -10,10 +10,10 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.film_update import build_update,_check_helper
 from tools.inspect_ep5 import CPU_BASE,STOCK_SHA256,check_stock
+from tools import stock_identity
 
 CARD_FILE='DCOLYMP/E1089999.BIN'
-ADDRESSES={0x7e3ed8d1,0x7e3ed835,0x7e3ed850,0x7e3f2476,
-           0x7e40b4e1,0x7e3f242f,0x7e28dd37,0x7e28de51}
+ADDRESSES={address for address,_,_ in stock_identity.PATCH_SITES}
 
 
 def archive(path,files):
@@ -47,6 +47,9 @@ def build(stock_path,build_path,out,source_archive=None):
     from external.oly_fw_analysis.tools import oly_container
     blocks=oly_container.parse(stock)
     main=bytes(blocks[0].payload)
+    # Same exact-identity gate as the core build: whole-image SHA-256, profile and
+    # every patch point, checked on the decoded MAIN before any overlay is used.
+    stock_identity.verify(main)
     overlay=(build_path/'stage1/MAIN.overlay.bin').read_bytes()
     stage1=(build_path/'stage1/stage1.bin').read_bytes();profile=fast['stage1']
     if (hashlib.sha256(main).hexdigest()!=profile['main_sha256'] or

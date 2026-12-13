@@ -4,7 +4,10 @@
  * No file operations occur in the capture/JPEG callbacks. */
 #include "native_api.h"
 #include "startup.h"
+#include "plugin_config.h"
 #include "ep5_rec.h"
+#include "boot_policy.h"
+#include "dma_guard.h"
 #include "../../plugins/lut/lut_plugin.h"
 
 static const struct ep5_boot_api *boot;
@@ -12,6 +15,8 @@ static struct {
     struct ep5_startup startup;
     struct ep5_rec_bridge rec;
     struct ep5_photo_core *published,*reader;
+    struct ep5_boot_policy policy;
+    struct ep5_buf_guard guard;
     uint32_t medium,arena_used,retry;
     uintptr_t frame;
     uint32_t geometry;
@@ -22,14 +27,43 @@ static struct {
         uint32_t previous,live;
         struct ep5_lut_plugin_config lut;
         struct {uint32_t bytes,amount;} simple;
+        struct ep5_plugin_runtime_config film;
+        uint8_t film_payload[EP5_CFG01_FILM_PAYLOAD_BYTES];
     } slots[EP5_STARTUP_LIMIT];
 } state;
+
+/* Base-owned cache maintenance. The frozen boot API exposes one stock refresh
+ * sequence and no separate invalidate, so every request maps to it and the
+ * ordering (fence, invalidate, fence / clean, fence) is what the model proves. */
+static void cache_refresh(void *context,uintptr_t address,size_t bytes)
+{(void)context;(void)address;(void)bytes;boot->data_sync();}
+static void cache_barrier(void *context)
+{(void)context;boot->data_sync();}
+static const struct ep5_cache_ops cache_ops={cache_refresh,cache_refresh,cache_barrier};
 
 static uint16_t half(const uint8_t *p){return (uint16_t)((unsigned)p[0]|(unsigned)p[1]<<8);}
 static uint32_t word(const uint8_t *p)
 {return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
 static void put(uint8_t *p,uint32_t value)
 {for(unsigned i=0;i<4;++i)p[i]=(uint8_t)(value>>(8*i));}
+static int asset_is_config(const char *name)
+{
+    unsigned n=0;while(name[n])++n;
+    return n>=4 && name[n-4]=='.' && name[n-3]=='C' && name[n-2]=='F' && name[n-1]=='G';
+}
+static int scratch_conflicts(unsigned slot,void *scratch,size_t bytes)
+{
+    uintptr_t p=(uintptr_t)scratch;
+    if(ep5_region_overlap(p,bytes,(uintptr_t)&state,sizeof state))return 1;
+    for(unsigned i=0;i<EP5_STARTUP_LIMIT;++i)if(state.slots[i].live) {
+        const struct ep5_startup_space *space=&state.slots[i].space;
+        if(ep5_region_overlap(p,bytes,(uintptr_t)space->arena,space->arena_bytes) ||
+           ep5_region_overlap(p,bytes,space->execution_base,space->arena_bytes) ||
+           ep5_region_overlap(p,bytes,(uintptr_t)space->asset,space->asset_bytes) ||
+           ep5_region_overlap(p,bytes,(uintptr_t)space->scratch,space->scratch_bytes))return 1;
+    }
+    (void)slot;return 0;
+}
 static int cpu0(void){return *(volatile const uint32_t *)(uintptr_t)0x8050u==0;}
 static void status_context(uint32_t status)
 {
@@ -89,14 +123,19 @@ static int reserve(void *ctx,unsigned slot,const struct ep5_startup_entry *entry
     uint32_t capacity=entry->asset[0]?3072u:1024u;
     uint32_t used=(state.arena_used+31u)&~31u;
     if(used>EP5_ARENA_LIMIT-EP5_ARENA_BASE||capacity>EP5_ARENA_LIMIT-EP5_ARENA_BASE-used)return 0;
-    void *asset=0;uint32_t asset_bytes=entry->asset[0]?24u+EP5_LUT33_VALUES*2u:0;
+    void *asset=0;uint32_t asset_bytes=entry->asset[0]
+        ?(asset_is_config(entry->asset)?EP5_CFG01_HEADER_BYTES+EP5_CFG01_FILM_PAYLOAD_BYTES
+                                :24u+EP5_LUT33_VALUES*2u):0;
     if(asset_bytes&&(boot->allocate(asset_bytes,&asset)||!asset))return 0;
+    if(asset && ((uintptr_t)asset & (asset_is_config(entry->asset)?3u:1u))) {
+        boot->release(asset);return 0;
+    }
     /* Retired cached plugin data must be written back before a new uncached
      * image replaces it. exec_sync alone is too late for dirty old lines. */
     boot->data_sync();
     out->arena=(uint8_t *)(uintptr_t)(EP5_ARENA_BASE+used+0x40000000u);
     out->execution_base=EP5_ARENA_BASE+used;out->arena_bytes=capacity;
-    out->asset=asset;out->asset_bytes=asset_bytes;
+    out->asset=asset;out->asset_bytes=asset_bytes;out->scratch=0;out->scratch_bytes=0;
     state.slots[slot].space=*out;state.slots[slot].previous=state.arena_used;
     state.slots[slot].live=1;state.arena_used=used+capacity;return 1;
 }
@@ -105,22 +144,52 @@ static void release(void *ctx,unsigned slot,const struct ep5_startup_space *spac
     (void)ctx;(void)space;
     if(slot>=EP5_STARTUP_LIMIT||!state.slots[slot].live)return;
     boot->data_sync();
+    if(state.slots[slot].space.scratch)boot->release(state.slots[slot].space.scratch);
     if(state.slots[slot].space.asset)boot->release(state.slots[slot].space.asset);
+    state.slots[slot].film=(struct ep5_plugin_runtime_config){0};
+    for(unsigned i=0;i<EP5_CFG01_FILM_PAYLOAD_BYTES;++i)state.slots[slot].film_payload[i]=0;
     state.arena_used=state.slots[slot].previous;state.slots[slot].live=0;
 }
 static int bind(void *ctx,unsigned slot,const struct ep5_startup_entry *entry,
-                 const struct ep5_startup_asset *asset,const void **config)
+                 const struct ep5_startup_asset *asset,struct ep5_startup_space *space,
+                 const void **config)
 {
     (void)ctx;(void)entry;
-    if(slot>=EP5_STARTUP_LIMIT||!state.slots[slot].live)return 0;
-    if(asset->table) {
+    if(slot>=EP5_STARTUP_LIMIT||!state.slots[slot].live||!space||!config)return 0;
+    if(asset->kind==EP5_ASSET_LUT && asset->table) {
         state.slots[slot].lut=(struct ep5_lut_plugin_config){sizeof(struct ep5_lut_plugin_config),asset->table,asset->values,256};
         *config=&state.slots[slot].lut;
-    } else {
+        return 1;
+    }
+    if(asset->kind==EP5_ASSET_CONFIG) {
+        struct ep5_cfg01_header header;
+        const uint8_t *payload=0;
+        if(ep5_cfg01_parse(asset->data,asset->bytes,&header,&payload)!=EP5_CORE_OK)return 0;
+        void *scratch=0;
+        if(header.scratch_bytes) {
+            if(boot->allocate(header.scratch_bytes,&scratch)||!scratch)return EP5_CORE_NO_MEMORY;
+            if(((uintptr_t)scratch&7u) || scratch_conflicts(slot,scratch,header.scratch_bytes)) {
+                boot->release(scratch);return 0;
+            }
+            for(uint32_t i=0;i<header.scratch_bytes;++i)((uint8_t *)scratch)[i]=0;
+        }
+        space->scratch=scratch;space->scratch_bytes=header.scratch_bytes;
+        for(unsigned i=0;i<EP5_CFG01_FILM_PAYLOAD_BYTES;++i)state.slots[slot].film_payload[i]=payload[i];
+        state.slots[slot].film.header.bytes=sizeof state.slots[slot].film;
+        state.slots[slot].film.header.kind=EP5_CONFIG_KIND_FILM_FX;
+        state.slots[slot].film.header.version=EP5_CFG01_VERSION;
+        state.slots[slot].film.payload=state.slots[slot].film_payload;
+        state.slots[slot].film.scratch=scratch;
+        state.slots[slot].film.scratch_bytes=header.scratch_bytes;
+        *config=&state.slots[slot].film;
+        return 1;
+    }
+    if(!asset->data && !asset->bytes) {
         state.slots[slot].simple.bytes=sizeof state.slots[slot].simple;
         state.slots[slot].simple.amount=256;*config=&state.slots[slot].simple;
+        return 1;
     }
-    return 1;
+    return 0;
 }
 static void publish(void *ctx,struct ep5_photo_core *core,uint32_t medium)
 {
@@ -133,13 +202,34 @@ static int quiescent(void *ctx,const struct ep5_photo_core *core)
 static void leave_reader(void)
 {uint32_t psw=boot->lock();state.reader=0;boot->unlock(psw);}
 
+static void report_failure(void)
+{
+    ep5_boot_policy_fail(&state.policy,ep5_boot_reason_for((uint32_t)state.startup.error));
+}
 static void file_tick(void)
 {
     if(!cpu0())return;
+    /* A stock hold (bad card, open breaker) performs no file I/O at all and keeps
+     * every hook on the original firmware path. Note that the entry/reset gate
+     * above only acts once the platform calls ep5_core_boot_notice(); the shipped
+     * image has no production caller yet (docs/EP5_BOOT_POLICY.md section 3). */
+    if(!ep5_boot_policy_addons(&state.policy))return;
     if(state.startup.phase==EP5_BOOT_FAILED||state.startup.phase==EP5_BOOT_MISSING) {
-        if(++state.retry==256){state.retry=0;ep5_startup_retry(&state.startup);}
+        if(++state.retry==256) {
+            state.retry=0;
+            if(state.startup.phase==EP5_BOOT_FAILED) {
+                report_failure();
+                /* The breaker counts attempts, not ticks: after the limit the
+                 * startup is never retried again in this boot session. */
+                if(!ep5_boot_policy_rearm(&state.policy))return;
+            }
+            ep5_startup_retry(&state.startup);
+        }
     }
     (void)ep5_startup_tick(&state.startup);
+    /* A published, healthy registry clears the streak for this boot session. Stage1
+     * owns the full boot state machine; the core records health and the streak. */
+    if(state.startup.phase==EP5_BOOT_ACTIVE)ep5_boot_policy_healthy(&state.policy);
 }
 
 static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[16],const uint8_t *frame)
@@ -210,15 +300,41 @@ static int claim(void *ctx,uint32_t token,struct ep5_image *image,unsigned *enco
 {
     struct frame_view *view=ctx;const uint8_t *request=view->request;
     if(token!=state.rec.token||word(request)!=state.frame)return 0;
-    boot->data_sync();
+    /* FREE -> DMA_WRITE -> READY -> CPU_READ. The producer already completed, so
+     * the base fences and invalidates before any pixel is read; the state machine
+     * refuses the claim when a cache line, the capacity or a scratch region is
+     * unsafe. A refused claim never reaches a plugin or an encoder, and it ends
+     * that shot with EP5_REC_IO_ERROR (0x9a06): it does not silently fall back to
+     * a stock submission (firmware/core/ep5_rec.c). */
+    if(!ep5_buf_dma_begin(&state.guard,&cache_ops,0,state.frame,(size_t)4608u*3456u*2u,9216u,
+                          4608u,3456u,EP5_CACHE_LINE_DEFAULT))return 0;
+    for(unsigned i=0;i<EP5_STARTUP_LIMIT;++i)if(state.slots[i].live &&
+        ep5_buf_overlaps(&state.guard,(uintptr_t)state.slots[i].space.scratch,
+                         state.slots[i].space.scratch_bytes)) {
+        (void)ep5_buf_dma_done(&state.guard);
+        (void)ep5_buf_cpu_done(&state.guard,0);
+        return 0;
+    }
+    if(!ep5_buf_dma_done(&state.guard)||!ep5_buf_cpu_begin(&state.guard))return 0;
     image->data=(uint8_t *)state.frame;image->width=4608;image->height=3456;image->stride=9216;
     image->capacity=(size_t)4608*3456*2;*encoding=EP5_BT601_FULL_YUYV;
     return 1;
 }
 static int submit(void *ctx,uint32_t token,int modified)
-{(void)token;((struct frame_view *)ctx)->modified=(uint32_t)modified;boot->data_sync();return 1;}
+{
+    (void)token;
+    /* CPU_READ -> FREE cleans first (when the CPU wrote) and then fences, so the
+     * encoder never sees a dirty line. */
+    if(!ep5_buf_cpu_done(&state.guard,modified))return 0;
+    ((struct frame_view *)ctx)->modified=(uint32_t)modified;return 1;
+}
 static void discard(void *ctx,uint32_t token)
-{(void)ctx;(void)token;/* original REC release still owns the YC allocation */}
+{
+    (void)ctx;(void)token;
+    /* The CPU may have written: clean before dropping ownership, then leave the
+     * original REC release to free the YC allocation. */
+    if(state.guard.state==EP5_BUF_CPU_READ)(void)ep5_buf_cpu_done(&state.guard,1);
+}
 static uint32_t before_jpeg(const uint8_t *request,const uint8_t *context)
 {
     if(!cpu0()||!request||state.rec.context!=(uintptr_t)context||word(request)!=state.frame)return 0;
@@ -276,6 +392,11 @@ const struct ep5_native_ops *ep5_core_start(const struct ep5_boot_api *api)
     const struct ep5_startup_platform p={0,file_open,file_read,file_close,reserve,release,bind,
                                         api->exec_sync,publish,quiescent};
     if(ep5_startup_init(&state.startup,&p,state.scratch,sizeof state.scratch))return 0;
+    ep5_startup_policy(&state.startup,&state.policy);
+    /* The core-level instance enforces the load/health/streak rules and the
+     * one-shot test payload; Stage1 already enforced the update-entry and
+     * watchdog holds before it loaded this core. */
+    if(!ep5_boot_policy_open(&state.policy,1,0))return 0;
     ep5_startup_media(&state.startup,1);
     return &ops;
 }

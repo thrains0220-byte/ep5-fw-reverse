@@ -9,11 +9,17 @@
 
 static int valid_settings(const struct ep5_film_fx_settings *settings)
 {
-    return settings && settings->grain <= 100u && settings->halation <= 100u &&
-           settings->bloom <= 100u && settings->clarity <= 100u &&
-           settings->halo_tint <= EP5_FILM_HALO_RED;
+    if (!settings || settings->grain > 100u ||
+        settings->halo_tint > EP5_FILM_HALO_RED) return 0;
+#ifdef EP5_FILM_FX_GRAIN_ONLY
+    return !settings->halation && !settings->bloom && !settings->clarity;
+#else
+    return settings->halation <= 100u && settings->bloom <= 100u &&
+           settings->clarity <= 100u;
+#endif
 }
 
+#ifndef EP5_FILM_FX_GRAIN_ONLY
 static int valid_width(uint32_t width)
 {
     return width && !(width & 1u);
@@ -24,10 +30,16 @@ static uint32_t clarity_step(uint32_t width)
     uint32_t step = (width - 1u) / CLARITY_COLUMNS + 1u;
     return step > MAX_CLARITY_STEP ? MAX_CLARITY_STEP : step;
 }
+#endif
 
 size_t ep5_film_fx_scratch_bytes(uint32_t width,
                                 const struct ep5_film_fx_settings *settings)
 {
+#ifdef EP5_FILM_FX_GRAIN_ONLY
+    (void)width;
+    (void)settings;
+    return 0;
+#else
     size_t bytes = 0;
     if (!valid_width(width) || !valid_settings(settings)) return 0;
     if (settings->halation || settings->bloom) {
@@ -42,8 +54,10 @@ size_t ep5_film_fx_scratch_bytes(uint32_t width,
         bytes += clarity_bytes;
     }
     return bytes;
+#endif
 }
 
+#ifndef EP5_FILM_FX_GRAIN_ONLY
 static uint32_t offset_pixel(uint32_t center, int offset, uint32_t length)
 {
     if (offset < 0)
@@ -109,11 +123,14 @@ static unsigned spread_light(const uint8_t *const rows[LIGHT_ROWS], uint32_t x)
     return (total + LIGHT_WEIGHT / 2u) / LIGHT_WEIGHT;
 }
 
+#endif
+
 static uint8_t clip(int value)
 {
     return (uint8_t)(value < 0 ? 0 : value > 255 ? 255 : value);
 }
 
+#ifndef EP5_FILM_FX_GRAIN_ONLY
 struct clarity_grid {
     uint8_t *ring, *row;
     uint32_t step, cols, rows, prepared;
@@ -207,6 +224,8 @@ static void tint_halo(uint8_t *pair, const struct ep5_film_layout *layout, unsig
     pair[layout->cr] = clip(pair[layout->cr] + (int)((halo + cr[tint] / 2u) / cr[tint]));
 }
 
+#endif
+
 static uint8_t add_grain(uint8_t y, unsigned amount, uint32_t *state)
 {
     const uint32_t scale = 204000u;
@@ -224,6 +243,34 @@ static uint8_t add_grain(uint8_t y, unsigned amount, uint32_t *state)
     return (uint8_t)(noise < 0 ? y - magnitude : y + magnitude);
 }
 
+#ifdef EP5_FILM_FX_GRAIN_ONLY
+int ep5_film_fx_apply(const struct ep5_image *image, unsigned encoding,
+                      const struct ep5_film_fx_settings *settings,
+                      void *scratch, size_t scratch_bytes,
+                      int (*progress)(void *, uint32_t, uint32_t), void *context)
+{
+    const struct ep5_film_layout *layout = ep5_film_layout(encoding);
+    uint32_t grain_state;
+    (void)scratch; (void)scratch_bytes;
+    if (!ep5_image_valid(image) || !valid_settings(settings) || !layout)
+        return EP5_FILM_INVALID;
+    if (progress && !progress(context, 0, image->height)) return EP5_FILM_CANCELLED;
+    if (!settings->grain) return 0;
+    grain_state = settings->seed;
+    for (uint32_t y = 0; y < image->height; ++y) {
+        uint8_t *p = image->data + (size_t)y * image->stride;
+        for (uint32_t x = 0; x < image->width; x += 2, p += 4) {
+            uint8_t *luma = p + layout->y0;
+            luma[0] = clip(add_grain(luma[0], settings->grain, &grain_state));
+            luma[2] = clip(add_grain(luma[2], settings->grain, &grain_state));
+        }
+        if (progress && (((y + 1u) % 16u == 0) || y + 1u == image->height) &&
+            !progress(context, y + 1u, image->height))
+            return EP5_FILM_DISCARD;
+    }
+    return 0;
+}
+#else
 int ep5_film_fx_apply(const struct ep5_image *image, unsigned encoding,
                       const struct ep5_film_fx_settings *settings,
                       void *scratch, size_t scratch_bytes,
@@ -299,3 +346,4 @@ int ep5_film_fx_apply(const struct ep5_image *image, unsigned encoding,
     }
     return 0;
 }
+#endif

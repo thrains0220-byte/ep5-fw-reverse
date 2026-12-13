@@ -57,6 +57,20 @@ v1 的 LUT 数据由平台拥有，须在整个模块注册期间保持有效且
 
 插件顺序具有可见意义：LUT 后去色与去色后 LUT 已生成不同且可核对的结果。新增效果应作为独立模块注册，不在 LUT 插件中继续堆功能分支。
 
+## W5 基座硬化（2026-12-13）
+
+| 项 | 内容 |
+|---|---|
+| 启动状态机 | `STOCK <-> UPDATE_CHECK -> VALIDATE -> LOAD_ADDON -> HEALTH_CHECK -> RUN`（`firmware/core/boot_policy.c`）；任何失败记录 `EP5_REASON_*` 并回 `STOCK`，`RUN` 不可跳步到达 |
+| 更新入口旁路 | Stage1 的 `ep5_core_boot_probe()` 由 `_ep5_file_entry` 第一条指令调用，从 stock 上电因子（`0x60523a04`）与启动状态字（`0x8900`）导出入口/复位原因；非默认因子、看门狗复位、复位原因未知一律不读卡、不跑插件。**交付代码已接线，真机前提未证实**，见 `EP5_BOOT_POLICY.md` 第 3.1/6.1 节与第 8 节 |
+| 健康检查 | `startup.c:healthy()` 在发布前校验 slot 状态、arena 归属、对齐与 owner 归属；失败不发布并回原厂 |
+| 一次性测试载荷 | `TEST.E5P` 行每个挂载纪元执行一次，消耗后丢弃该行 → 下一轮跑正式载荷；文件不会被删除（无写/删原语） |
+| 异常熔断 | 连续 3 次异常尝试后本会话内不再加载插件；成功 `RUN` 清零；计数不跨上电持久化 |
+| DM/cache 合同 | `dma_guard.c` 的 `FREE -> DMA_WRITE -> READY -> CPU_READ -> FREE`；基座独占 clean/invalidate/barrier；整缓存行对齐否则 fail closed |
+| 固件身份 | `tools/stock_identity.py` 在打补丁前核对完整镜像 SHA-256、机型/版本、8 个补丁点与候选区；`tools/verify_recovery_card.py` 校验恢复卡独立性 |
+
+尺寸（W6 接线后实测）：Stage1 initialized/memory **4,460 / 4,644 B**（区间上限 8,176 B）；`CORE.BIN` **13,536 / 20,408 B**（上限 20,480，余 72 B），package 13,600 B。三个插件的 initialized/memory/package/arena 与 W1–W4 完全相同。
+
 ## 验证与继续施工
 
 验证器 [verify_plugin_core.py](../tools/verify_plugin_core.py) 在固定版本的 MN103 CPU 中运行真正的基座机器码，加载两个独立插件，并调用其真实指令。测试地址全是模拟器映射，不是相机可执行内存的证明。打包测试还将 C 加载器在两个基址的结果与 GNU 链接器分别直接链接的输出逐字节比较。
@@ -79,3 +93,43 @@ python -X utf8 -m unittest tests.test_capture_surface tests.test_compare_capture
 4. 基座再提供有实际实现的菜单、配置存储、文件资产和取景服务；LUT、色轮、颗粒、回看及其它业务逐项扩展为插件，并各自保留硬件验收记录。
 
 所有当前验证报告均为 `installable=false`、`physical_camera_test=false`。真实启动、SD 执行驻留、缓存同步、原厂编码完成、耗时与机身退出流程还需继续闭合。
+
+## W1–W4 扩展（2026-12-13）
+
+基座在不改变 ABI v1 布局的前提下增加了类型化配置、平台 scratch 与帧合同，并让 Film 成为第三个独立插件。公共头 `plugin_api.h` 只追加能力位与错误码。
+
+| 合同 | 位置 | 语义 |
+|---|---|---|
+| 能力位 | `plugin_api.h` | `EP5_CAP_CONFIG_CFG01`(2)、`EP5_CAP_PLATFORM_SCRATCH`(4)、`EP5_CAP_TOKEN_SEED`(8)、`EP5_CAP_FRAME_CONTRACT_V1`(16)；未知高位必须忽略 |
+| `EP5CFG01` | `plugin_config.h` | 36 B 头（含 header CRC）+ 32 B Film 载荷；`kind=1`、`version=1`、`scratch_bytes ≤ 42,528` |
+| scratch | `native_runtime.c` 绑定阶段 | 单插件上限 42,528 B，8 B 对齐、清零、与 arena/资产/其它 slot 求交集；stop 成功后才释放 |
+| 帧 | `photo_core.c` | `width>0` 偶数、`stride ≥ width*2`、`capacity` 覆盖有效矩形；四种 packed 4:2:2 显式传入；部分写入后失败必须 `discard` |
+
+### 三个独立插件与 arena 算术
+
+| 插件 | 用途 | initialized / memory | package | arena 预留 |
+|---|---|---:|---:|---:|
+| `LUT.E5P` | 17³ 三线性 / 33³ 四面体直出 | 2,940 / 2,980 B | 3,076 B | 3,072 B |
+| `MONO.E5P` | 去色 | 656 / 684 B | 768 B | 1,024 B |
+| `GRAIN.E5P`（`FILM_GRAIN.ep5p`） | grain-only 胶片颗粒 | 1,692 / 1,752 B | 1,836 B | 3,072 B |
+| `FILM_FULL_FUTURE.ep5p` | halation/bloom/clarity 对照 | 3,984 / 4,044 B | 4,148 B | **non-deployable/future** |
+
+分配按 32 B 对齐累加：LUT(3,072) + MONO(1,024) = 4,096 恰好填满；LUT + Film 需要 6,144 B，返回空间不足并不发布。默认 Film 卡包只允许 grain-only：halation/bloom/clarity 必须为 0，`scratch_bytes=0`。
+
+### 卡包与 Studio
+
+Studio 不再直接写裸协议目录，而是经 `ep5studio/native_card.py`：CRLF 清单、严格 5–12 字符名称、arena 校验、`EP5LUT01`/`EP5CFG01` 资产检查、单个目录 rename 原子发布、SHA-256 读回。`tools/build_native_card.py` 是同一逻辑的命令行入口，Film 路径强制调用 `plugins/film/build_variant.py --variant grain`。
+
+`tools/verify_native_card.py` 现在有两种模式：`--card DIR --out FILE` 只做卡包静态校验（不需要工具链）；`--build DIR --card DIR --out DIR` 再在 MN103 REC/JPEG 模型里执行该卡。
+
+### 回归与证据
+
+```powershell
+python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json
+python -X utf8 tools/run_plugin_tests.py --tier gui --out build/evidence/gui.json
+wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json
+wsl --exec python3 plugins/film/verify_target.py --out build/deploy/film-target
+wsl --exec python3 tools/verify_plugin_core.py --out build/deploy/plugin-core
+```
+
+Tier 0 是宿主卡包/CFG/预览/证据打包合同；Tier 1 是 `cc` 编译的 C 宿主合同（含 LUT 插件 8 个 C 契约用例与 plugin ABI `offsetof` 用例）；Tier 2/3 需要固定 MN103 工具链与 CPU 模型，缺失时记为 `blocked` 而不是通过；`gui` tier 跑真实 Tk 卡包对话框，无显示环境记 `blocked`，有显示时不允讫 skip。每个 step 的输出目录按证据文件名唯一，同一工作区可连续复跑。证据绑定提交、源码哈希、命令、退出码、skip 原因与脚本 JSON 计数，模板见 `docs/verification/`。本分支未推送，CI 未运行。

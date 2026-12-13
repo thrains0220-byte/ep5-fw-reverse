@@ -2,6 +2,8 @@
  * Minimal native-hook owner and card-core bootstrap. Without a valid core,
  * every imaging hook preserves the original firmware path. */
 #include "bootstrap.h"
+#include "stage1.h"
+#include "boot_status.h"
 extern void *ep5_file_open(const char *,const char *);
 extern int32_t ep5_file_read(void *,uint32_t,uint32_t,void *);
 extern int32_t ep5_file_close(void *);
@@ -15,7 +17,10 @@ extern void ep5_instruction_sync(void),ep5_data_sync(void),ep5_art_neutral_finis
 extern int32_t ep5_rec_receive(uint8_t [16]);
 extern int32_t ep5_rec_yield(void);
 static struct ep5_bootstrap bootstrap;
-static uint32_t initialized,retry_ticks;
+static uint32_t initialized,retry_ticks,noticed,probed;
+/* Zero until the boot probe reports the entry and reset cause: an unreported boot
+ * holds STOCK and never reads the card. */
+struct ep5_boot_policy ep5_core_boot_record;
 
 static int exec_sync(void *ctx,uint8_t *destination,size_t bytes,uint32_t base)
 {
@@ -37,22 +42,69 @@ static const struct ep5_boot_api api={sizeof api,EP5_BOOT_ABI,EP5_PROFILE_E108_1
     ep5_data_sync,ep5_rec_receive,ep5_rec_yield,ep5_art_neutral_finish};
 static const struct ep5_native_ops *enter(void *ctx,uint32_t entry,const struct ep5_boot_api *platform)
 {(void)ctx;return ((ep5_core_start_fn)(uintptr_t)entry)(platform);}
+void ep5_core_boot_notice(uint32_t entry,uint32_t reset,uint32_t limit)
+{
+    noticed=1;
+    (void)ep5_boot_policy_begin(&ep5_core_boot_record,entry,reset,limit);
+}
+/* Production entry, called from the head of the FILEFGND veneer before the tick
+ * that can open a file. The two arguments come from the stock image, so a boot
+ * that nobody described still cannot run add-on code by accident. First call
+ * wins: a later call cannot re-arm or re-describe this boot. */
+void ep5_core_boot_probe(void)
+{
+    if(noticed)return;
+    probed=1;
+    ep5_core_boot_notice(ep5_boot_status_entry(),ep5_boot_status_reset(),
+        EP5_BOOT_ABORT_LIMIT_DEFAULT);
+}
+/* Map the observed loader progress onto the policy state machine. Forward steps
+ * only; a rejected step records EP5_REASON_ILLEGAL_STEP and returns to STOCK. */
+static void advance(uint32_t target)
+{
+    if(noticed)(void)ep5_boot_policy_advance(&ep5_core_boot_record,target);
+}
+static void record(uint32_t reason)
+{
+    if(noticed)ep5_boot_policy_fail(&ep5_core_boot_record,reason);
+}
 void ep5_core_file_tick(void)
 {
     if(*(volatile const uint32_t *)(uintptr_t)0x8050u)return;
+    /* Official SD/USB update entries, a watchdog reset, an unknown reset cause or
+     * an open abort breaker never reach this point: the card stays untouched and
+     * every hook keeps the original firmware path. */
+    if(noticed) {
+        /* The stock boot path publishes the power-on factor once the power source
+         * is known, which can happen after this session's first idle tick. While
+         * no core has been entered, re-read it: a late non-normal source still
+         * keeps the card untouched. A record that already holds STOCK is never
+         * rewritten, so its first reason survives. */
+        if(probed&&!bootstrap.ops&&ep5_boot_policy_addons(&ep5_core_boot_record))
+            (void)ep5_boot_policy_recheck(&ep5_core_boot_record,ep5_boot_status_entry(),
+                ep5_core_boot_record.reset);
+        if(!ep5_boot_policy_addons(&ep5_core_boot_record))return;
+    }
     if(!initialized) {
         const struct ep5_bootstrap_platform p={&api,
             (uint8_t *)(uintptr_t)(EP5_RUNTIME_BASE+0x40000000u),EP5_RUNTIME_LIMIT-EP5_RUNTIME_BASE,
             EP5_RUNTIME_BASE,0,enter};
-        if(ep5_bootstrap_init(&bootstrap,&p))return;
+        if(ep5_bootstrap_init(&bootstrap,&p)){record(EP5_REASON_CORE);return;}
         initialized=1;
+        advance(EP5_UPDATE_CHECK);
     }
     const struct ep5_native_ops *ops=bootstrap.ops;
-    if(ops){ops->file_tick();return;}
+    if(ops){advance(EP5_RUN);ops->file_tick();return;}
     if(bootstrap.phase==EP5_CORE_BAD && ++retry_ticks==256) {
-        retry_ticks=0;(void)ep5_bootstrap_retry(&bootstrap);
+        retry_ticks=0;
+        /* One rejected attempt per retry interval, so the breaker is deterministic. */
+        record(EP5_REASON_CORE);
+        if(ep5_boot_policy_rearm(&ep5_core_boot_record))(void)ep5_bootstrap_retry(&bootstrap);
+        return;
     }
     (void)ep5_bootstrap_tick(&bootstrap);
+    if(bootstrap.phase>=EP5_CORE_BODY && bootstrap.phase<EP5_CORE_BAD_CLOSE)advance(EP5_VALIDATE);
+    if(bootstrap.phase==EP5_CORE_START)advance(EP5_LOAD_ADDON);
 }
 void ep5_core_before_send(uint8_t *packet,const uint8_t *context,uint8_t *request,const uint8_t *frame)
 {const struct ep5_native_ops *o=bootstrap.ops;if(o)o->before_send(packet,context,request,frame);}
