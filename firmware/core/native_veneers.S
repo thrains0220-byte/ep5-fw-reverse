@@ -136,6 +136,58 @@ _ep5_caller_entry:
     mov d0,d3
     jmp _ep5_caller_error_continue
 
+    /* W13 hook1: the GUI message loop's state-machine dispatch.
+     *
+     * Stock site 0x7eab7b61 is `cd 00 fc f0 30`
+     * (`call 0x7eab7761,[d2,d3,a2,a3],48`): five bytes, exactly the width of the
+     * profile's jump form, so the build turns the call itself into an entry to
+     * this veneer. The stock contract is A0=object, D0=event, D1=param1,
+     * A1=param2; the owner decision must not disturb any of them.
+     *
+     * `_ep5_ui_owner_key` only reads owner state and appends to its queue (no
+     * file I/O, no blocking call), so the GUI task cannot deadlock here. A 0
+     * answer reproduces the stock call byte for byte from this frame; a 1 means
+     * the UI owns the event, so stock never sees it. Both paths resume at
+     * `_ep5_key_continue` = 0x7eab7b66, where the loop re-reads the controller
+     * state and refreshes exactly as it does after a stock dispatch. */
+    .global _ep5_key_entry
+_ep5_key_entry:
+    /* save_all parks the incoming d0/d1 first, but it ends by moving mdr into
+     * d0. Reload the event and parameter from the frame before asking the
+     * owner, otherwise the decision would always see a zero event. */
+    save_all
+    mov (24,sp),d0
+    mov (28,sp),d1
+    call _ep5_ui_owner_key,[],0
+    cmp 0,d0
+    bne .Lkey_owned
+    restore_all
+    call _ep5_native_key_dispatch,[d2,d3,a2,a3],48
+    jmp _ep5_key_continue
+.Lkey_owned:
+    restore_all
+    jmp _ep5_key_continue
+
+    /* W13 hook2: Disp_LayerCustom 0x7e34e5ee entry.
+     *
+     * The stock site starts with three instructions that the five-byte jump
+     * overwrites (`43 20` mov a0,(32,sp) ; `80 01` mov 1,d0 ; the first byte of
+     * `fc dc ...` mov 0x7e4b6984,a0), so this veneer reproduces all three and
+     * resumes at 0x7e34e5f8 with the caller's 80-byte frame untouched.
+     * `_ep5_ui_owner_render` draws only when the UI owns the screen and a
+     * surface is bound; whatever it answers, the stock body still runs and
+     * posts its own layered update, so a refused or failed draw is exactly the
+     * stock picture. */
+    .global _ep5_render_entry
+_ep5_render_entry:
+    save_all
+    call _ep5_ui_owner_render,[],0
+    restore_all
+    mov a0,(32,sp)
+    mov 1,d0
+    mov 0x7e4b6984,a0
+    jmp _ep5_render_continue
+
     .global _ep5_file_entry
 _ep5_file_entry:
     /* Production boot notice: the first effective operation of the only hook

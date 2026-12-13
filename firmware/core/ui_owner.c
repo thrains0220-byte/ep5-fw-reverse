@@ -34,6 +34,10 @@ static struct {
     uint32_t mount, events;
     uint32_t queue[UI_QUEUE][2];
     uint8_t queued, dirty;
+    /* W13: only an idle tick that received the published vtable arms the two
+     * stock hook sites. A capture, its drain, a failed start or a boot without
+     * a core leaves them disarmed, so every event and every draw stays stock. */
+    uint8_t armed, drawing;
 } owner;
 
 static int ui_key_event(uint32_t event)
@@ -157,6 +161,28 @@ static uint32_t ui_foreground(void)
     return owner.ops && owner.ctx ? owner.ops->foreground(owner.ctx, owner.mount) : 0u;
 }
 
+/* W13: draw the current page into the borrowed surface.
+ *
+ * The surface is owned by whoever bound it (`ep5_ui_owner_surface`); the owner
+ * only borrows it for the duration of this call and never keeps a pointer into
+ * it. A module that refuses to draw (closed page, surface too small, no font)
+ * returns 0 and the caller leaves the stock draw path untouched. */
+static int ui_draw_page(void)
+{
+    struct ep5_camera_choice choice;
+    struct ep5_camera_look_status status;
+    if (!owner.ops || !owner.surface || !owner.ops->draw || owner.drawing) return 0;
+    status.choice = 0;
+    status.preload = EP5_LUT_JOB_IDLE;
+    if (owner.ops->capture && owner.ops->capture(owner.ctx, owner.mount, &choice))
+        status.choice = &choice;
+    owner.drawing = 1;
+    int drawn = owner.ops->draw(owner.ctx, owner.mount, owner.surface, &status) > 0;
+    owner.drawing = 0;
+    if (drawn) owner.dirty = 0;
+    return drawn;
+}
+
 /* Apply queued controller events, then redraw. File task context only. */
 static void ui_apply(void)
 {
@@ -190,16 +216,9 @@ static void ui_apply(void)
         owner.dirty = 1;
     }
     owner.queued = 0;
-    if (!owner.dirty || !owner.surface || !owner.ops->draw) return;
+    if (!owner.dirty) return;
     if (!ui_foreground()) return; /* stock still owns the screen */
-    struct ep5_camera_choice choice;
-    struct ep5_camera_look_status status;
-    status.choice = 0;
-    status.preload = EP5_LUT_JOB_IDLE;
-    if (owner.ops->capture && owner.ops->capture(owner.ctx, owner.mount, &choice))
-        status.choice = &choice;
-    owner.dirty = 0;
-    (void)owner.ops->draw(owner.ctx, owner.mount, owner.surface, &status);
+    (void)ui_draw_page();
 }
 
 void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
@@ -212,8 +231,20 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
     activation.ops = 0;
     activation.ctx = 0;
     activation.flags = 0;
-    if (!ops || !ops->ui_tick || !ops->ui_tick(&activation)) return;
-    if (!(activation.flags & EP5_UI_STATUS_RUNNING) || !activation.ops || !activation.ctx) return;
+    if (!ops || !ops->ui_tick || !ops->ui_tick(&activation)) {
+        owner.armed = 0;
+        return;
+    }
+    if (!(activation.flags & EP5_UI_STATUS_RUNNING) || !activation.ops || !activation.ctx) {
+        /* A capture in flight, its drain, a terminal callback or a rejected
+         * start: the module keeps its vtable but may not consume a key or draw
+         * until an idle tick hands it back. Queued events would be stale, so
+         * they are dropped rather than replayed after the capture ends. */
+        owner.armed = 0;
+        owner.queued = 0;
+        return;
+    }
+    owner.armed = 1;
     owner.ops = activation.ops;
     owner.ctx = activation.ctx;
     owner.mount = activation.mount;
@@ -221,21 +252,67 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
     if (ui_foreground() && owner.ops->step) (void)owner.ops->step(owner.ctx, owner.mount);
 }
 
-/* The hook surface has no caller in this image yet: binding it to the proven
- * stock dispatcher (0x7eab775c) and the draw service is the W8 producer step,
- * still blocked. `.ui_hooks` + KEEP in stage1.ld keeps the entry points in the
- * delivered image so that binding is a patch, not a rebuild. */
+/* W13: the two production hook sites now call these entries from the cave
+ * veneers (native_veneers.S), so `.ui_hooks` + KEEP in stage1.ld is what keeps
+ * the binding in the delivered image rather than a rebuild. */
 #define UI_HOOK __attribute__((section(".ui_hooks"),used))
 
-/* W8 hook1: the dispatcher forwards (event, param1) untouched. Unknown events
- * are ignored here and stay stock. Never performs file I/O. */
+static int ui_enqueue(uint32_t event, uint32_t param)
+{
+    owner.queue[owner.queued][0] = event;
+    owner.queue[owner.queued][1] = param;
+    ++owner.queued;
+    return 1;
+}
+
+/* W8 hook1 entry retained for the activation fixture and diagnostics: it queues
+ * a known controller event without taking the production decision. Never does
+ * file I/O; the file task applies the queue. */
 UI_HOOK void ep5_ui_owner_event(uint32_t event, uint32_t param)
 {
     if (!owner.ops || owner.queued >= UI_QUEUE) return;
     if (!ui_key_event(event) && event != UI_EVENT_JOG && event != UI_EVENT_RING) return;
-    owner.queue[owner.queued][0] = event;
-    owner.queue[owner.queued][1] = param;
-    ++owner.queued;
+    (void)ui_enqueue(event, param);
+}
+
+/* W13 hook1 decision, called from the patched GUI message-loop dispatch site
+ * (stock 0x7eab7b61 `call 0x7eab7761,[d2,d3,a2,a3],48`).
+ *
+ * Returns 1 when the event belongs to the UI and must not reach the stock state
+ * machine, 0 when it must be dispatched to stock exactly as before. The caller
+ * keeps a0/d0/d1/a1 untouched on the 0 path, so an unknown event, a closed menu
+ * with a non-OK key, a capture, a rejected activation and a missing surface all
+ * behave exactly like the stock firmware.
+ *
+ * No file I/O: the decision reads owner state and appends to the queue only. The
+ * queue is drained by `ep5_ui_owner_tick()` on the FILEFGND task. */
+int ep5_ui_owner_key(uint32_t event, uint32_t param)
+{
+    /* A page that cannot be drawn is a page the user cannot leave: without a
+     * bound surface every key keeps its stock meaning, including OK. */
+    if (!owner.armed || !owner.ops || !owner.ctx || !owner.surface) return 0;
+    if (!ui_key_event(event) && event != UI_EVENT_JOG && event != UI_EVENT_RING) return 0;
+    uint32_t foreground = ui_foreground();
+    /* Closed: OK opens the menu; every other control belongs to stock. */
+    if (!foreground && event != UI_EVENT_OK) return 0;
+    if (owner.queued >= UI_QUEUE) return foreground != 0; /* open: sink the burst */
+    return ui_enqueue(event, param);
+}
+
+/* W13 hook2 decision, called from the patched Disp_LayerCustom entry
+ * (stock 0x7e34e5ee) while the stock caller's 80-byte frame and its named layer
+ * parameter are still live.
+ *
+ * Returns 1 only when the module actually drew into the borrowed surface. In
+ * every other case - background UI, capture, disarmed owner, no surface, no
+ * draw entry, module refusal - it returns 0 without touching anything, and the
+ * veneer continues into the stock body so the original layer post still
+ * happens. No file I/O and no blocking call on this path. */
+int ep5_ui_owner_render(void)
+{
+    if (!owner.armed || !owner.ops || !owner.ctx || !owner.surface) return 0;
+    if (!ui_foreground()) return 0; /* stock still owns the screen */
+    return ui_draw_page();
 }
 
 /* W8 half-shutter / playback / power / focus-lost notification. The caller
@@ -258,3 +335,5 @@ UI_HOOK void ep5_ui_owner_surface(const struct ep5_wheel_surface *surface)
 UI_HOOK const struct ep5_camera_ui_ops *ep5_ui_owner_ops(void) { return owner.ops; }
 UI_HOOK uint32_t ep5_ui_owner_mount(void) { return owner.mount; }
 UI_HOOK uint32_t ep5_ui_owner_events(void) { return owner.events; }
+UI_HOOK uint32_t ep5_ui_owner_queued(void) { return owner.queued; }
+UI_HOOK uint32_t ep5_ui_owner_armed(void) { return owner.armed; }

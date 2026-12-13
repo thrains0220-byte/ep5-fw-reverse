@@ -137,7 +137,10 @@ TIER_SPECS = {
         "firmware/core/camera_ui_service.c", "firmware/core/camera_ui_service.h",
         "firmware/core/ui_owner.c", "firmware/core/ui_owner.h",
         "tools/verify_native_core.py", "tools/build_native_core.py",
-        "tools/stock_identity.py", "tests/native_core_integration_probe.c"]},
+        "tools/stock_identity.py", "tests/native_core_integration_probe.c",
+        "tools/validate_ui_bind_probe.py", "tools/ep5_ui_bind_probe.c",
+        "tests/fixtures/ui_bind_target.c", "tests/fixtures/ui_bind_target.ld",
+        "firmware/core/native_veneers.S", "firmware/core/stage1.ld"]},
     "gui": {"needs": "gui", "sources": [
         "ep5studio/app.py", "ep5studio/app_v2.py", "ep5studio/card_zip.py",
         "ep5studio/library.py", "ep5studio/native_card.py", "ep5studio/wire.py",
@@ -301,6 +304,10 @@ def steps_for(tier, work):
                  argv=[python, "-X", "utf8", "tools/verify_native_core.py",
                        "--out", str(work / "native-core")],
                  out_dir=work / "native-core"),
+            dict(name="ui-hook-binding",
+                 argv=[python, "-X", "utf8", "tools/validate_ui_bind_probe.py",
+                       "--out", str(work / "ui-hook-binding")],
+                 out_dir=work / "ui-hook-binding"),
             dict(name="native-card-model",
                  argv=[python, "-X", "utf8", "-m", "unittest",
                        "tests.test_native_core", "tests.test_core_bootstrap", "-v"])]

@@ -114,6 +114,77 @@ def check_camera_ui_glue(disassembly,symbols):
                 write_veneer_forward=write_order)
 
 
+def check_ui_hook_binding(disassembly,symbols):
+    """Fail the build unless both W13 stock hook sites are really bound.
+
+    The message-loop key dispatch (0x7eab7b61) and the Disp_LayerCustom entry
+    (0x7e34e5ee) are the only places the delivered image reaches the real
+    controller and the real draw entry, so the veneers, their stock targets and
+    the "no file I/O on the hook path" property are pinned from the linked
+    image. The render veneer must reproduce the three stock prefix instructions
+    exactly, because the five-byte jump overwrites them.
+    """
+    needed=('_ep5_ui_owner_key','_ep5_ui_owner_render','_ep5_ui_owner_armed',
+            '_ep5_ui_owner_queued','_ep5_key_entry','_ep5_render_entry',
+            '_ep5_native_key_dispatch','_ep5_key_continue','_ep5_render_continue')
+    for name in needed:
+        if name not in symbols:
+            raise ValueError('Stage1 is missing the W13 hook binding: '+name)
+    if symbols['_ep5_native_key_dispatch']!=0x7eab7761:
+        raise ValueError('the stock key dispatcher moved: %#x'%symbols['_ep5_native_key_dispatch'])
+    if symbols['_ep5_key_continue']!=0x7eab7b66:
+        raise ValueError('the key continuation moved: %#x'%symbols['_ep5_key_continue'])
+    if symbols['_ep5_render_continue']!=0x7e34e5f8:
+        raise ValueError('the render continuation moved: %#x'%symbols['_ep5_render_continue'])
+    key_calls=calls_of(disassembly,'_ep5_key_entry')
+    if key_calls!=['_ep5_ui_owner_key','_ep5_native_key_dispatch']:
+        raise ValueError('the key veneer does not ask the owner and then replay the stock '
+                         'call: %s'%(key_calls,))
+    # save_all ends by moving mdr into d0, so the veneer must reload the event
+    # and parameter from its frame before the owner decision.
+    key_texts=(body_lines(disassembly,'_ep5_key_entry') or [])
+    key_texts=[re.sub(r'\s+',' ',m.group(1).strip()) for line in key_texts
+               if (m:=re.match(r'^[0-9a-f]+:\t[0-9a-f ]+\t(.+)$',line))]
+    owner_call=next((i for i,x in enumerate(key_texts) if '<_ep5_ui_owner_key>' in x),None)
+    if owner_call is None or 'mov (24,sp),d0' not in key_texts[:owner_call] or \
+            'mov (28,sp),d1' not in key_texts[:owner_call]:
+        raise ValueError('the key veneer does not reload event/parameter after save_all: %s'
+                         %key_texts[:6])
+    render_calls=calls_of(disassembly,'_ep5_render_entry')
+    if render_calls!=['_ep5_ui_owner_render']:
+        raise ValueError('the render veneer does not go through the owner decision: %s'
+                         %(render_calls,))
+    # The render veneer resumes inside the stock body, so it must replay the
+    # stock prefix in order and jump to the body immediately after it.
+    body=body_lines(disassembly,'_ep5_render_entry') or []
+    texts=[]
+    for line in body:
+        match=re.match(r'^[0-9a-f]+:\t[0-9a-f ]+\t(.+)$',line)
+        if match: texts.append(re.sub(r'\s+',' ',match.group(1).strip()))
+    tail=texts[-4:] if len(texts)>=4 else texts
+    name=re.match(r'mov (\d+),a0$',tail[2]) if len(tail)==4 else None
+    if (len(tail)!=4 or tail[0]!='mov a0,(32,sp)' or tail[1]!='mov 1,d0'
+            or not name or int(name.group(1))!=0x7e4b6984
+            or not re.match(r'jmp 7e34e5f8 ',tail[3])):
+        raise ValueError('the render veneer does not replay the stock prefix: %s'%tail)
+    prefix=['mov a0,(32,sp)','mov 1,d0','mov %d,a0'%0x7e4b6984]
+    # Neither decision may reach the card: the write veneer blocks in FILEFGND.
+    forbidden=re.compile(r'(_ep5_file_|_ep5_native_file_|_ep5_boot_platform|'
+                         r'_ep5_core_file_tick|_ep5_ui_owner_tick|_ep5_native_delay)')
+    for symbol in ('_ep5_ui_owner_key','_ep5_ui_owner_render'):
+        calls=calls_of(disassembly,symbol) or []
+        bad=[name for name in calls if forbidden.search(name)]
+        if bad:
+            raise ValueError('%s reaches a card/file entry: %s'%(symbol,', '.join(bad)))
+    return dict(key_site='0x7eab7b61',key_target='0x7eab7761',
+                key_continue='0x7eab7b66',key_calls=key_calls,
+                render_site='0x7e34e5ee',render_continue='0x7e34e5f8',
+                render_calls=render_calls,render_prefix=prefix,
+                ui_owner_key=symbols['_ep5_ui_owner_key'],
+                ui_owner_render=symbols['_ep5_ui_owner_render'],
+                no_file_io_on_hook_path=True)
+
+
 def check_boot_probe_order(disassembly):
     """Fail the build unless the FILEFGND veneer announces the boot first.
 
@@ -251,6 +322,7 @@ def build_stage1(out, stock, ui_static=None):
     (out/'stage1.s').write_text('\n'.join(plain)+'\n')
     probe_order=check_boot_probe_order(plain)
     camera_ui_glue=check_camera_ui_glue(plain,symbols)
+    ui_hook_binding=check_ui_hook_binding(plain,symbols)
     checked([X/'mn10300-elf-objcopy','-O','binary',elf,flat])
     initialized=symbols['_ep5_stage1_initialized_end']-STAGE1_BASE
     memory=symbols['_ep5_stage1_memory_end']-STAGE1_BASE
@@ -273,6 +345,8 @@ def build_stage1(out, stock, ui_static=None):
     for address,expected,label in stock_identity.PATCH_SITES[:7]:jump(address,expected,label)
     address,expected,label=stock_identity.PATCH_SITES[7]
     edit(address,bytes.fromhex(expected),bytes.fromhex('9501cbcbcbcb'),label)
+    # W13: the two camera-UI hook sites (key dispatch, Disp_LayerCustom entry).
+    for address,expected,label in stock_identity.PATCH_SITES[8:]:jump(address,expected,label)
     cave=STAGE1_BASE-MAIN_BASE
     if stock[cave:cave+(0x7e130000-STAGE1_BASE)]!=b'\xff'*(0x7e130000-STAGE1_BASE):
         raise ValueError('candidate code cave is occupied')
@@ -315,6 +389,7 @@ def build_stage1(out, stock, ui_static=None):
         unchanged_bytes_only_within_declared_edits=True,ui_region_within_boot_copy=0x7e110000<=UI_BASE<UI_LIMIT<=0x7e1c1800)
     report=dict(base=hex(STAGE1_BASE),initialized_bytes=initialized,memory_bytes=memory,
         boot_probe_order=probe_order,camera_ui_glue=camera_ui_glue,
+        ui_hook_binding=ui_hook_binding,
         symbols={k:hex(v) for k,v in symbols.items()},edits=edits,regions=regions,
         ui=dict(base=hex(UI_BASE),limit=hex(UI_LIMIT),entry=hex(ui['entry']),
             initialized_bytes=ui['initialized_bytes'],bss_bytes=ui['bss_bytes'],

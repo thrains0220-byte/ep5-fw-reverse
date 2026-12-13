@@ -30,6 +30,10 @@ PATCH_SITES = (
     (0x7E3F242F, "838d1da500", "_ep5_caller_entry"),
     (0x7E28DD37, "cd09012008", "_ep5_file_entry"),
     (0x7E28DE51, "fcddffffffff", "FILEFGND bounded wait"),
+    # W13: the two stock hook sites the camera-UI owner binds to. Both are the
+    # five-byte prefix/call the profile's jump form replaces byte for byte.
+    (0x7EAB7B61, "cd00fcf030", "_ep5_key_entry"),
+    (0x7E34E5EE, "43208001fc", "_ep5_render_entry"),
 )
 # Candidate code cave: freshly erased flash in the pinned image.
 CAVE_BASE = 0x7E128010

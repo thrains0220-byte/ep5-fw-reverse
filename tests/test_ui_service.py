@@ -44,7 +44,11 @@ SOURCES = [
 ]
 
 CASES = ("service_published_v2", "start_requires_idle_core", "failure_falls_back_to_stock",
-         "keys_navigate_and_confirm", "render_draws_the_page", "v1_plugin_compatibility")
+         "keys_navigate_and_confirm", "render_draws_the_page", "v1_plugin_compatibility",
+         "key_binding_consumes_and_passes_through", "key_binding_navigates_and_confirms",
+         "key_binding_opens_the_lut_enumeration", "key_binding_closes_to_stock",
+         "key_binding_requires_a_surface", "key_binding_rejects_during_capture",
+         "render_binding_draws_the_page", "render_binding_falls_back_to_stock")
 
 
 @unittest.skipUnless((WINDOWS and shutil.which("wsl.exe")) or
@@ -104,6 +108,30 @@ class UiServiceHostTests(unittest.TestCase):
 
     def test_a_v1_plugin_still_sees_the_v1_contract(self):
         self.run_case("v1_plugin_compatibility", self.card())
+
+    def test_the_key_binding_consumes_only_what_the_ui_owns(self):
+        self.run_case("key_binding_consumes_and_passes_through", self.card("key_binding_consumes_and_passes_through"))
+
+    def test_the_key_binding_navigates_and_confirms(self):
+        self.run_case("key_binding_navigates_and_confirms", self.card("key_binding_navigates_and_confirms"))
+
+    def test_the_key_binding_reaches_the_lut_enumeration_page(self):
+        self.run_case("key_binding_opens_the_lut_enumeration", self.card("key_binding_opens_the_lut_enumeration"))
+
+    def test_the_key_binding_returns_the_screen_to_stock(self):
+        self.run_case("key_binding_closes_to_stock", self.card("key_binding_closes_to_stock"))
+
+    def test_a_page_that_cannot_be_drawn_keeps_its_keys_stock(self):
+        self.run_case("key_binding_requires_a_surface", self.card("key_binding_requires_a_surface"))
+
+    def test_the_key_binding_is_disabled_while_a_capture_runs(self):
+        self.run_case("key_binding_rejects_during_capture", self.card("key_binding_rejects_during_capture"))
+
+    def test_the_render_binding_draws_the_foreground_page(self):
+        self.run_case("render_binding_draws_the_page", self.card("render_binding_draws_the_page"))
+
+    def test_a_refused_render_falls_back_to_stock(self):
+        self.run_case("render_binding_falls_back_to_stock", self.card("render_binding_falls_back_to_stock"))
 
     def test_the_config_record_persists_across_a_boot(self):
         card = self.card("persist")

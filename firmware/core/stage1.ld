@@ -14,6 +14,13 @@ _ep5_caller_error_continue = 0x7e3f246e;
 _ep5_native_file_receive = 0x7e28de40;
 _ep5_file_loop = 0x7e28dd36;
 _ep5_file_continue = 0x7e28dd3c;
+/* W13: stock key-dispatch call site and its continuation. The build replaces
+ * the five-byte `call 0x7eab7761,[d2,d3,a2,a3],48` at 0x7eab7b61 with a jump to
+ * _ep5_key_entry, which replays the call for every event the UI does not own. */
+_ep5_native_key_dispatch = 0x7eab7761;
+_ep5_key_continue = 0x7eab7b66;
+/* W13: Disp_LayerCustom body, resumed after the reproduced 3-instruction prefix. */
+_ep5_render_continue = 0x7e34e5f8;
 _ep5_native_file_open = 0x7e291515;
 _ep5_native_file_read = 0x7e2915ea;
 /* W12: the W8-proven SD write veneer (msg 0x10003, channel 0x22, frame 40). */

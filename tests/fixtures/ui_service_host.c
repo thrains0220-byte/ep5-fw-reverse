@@ -334,6 +334,144 @@ int main(int argc, char **argv)
         failures += check(page.cfg_state == EP5_UI_CFG_SAVED, "the stored record decoded");
         failures += check(page.film_on, "a fresh boot restored film on");
         failures += check(writes == 0, "reading never rewrites the record");
+    } else if (!strcmp(test, "key_binding_consumes_and_passes_through")) {
+        /* W13: the production decision, not the W12 queue entry. Unknown and
+         * closed non-OK keys stay stock; OK opens; open navigation is ours. */
+        tick();
+        struct ep5_camera_ui_page page;
+        unsigned o = opens, r = reads, w = writes, c = closes;
+        failures += check(ep5_ui_owner_armed() == 1, "an idle tick arms the hook");
+        failures += check(ep5_ui_owner_key(0x9000, 0) == 0, "an unknown key stays stock");
+        failures += check(ep5_ui_owner_key(0x9018, 0) == 0, "a non-controller event stays stock");
+        failures += check(ep5_ui_owner_key(0x9004, 0) == 0, "UP stays stock while closed");
+        failures += check(ep5_ui_owner_queued() == 0, "nothing from stock was queued");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK is the UI's while closed");
+        failures += check(ep5_ui_owner_queued() == 1, "OK was queued, not applied inline");
+        failures += check(opens == o && reads == r && writes == w && closes == c,
+                          "the key path never touches the card");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_ROOT, "OK opened ROOT");
+        failures += check(ep5_ui_owner_queued() == 0, "the file tick drained the queue");
+        failures += check(ep5_ui_owner_key(0x9006, 0) == 1, "DOWN is consumed while open");
+        failures += check(ep5_ui_owner_key(0x9000, 0) == 0, "an unknown key stays stock even open");
+        tick();
+        failures += check(page_snapshot(&page) && page.cursor == EP5_UI_ROW_FILM,
+                          "DOWN reached the page through the queue");
+        failures += check(ep5_ui_owner_events() == 2, "open + DOWN were applied");
+    } else if (!strcmp(test, "key_binding_navigates_and_confirms")) {
+        tick();
+        struct ep5_camera_ui_page page;
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK opens");
+        tick();
+        failures += check(ep5_ui_owner_key(0x9006, 0) == 1, "DOWN to FILM");
+        tick();
+        failures += check(page_snapshot(&page) && page.cursor == EP5_UI_ROW_FILM, "row is FILM");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK enters FILM");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_FILM, "FILM page");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK toggles film");
+        tick();
+        failures += check(page_snapshot(&page) && page.film_on, "film is on");
+        failures += check(ep5_ui_owner_key(0x9008, 0) == 1, "LEFT trims the strength");
+        tick();
+        failures += check(page_snapshot(&page) && page.rows[1].percent == 94, "94%");
+        failures += check(ep5_ui_owner_key(0x9014, 0) == 1, "BACK leaves FILM");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_ROOT, "back on ROOT");
+        /* Plugin page: DOWN to PLUGINS, OK enters, OK toggles slot 0. */
+        failures += check(ep5_ui_owner_key(0x9006, 0) == 1, "DOWN to PLUGINS");
+        tick();
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK enters PLUGINS");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_PLUGINS, "PLUGINS page");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK toggles plugin 0");
+        tick();
+        failures += check(page_snapshot(&page) && page.plugin_count == 2, "two slots");
+    } else if (!strcmp(test, "key_binding_opens_the_lut_enumeration")) {
+        tick();
+        struct ep5_camera_ui_page page;
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK opens ROOT");
+        tick();
+        failures += check(page_snapshot(&page) && page.cursor == EP5_UI_ROW_LUT, "LUT row first");
+        int entered = ep5_ui_owner_key(0x900c, 0);
+        tick();
+        failures += check(entered == 1, "OK is consumed by the LUT row");
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_LUT,
+                          "the LUT enumeration page owns input");
+        /* A LUT-engine key (BACK) returns to ROOT and the next BACK closes. */
+        failures += check(ep5_ui_owner_key(0x9014, 0) == 1, "BACK is consumed by the LUT page");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_ROOT, "LUT page exits to ROOT");
+    } else if (!strcmp(test, "key_binding_closes_to_stock")) {
+        tick();
+        struct ep5_camera_ui_page page;
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK opens");
+        tick();
+        failures += check(ep5_ui_owner_key(0x9008, 0) == 1, "a nav key is consumed");
+        tick();
+        failures += check(ep5_ui_owner_key(0x9014, 0) == 1, "BACK on ROOT is consumed");
+        tick();
+        failures += check(!page_snapshot(&page), "BACK on ROOT closes the menu");
+        failures += check(ep5_ui_owner_key(0x9004, 0) == 0, "closed: UP is stock again");
+        failures += check(ep5_ui_owner_key(0x9014, 0) == 0, "closed: BACK is stock again");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "closed: OK reopens");
+    } else if (!strcmp(test, "key_binding_requires_a_surface")) {
+        tick();
+        struct ep5_camera_ui_page page;
+        ep5_ui_owner_surface(0);
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 0,
+                          "a page that cannot be drawn keeps OK stock");
+        failures += check(ep5_ui_owner_render() == 0, "no surface: nothing draws");
+        tick();
+        failures += check(!page_snapshot(&page), "no invisible menu was opened");
+        ep5_ui_owner_surface(&surface);
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "with a surface OK is the UI's");
+    } else if (!strcmp(test, "key_binding_rejects_during_capture")) {
+        tick();
+        struct ep5_camera_ui_page page;
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK opens");
+        tick();
+        failures += check(page_snapshot(&page), "the menu is open");
+        core.phase = EP5_PHOTO_WAITING;
+        tick();
+        failures += check(ep5_ui_owner_armed() == 0, "a capture disarms both hooks");
+        failures += check(ep5_ui_owner_key(0x9006, 0) == 0, "DOWN during capture stays stock");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 0, "even OK during capture stays stock");
+        failures += check(ep5_ui_owner_render() == 0, "nothing draws during capture");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_ROOT && page.cursor == 0,
+                          "the rejected keys never reached the page");
+        core.phase = EP5_PHOTO_IDLE;
+        tick();
+        failures += check(ep5_ui_owner_armed() == 1, "an idle tick re-arms the hooks");
+        failures += check(ep5_ui_owner_key(0x9006, 0) == 1, "keys are the UI's again");
+    } else if (!strcmp(test, "render_binding_draws_the_page")) {
+        tick();
+        unsigned f = fills, t = texts;
+        failures += check(ep5_ui_owner_render() == 0, "closed: nothing is drawn");
+        failures += check(fills == f && texts == t, "closed: the surface was untouched");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK opens");
+        tick();
+        f = fills; t = texts;
+        failures += check(ep5_ui_owner_render() == 1, "open: the display site draws the page");
+        failures += check(fills > f && texts > t, "the module wrote into the borrowed surface");
+        f = fills; t = texts;
+        failures += check(ep5_ui_owner_render() == 1 && fills > f && texts > t,
+                          "a redraw needs no key: the render site is the trigger");
+        failures += check(opens == closes || opens == closes + 1, "card handles stay balanced");
+    } else if (!strcmp(test, "render_binding_falls_back_to_stock")) {
+        tick();
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK opens");
+        tick();
+        /* Fewer than 24x9 cells: the module refuses, which must read as "stock
+         * still owns the screen" and leave the surface untouched. */
+        static const struct ep5_wheel_surface narrow = {0, 8, 3, surface_fill, surface_text};
+        unsigned f = fills, t = texts;
+        ep5_ui_owner_surface(&narrow);
+        failures += check(ep5_ui_owner_render() == 0, "a refused draw reports stock");
+        failures += check(fills == f && texts == t, "a refused draw writes nothing");
+        ep5_ui_owner_surface(&surface);
+        failures += check(ep5_ui_owner_render() == 1, "a drawable surface draws again");
     } else if (!strcmp(test, "v1_plugin_compatibility")) {
         /* A v1 plugin sees the same object it always saw. */
         int result = ep5_core_plugin_env(&env, &core, 1);
