@@ -1,0 +1,12 @@
+{
+  "source": "W9 thrains0220-byte/ep5-w9-ui-integration tools/build_camera_ui.py output",
+  "package_bytes": 26584,
+  "initialized_bytes": 25964,
+  "bss_bytes": 4080,
+  "executable_bytes": 23088,
+  "reloc_count": 139,
+  "sha256": "6b37abbd4b0d091ceb0d4f1b494625c13b8ab50839a9a8b6903becced2b35c17",
+  "physical_camera_test": false,
+  "installable": false,
+  "camera_ready": false
+}
