@@ -35,7 +35,8 @@ def build_target(out):
     elf, binary = out / "w5-target.elf", out / "w5-target.bin"
     sources = [ROOT / "tests/fixtures/w5_guard_target.c", ROOT / "firmware/core/stage1.c",
                ROOT / "firmware/core/bootstrap.c", ROOT / "firmware/core/boot_policy.c",
-               ROOT / "firmware/core/dma_guard.c", ROOT / "firmware/core/runtime.c"]
+               ROOT / "firmware/core/boot_status.c", ROOT / "firmware/core/dma_guard.c",
+               ROOT / "firmware/core/runtime.c"]
     flags = ["-std=c99", "-Os", "-mno-am33", "-ffreestanding", "-fno-builtin",
              "-fno-tree-loop-distribute-patterns", "-fno-pic", "-fno-common",
              "-ffunction-sections", "-fdata-sections", "-Wall", "-Wextra", "-Werror",
@@ -65,7 +66,7 @@ def verify(out):
     core = build_target(out)
     runner = build_probe(ROOT / "tests/fixtures/w5_guard_probe.c", out / "cpu")
     cases = []
-    for scenario in range(8):
+    for scenario in range(16):
         run = subprocess.run([str(runner), str(core), str(scenario)], capture_output=True,
                              text=True, timeout=120)
         if run.returncode:
@@ -104,9 +105,44 @@ def verify(out):
                     f"unexpected transition results {words[8:19]}")
             require(case["order"] == "bibcb", scenario,
                     f"unexpected cache maintenance order {case['order']!r}")
-        else:
+        elif scenario == 7:
             require(words[8:16] == [0, 0, 0, 0, 0, 1, 1, 0], scenario,
                     f"unexpected geometry results {words[8:16]}")
+        elif scenario == 8:
+            # Production path, cold boot: the shipped probe reads the stock words
+            # and admits the loader, which then performs its single open attempt.
+            require(words[3] == 0 and words[4] == 0, scenario,
+                    f"probe recorded entry/reset {words[3]}/{words[4]}")
+            require(words[6] == 1, scenario, "a normal cold boot was held in STOCK")
+            require(words[8] == 1, scenario, f"expected one loader open, saw {words[8]}")
+            require(words[11] == 0x01000001 and words[12] == 0, scenario,
+                    f"probe read factor/word {words[11]:#x}/{words[12]:#x}")
+        elif scenario == 9:
+            # A recognised power-on factor that is not the stock default.
+            require(words[8] == 0, scenario, f"unproven entry opened the card {words[8]} times")
+            require(words[3] == 3 and words[2] == 15 and words[6] == 0, scenario,
+                    "the probe did not hold STOCK for an unproven entry")
+        elif scenario == 10:
+            # A low table factor (0x1506) is not evidence of a normal boot either.
+            require(words[8] == 0, scenario, f"unproven entry opened the card {words[8]} times")
+            require(words[3] == 3 and words[2] == 15, scenario,
+                    "the probe did not hold STOCK for a low table factor")
+        elif scenario == 11:
+            require(words[8] == 0, scenario, f"watchdog reset opened the card {words[8]} times")
+            require(words[2] == 2 and words[4] == 1, scenario,
+                    "the probe did not map the watchdog bit to the watchdog hold")
+        elif scenario in (12, 13, 14):
+            # This software never asserts a cold start for an abnormal word: the NMI
+            # bit, the fatal-system-error bit and an unnamed bit all hold STOCK.
+            require(words[8] == 0, scenario, f"abnormal reset opened the card {words[8]} times")
+            require(words[2] == 3 and words[4] == 2, scenario,
+                    "the probe did not hold STOCK with the unknown-reset reason")
+            require(words[6] == 0, scenario, "add-ons stayed armed after an abnormal reset")
+        else:
+            # Scenario 15: the factor is published only after the first notice.
+            require(words[8] == 0, scenario, f"late entry opened the card {words[8]} times")
+            require(words[3] == 3 and words[2] == 15, scenario,
+                    "a late unproven entry did not hold STOCK")
         cases.append(dict(name=f"scenario-{scenario}", **case))
     report = dict(scope="Production Stage1 loader gate, boot policy and frame buffer guard executed "
                        "as MN103 target code with synthetic entry/reset/geometry inputs.",
@@ -115,8 +151,12 @@ def verify(out):
                   models=["SD card contents and file open results",
                           "producer completion and physical cache lines (host callbacks record the "
                           "requested order only)",
-                          "reset cause and update entry are supplied by the fixture, not read from a camera"],
-                  not_proven=["reading the real update entry or reset cause on hardware",
+                          "the two stock boot words (0x60523a04, 0x8900) are preset memory in the "
+                          "emulator: the mapping is shipped code, the camera values are not"],
+                  not_proven=["whether the stock boot path publishes the power-on factor before "
+                              "the first FILEFGND tick on hardware",
+                              "whether the 0x8900 status word latches a reset cause across a "
+                              "watchdog reset on hardware",
                               "physical cache/DMA coherency and line granularity",
                               "power-loss behaviour of any persisted counter"],
                   source_sha256={str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
@@ -125,6 +165,7 @@ def verify(out):
                                            ROOT / "firmware/core/stage1.c",
                                            ROOT / "firmware/core/bootstrap.c",
                                            ROOT / "firmware/core/boot_policy.c",
+                                           ROOT / "firmware/core/boot_status.c",
                                            ROOT / "firmware/core/dma_guard.c",
                                            Path(__file__)]})
     (out / "verification.json").write_text(json.dumps(report, indent=2) + "\n")

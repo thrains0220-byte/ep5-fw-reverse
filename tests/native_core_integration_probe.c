@@ -6,6 +6,7 @@
 #include "emu.h"
 #include "../firmware/film.h"
 #define BASE 0x7e101020u
+#define FACTOR 0x60523a04u
 #define IMAGE_BYTES 15728576u
 #define STACK 0x60000000u
 #define CONTEXT (STACK+0xe000u+60u) /* REC parent SP+16, ART callee SP+60 */
@@ -21,6 +22,8 @@
 #define HANDLE 0x16000000u
 static uint8_t *image,*pixels,stack[65536],context[0x5000],native[0x3000],asset[220000];
 static uint8_t mmio[0x1000],cache0[2048],cache1[2048];
+/* Stock power-on factor global (0x60523a04): the production boot probe reads it. */
+static uint8_t factor_word[8];
 static uint8_t file_curmsg[4];
 static uint8_t core_file[22000],lut_file[4096],mono_file[4096],lut_asset[220000],list_file[256];
 static uint8_t pollret[8]={0xdf,0xe0,48},selectret[8]={0xdf,0,8},openret[8]={0xdf,0xf0,64};
@@ -74,6 +77,7 @@ uint8_t *mem_host(uint32_t a,uint32_t n)
     if(within(a,n,FRAME,FRAME_BYTES))return pixels+a-FRAME;
     if(within(a,n,ASSET,sizeof asset))return asset+a-ASSET;
     if(within(a,n,0x8000,sizeof mmio))return mmio+a-0x8000;
+    if(within(a,n,FACTOR,sizeof factor_word))return factor_word+a-FACTOR;
     if(within(a,n,0x28a00000,sizeof cache0))return cache0+a-0x28a00000;
     if(within(a,n,0x28a80000,sizeof cache1))return cache1+a-0x28a80000;
     return 0;
@@ -195,6 +199,9 @@ int main(int argc,char **argv)
     for(unsigned i=0;i+8<=list_n;++i)if(!memcmp(list_file+i,"MONO.E5P",8))with_mono=1;
     uint32_t bootstrap=strtoul(argv[8],0,0),state=strtoul(argv[9],0,0),finish=strtoul(argv[10],0,0);
     mmio[0x70]=3;
+    /* The stock default power-on factor. Without it the production probe reports
+     * an unproven entry and correctly holds STOCK, so nothing would load. */
+    mem_wr(FACTOR,0x01000001u,4);
     for(unsigned i=0;i<(asset_n>30000?600u:200u);++i)tick();
     if(scenario==1||scenario==2) {
         REQUIRE(!mem_rd(bootstrap+24,4)); /* 24-byte MN103 platform, then ops */

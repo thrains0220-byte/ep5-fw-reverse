@@ -56,7 +56,7 @@ HOST_TESTS = ["tests.test_native_card_bridge", "tests.test_native_core_card",
               "tests.test_stock_identity"]
 C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
                 "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager",
-                "tests.test_boot_policy", "tests.test_dma_guard",
+                "tests.test_boot_policy", "tests.test_boot_status", "tests.test_dma_guard",
                 "tests.test_lut_plugin_contract", "tests.test_plugin_contract"]
 GUI_TESTS = ["tests.test_studio_gui"]
 
@@ -85,8 +85,9 @@ TIER_SPECS = {
         "tests/test_plugin_contract.py", "tests/fixtures/plugin_abi_target.c",
         "firmware/core/boot_policy.c", "firmware/core/boot_policy.h",
         "firmware/core/dma_guard.c", "firmware/core/dma_guard.h",
-        "tests/test_boot_policy.py", "tests/test_dma_guard.py",
-        "tests/fixtures/boot_policy_host.c", "tests/fixtures/dma_guard_host.c"]},
+        "tests/test_boot_policy.py", "tests/test_boot_status.py", "tests/test_dma_guard.py",
+        "tests/fixtures/boot_policy_host.c", "tests/fixtures/boot_status_host.c",
+        "tests/fixtures/dma_guard_host.c", "tools/stock_identity.py"]},
     "2": {"needs": "mn103", "sources": [
         "plugins/film/plugin.c", "plugins/film/grain_plugin.c", "plugins/film/build_variant.py",
         "plugins/film/verify_target.py", "plugins/film/target_fixture.c", "plugins/lut/plugin.c",
@@ -254,7 +255,7 @@ def steps_for(tier, work):
                 dict(name="film-plugin-host",
                      argv=[python, "-X", "utf8", "-m", "unittest",
                            "tests.test_film_plugin", "-v"]),
-                dict(name="w5-boot-guard-target-8",
+                dict(name="w5-boot-guard-target-16",
                      argv=[python, "-X", "utf8", "tools/verify_w5_guard.py",
                            "--out", str(work / "w5-guard")],
                      out_dir=work / "w5-guard")]

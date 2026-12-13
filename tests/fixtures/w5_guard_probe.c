@@ -14,8 +14,14 @@
 #define LOW_BYTES 0x10000u
 #define CONTROL 0x2f000000u
 #define CONTROL_BYTES 0x400u
+/* The stock power-on factor global sits at 0x60523a04 in the pinned MAIN image.
+ * The fixture maps only that word, so the production probe can read it; it is a
+ * synthetic emulator mapping, not a camera RAM proposal. */
+#define FACTOR 0x60523a00u
+#define FACTOR_BYTES 0x10u
 
 static uint8_t core[CORE_BYTES], stack[65536], low[LOW_BYTES], control[CONTROL_BYTES];
+static uint8_t factor[FACTOR_BYTES];
 static unsigned code_bytes, stopped;
 uint64_t emu_ns;
 
@@ -32,6 +38,7 @@ uint8_t *mem_host(uint32_t a, uint32_t n)
     if (within(a, n, CORE, CORE_BYTES)) return core + a - CORE;
     if (within(a, n, STACK, sizeof stack)) return stack + a - STACK;
     if (within(a, n, LOW, LOW_BYTES)) return low + a - LOW;
+    if (within(a, n, FACTOR, FACTOR_BYTES)) return factor + a - FACTOR;
     if (within(a, n, CONTROL, sizeof control)) return control + a - CONTROL;
     return NULL;
 }
@@ -50,7 +57,8 @@ void mem_wr(uint32_t a, uint32_t v, int n)
     uint8_t *p;
     /* The fixture's own .bss lives inside CORE: target code writes it normally. */
     if (!within(a, n, CORE, CORE_BYTES) && !within(a, n, STACK, sizeof stack) &&
-        !within(a, n, LOW, LOW_BYTES) && !within(a, n, CONTROL, sizeof control))
+        !within(a, n, LOW, LOW_BYTES) && !within(a, n, FACTOR, FACTOR_BYTES) &&
+        !within(a, n, CONTROL, sizeof control))
         emu_abort(PC, "unqualified write %08x", a);
     p = mem_host(a, n);
     if (!p) emu_abort(PC, "unmapped write %08x", a);
@@ -90,7 +98,7 @@ int main(int argc, char **argv)
     if (argc != 3) return 2;
     code_bytes = read_file(argv[1], core, sizeof core);
     scenario = (unsigned)strtoul(argv[2], NULL, 0);
-    if (!code_bytes || scenario > 7) return 2;
+    if (!code_bytes || scenario > 15) return 2;
     memset(low, 0, sizeof low);
     memset(control, 0, sizeof control);
     control[0] = (uint8_t)scenario;

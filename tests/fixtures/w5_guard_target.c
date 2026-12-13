@@ -5,6 +5,7 @@
  */
 #include "../../firmware/core/stage1.h"
 #include "../../firmware/core/boot_policy.h"
+#include "../../firmware/core/boot_status.h"
 #include "../../firmware/core/dma_guard.h"
 #include "../../firmware/core/native_api.h"
 
@@ -162,6 +163,30 @@ void ep5_probe(void)
         RESULT[14] = (uint32_t)ep5_buf_overlaps(&guard, GUARD_DATA + 64u, 64u);
         RESULT[15] = (uint32_t)ep5_buf_overlaps(&guard, GUARD_DATA + GUARD_BYTES, 32u);
         record_order();
+    } else if (scenario >= 8) {
+        /* Production path: nothing supplies the entry or the reset cause. The
+         * fixture only presets the two stock words and then calls the shipped
+         * probe, so the argument mapping is the shipped one. */
+        static const uint32_t factors[8] = {EP5_STOCK_POWERON_FACTOR_NORMAL,
+            0x01000002u, 0x00001506u, EP5_STOCK_POWERON_FACTOR_NORMAL,
+            EP5_STOCK_POWERON_FACTOR_NORMAL, EP5_STOCK_POWERON_FACTOR_NORMAL,
+            EP5_STOCK_POWERON_FACTOR_NORMAL, EP5_STOCK_POWERON_FACTOR_NORMAL};
+        static const uint16_t words[8] = {0u, 0u, 0u,
+            EP5_STOCK_RESET_STATUS_WATCHDOG, EP5_STOCK_RESET_STATUS_NMI,
+            EP5_STOCK_RESET_STATUS_FATAL, 0x8000u, 0u};
+        unsigned slot = scenario - 8;
+        *(volatile uint16_t *)(uintptr_t)EP5_STOCK_RESET_STATUS_ADDRESS = words[slot];
+        *(volatile uint32_t *)(uintptr_t)EP5_STOCK_POWERON_FACTOR_ADDRESS = factors[slot];
+        ep5_core_boot_probe();
+        if (scenario == 15) {
+            /* A power source published only after the first notice still holds. */
+            *(volatile uint32_t *)(uintptr_t)EP5_STOCK_POWERON_FACTOR_ADDRESS = 0x01000002u;
+        }
+        for (unsigned i = 0; i < (scenario == 8 ? 10u : 300u); ++i) ep5_core_file_tick();
+        RESULT[8] = opens;
+        RESULT[11] = ep5_boot_status_factor();
+        RESULT[12] = ep5_boot_status_word();
+        record_policy();
     }
     ep5_probe_done();
 }
