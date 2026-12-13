@@ -93,9 +93,10 @@ def main():
                        ("verification/card.json", card / "manifest.json")):
         files[name] = read(path)
     head = (
-        "E-P5 1.8 相机 UI 最终候选（W12）· EXPERIMENTAL，未上机验证\n\n"
-        "本包把 W9 相机 UI 模块以固定基址静态写入 MAIN 覆盖镜像，W12 让核心发布\n"
-        "EP5_CORE_CAMERA_UI 并由 Stage1 在文件任务里激活它。包内四部分：\n"
+        "E-P5 1.8 相机 UI 最终候选（W13）· EXPERIMENTAL，未上机验证\n\n"
+        "本包把 W9 相机 UI 模块以固定基址静态写入 MAIN 覆盖镜像：W12 让核心发布\n"
+        "EP5_CORE_CAMERA_UI 并由 Stage1 在文件任务里激活它，W13 再把原厂按键分发点\n"
+        "0x7eab7b61 与 Disp_LayerCustom 0x7e34e5ee 接到 UI owner。包内四部分：\n"
         "  EP5MODS/        每次开机读取的卡上目录（CORE.BIN、插件、色表、LIST.TXT）\n"
         "  installer/      实验升级容器，安装 Stage1 + 静态 UI 区域\n"
         "  recovery/       官方 1.8 原样镜像，必须放在另一张卡单独使用\n"
@@ -110,8 +111,11 @@ def main():
         "0x7e120080 的静态入口；模型里 UI 返回 OK 并注册 ops，不再是 UNSUPPORTED。\n"
         "UI 失败（模块被拒、卡缺失、配置损坏）会撤销注册并把该次启动锁在原厂路径，\n"
         "照片链路完全不受影响；SD 写只在 FILEFGND 文件任务里发生。\n"
-        "按键/绘制的原厂绑定（0x7eab775c 分发器、Disp_LayerCustom 表面）仍未接线，\n"
-        "所以现在开机即后台激活，但真机按键还不会弹出这个菜单。\n\n"
+        "按键：未接管的事件按原样重放原厂 call，拍摄期间全部保持原厂，按键路径不做\n"
+        "文件 I/O；UI 只在拿到 RUNNING vtable 且菜单前台时消费按键。\n"
+        "绘制：Disp_LayerCustom 入口改为先问 UI 再原样执行原厂函数体，绘制失败或后\n"
+        "台时原厂画面完全不变。仍缺原厂 OSD 字体/缓冲 surface 提供者（W8 未证明），\n"
+        "交付镜像没有 surface，因此真机当前还看不到菜单、按键也按设计保持原厂语义。\n\n"
         "安装器 SHA-256：%s\n恢复包 SHA-256：%s\n"
         "每个成员的哈希见 SHA256SUMS；容器尺寸 %s 字节。\n"
         "所有报告 installable=false、camera_ready=false、physical_camera_test=false。\n"

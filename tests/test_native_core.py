@@ -51,7 +51,13 @@ class NativeCoreIntegrationTests(unittest.TestCase):
     def test_exact_stock_edits_prepared_card_and_source_evidence(self):
         report=self.report
         self.assertFalse(report['installable']);self.assertFalse(report['physical_camera_test'])
-        self.assertEqual(len(report['stage1']['edits']),8)
+        edits=report['stage1']['edits']
+        labels=[entry['label'] for entry in edits]
+        # The eight W6 profile sites plus the two W13 camera-UI hook sites; the
+        # build proved each one carried its exact stock bytes before patching.
+        self.assertEqual(len(edits),10)
+        self.assertIn('_ep5_key_entry',labels)
+        self.assertIn('_ep5_render_entry',labels)
         self.assertGreater(report['stage1']['memory_bytes'],0)
         self.assertLessEqual(report['stage1']['memory_bytes'],0x1ff0)
         self.assertLessEqual(report['core']['memory_bytes'],0x5000)

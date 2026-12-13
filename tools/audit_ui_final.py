@@ -141,6 +141,29 @@ def main():
           and glue["write_veneer_forward"] == ["_ep5_native_file_write"],
           "boot->write is the W8-proven veneer %#x (FILEFGND msg 0x10003)"
           % glue["write_target"])
+    # W13: both stock hook sites are bound, in the image and in the report.
+    binding = stage1.get("ui_hook_binding") or {}
+    check("ui_hook_key_binding",
+          binding.get("key_site") == "0x7eab7b61"
+          and binding.get("key_target") == "0x7eab7761"
+          and binding.get("key_continue") == "0x7eab7b66"
+          and binding.get("key_calls") == ["_ep5_ui_owner_key", "_ep5_native_key_dispatch"]
+          and binding.get("no_file_io_on_hook_path") is True,
+          "0x7eab7b61 -> key veneer: owner decision, then the stock call replay; "
+          "no file I/O on the hook path")
+    check("ui_hook_render_binding",
+          binding.get("render_site") == "0x7e34e5ee"
+          and binding.get("render_continue") == "0x7e34e5f8"
+          and binding.get("render_calls") == ["_ep5_ui_owner_render"]
+          and binding.get("render_prefix") == ["mov a0,(32,sp)", "mov 1,d0",
+                                               "mov %d,a0" % 0x7E4B6984],
+          "0x7e34e5ee -> render veneer: owner draw decision, stock prefix replayed, "
+          "stock body continues")
+    labels = {entry["label"] for entry in stage1["edits"]}
+    check("ui_hook_sites_patched",
+          {"_ep5_key_entry", "_ep5_render_entry"} <= labels,
+          "both W13 sites are declared stock edits (labels: %s)" % ", ".join(sorted(labels)))
+
     ctx = constant(header, "EP5_UI_CTX_OFFSET")
     check("service_context_matches_the_image",
           ctx == ui["initialized_bytes"] == ui["service_context"]["offset"]
@@ -211,6 +234,7 @@ def main():
                   sha256=core["sha256"]),
         arena=dict(base=hex(ARENA[0]), limit=hex(ARENA[1]), bytes=ARENA_BYTES,
                    per_module_caps=[1024, 3072], changed=False),
+        hooks=dict(binding=binding),
         activation=dict(camera_ui_service=service, startup_scratch_bytes=core["startup_scratch_bytes"],
                         stage1_glue=glue, service_context=ui["service_context"],
                         ui_service_state_hex=hex(service["ui_service_state"]) if service.get("ui_service_state") else None,

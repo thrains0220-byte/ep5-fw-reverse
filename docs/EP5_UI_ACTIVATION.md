@@ -162,3 +162,22 @@ python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/w12-tier0
 python -X utf8 tools/run_plugin_tests.py --tier 1 --out build/evidence/w12-tier1.json --force
 python -X utf8 -m unittest tests.test_ui_service -v
 ```
+
+## 9. W13：原厂按键/绘制绑定（追加）
+
+W12 的激活链没有改动；W13 只是把 `ep5_ui_owner_key` 与
+`ep5_ui_owner_render` 接到 W8 已证的两个原厂 site：
+
+| site | stock 形态 | W13 |
+|---|---|---|
+| `0x7eab7b61` | `call 0x7eab7761,[d2,d3,a2,a3],48` | 5 字节跳转到 `_ep5_key_entry`；未接管的事件原样重放该 call |
+| `0x7e34e5ee` | `mov a0,(32,sp)` + `mov 1,d0` + `mov 0x7e4b6984,a0` | 5 字节跳转到 `_ep5_render_entry`；veneer 先问 owner，再重放三条前缀回 `0x7e34e5f8` |
+
+`ep5_ui_owner_tick` 新增 `armed`：只有拿到 RUNNING vtable 的 idle tick 才 arm；
+拍摄/排空/失败的 tick 会 disarm 并清空按键队列。两个决策函数都返回 0（交还原厂）
+除非 owner 已 arm、菜单在前台并且绑定了可绘制 surface；按键路径不做文件 I/O。
+
+CORE.BIN、ABI v1、UI 安全区与 4 KiB arena 均未改动（CORE 仍 20,404/20,480 B）。
+契约、证据分级、测试与仍未绑定项见 `docs/EP5_UI_HOOK_BINDING.md`。真机仍看不到
+菜单：交付镜像没有原厂 OSD surface 提供者（字体/缓冲/像素格式未证明），按键按
+设计保持原厂语义。

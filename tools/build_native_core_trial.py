@@ -22,11 +22,12 @@ STAGE1_BASE=0x7e128010
 def compose(stock,overlay,stage1_bytes,ui_bytes,profile):
     """Rebuild the delivered MAIN overlay from stock plus its declared regions.
 
-    Every byte of the overlay must be explained: the eight stock patch sites, the
-    Stage1 window and - since W11 - the camera-UI static region. Nothing else may
+    Every byte of the overlay must be explained: the ten stock patch sites (the
+    W6 profile set plus the W13 camera-UI key/render hook sites), the Stage1
+    window and - since W11 - the camera-UI static region. Nothing else may
     differ, so a container can never carry an undeclared edit.
     """
-    if len(profile['edits'])!=8 or {int(e['address'],16) for e in profile['edits']}!=ADDRESSES:
+    if len(profile['edits'])!=len(ADDRESSES) or {int(e['address'],16) for e in profile['edits']}!=ADDRESSES:
         raise ValueError('unexpected native patch set')
     regions={int(r['address'],16) for r in profile['regions']}
     if regions!={STAGE1_BASE,UI_BASE}:
@@ -109,8 +110,11 @@ def build(stock_path,build_path,out,source_archive=None):
         '使用独立备份卡，先备份照片；两文件夹均保留在卡根目录。原厂恢复包须放另一张卡，不能混放。\n'
         '核对卡上升级文件SHA-256，再使用仓库已核对的 E-P5 SD 更新方式。READ-SD-UPDATE.txt 附原有说明；其中RC2实拍只证明历史包，不能当成本版验证。\n'
         '本版把相机 UI 模块静态写入 MAIN 覆盖镜像 (0x7e120080-0x7e128000, 32,640 B 区域)，'
-        'BSS 4,080 B 由模块入口清零，不从卡上流式装载。随包核心仍只发布 ABI v1，不提供相机 UI 服务，'
-        '因此该 UI 目前处于待机：入口返回 UNSUPPORTED，原厂菜单不受影响。\n'
+        'BSS 4,080 B 由模块入口清零，不从卡上流式装载。随包核心发布 EP5_CORE_CAMERA_UI，'
+        'Stage1 在文件任务里启动静态 UI 入口；W13 另把原厂按键分发点 0x7eab7b61 与 '
+        'Disp_LayerCustom 0x7e34e5ee 接到 UI owner，未接管的事件和绘制一律按原样回原厂。\n'
+        '仍缺已证明的原厂 OSD 字体/缓冲 surface 提供者，随包镜像没有 surface，'
+        '因此真机目前看不到这个菜单，按键也按设计保持原厂语义；这不是已可用的机内 UI。\n'
         '正常启动后默认名单加载 LUT.E5P 和 Warm Negative 17³ 色表；它是未按本机校色的原创测试风格。\n'
         '当前入口：ART 针孔 I、对比度0、4:3、最大尺寸JPEG/RAW+JPEG、ISO200基线、处理阶段0。\n'
         '高处理阶段、其它ART/画幅/输出类型均旁路原厂；不能把所有无效果情况当作加载成功。\n'
@@ -143,8 +147,10 @@ def build(stock_path,build_path,out,source_archive=None):
             'firmware_sha256':digest,'stock_sha256':STOCK_SHA256,'stage1_sha256':profile['stage1_sha256'],
             'ui_region':dict(base=profile['ui']['base'],limit=profile['ui']['limit'],
                 memory_bytes=profile['ui']['memory_bytes'],bin_sha256=profile['ui']['bin_sha256'],
-                static_in_image=True,active=False,
-                active_blocker='the packaged core advertises ABI v1 only; a v2 core must publish EP5_CORE_CAMERA_UI'),
+                static_in_image=True,active=True,
+                activation='W12: the packaged core publishes EP5_CORE_CAMERA_UI and Stage1 starts the static entry on the file task',
+                visible=False,
+                visible_blocker='W13 binds both stock hook sites, but no proven OSD fill/text surface provider exists yet (W8 unproven); the delivered image draws nothing and keys keep their stock meaning'),
             'core_sha256':full['core']['sha256'],'changed_blocks':['MAIN'],'unchanged_blocks':[1,2,3],
             'decoded_main_matches_cpu_test':True,'archives':[trial,recovery]}
     (out/'manifest.json').write_text(json.dumps(result,indent=2)+'\n')
