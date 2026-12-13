@@ -32,10 +32,15 @@ scope and remain unproven**; nothing here claims on-camera verification.
 The service vtable `struct ep5_camera_ui_ops` (camera_ui.h) exposes
 `open/close/foreground/key/dial/release/step/page/draw/capture/effect_allowed`.
 
-**CORE.BIN does not publish this service.** The profile runtime is 13,536 B
-initialized / 20,408 B memory against the 20,480 B slot at `0x7e12a000..0x7e12f000`
-(~72 B headroom). The UI is therefore an SD-loaded core/plugin-arena service, not
-linked into CORE.BIN. Publishing it on-camera is W8 work.
+**W12 publishes this service from CORE.BIN** (`firmware/core/camera_ui_service.c`
+together with the `ep5_core_api_v2` object in `photo_core.c`): the runtime
+advertises `EP5_CAP_CAMERA_UI_V2`, answers `service_query(EP5_CORE_CAMERA_UI)` with
+the module's ops and keeps `EP5_CORE_ABI` at 1 with the v1 header at offset 0. The
+896 B it needed came from the W10 split plan (`state.scratch` 4,096 -> 3,200 B),
+so the core sits at 20,368 B of its 20,480 B slot with the 4 KiB arena untouched.
+The UI itself is still **not linked into CORE.BIN**: it stays the static image in
+the W10 safe region and Stage1 starts it on the file task
+(`docs/EP5_UI_ACTIVATION.md`).
 
 ## 2. Menu state machine and keys
 

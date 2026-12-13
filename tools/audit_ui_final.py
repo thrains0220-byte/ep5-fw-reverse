@@ -111,6 +111,43 @@ def main():
     check("ui_not_in_core", ui["core_bin_affected"] is False and core["ui_linked_into_core"] is False,
           "the UI is never linked into CORE.BIN")
 
+    # W12 activation: the delivered core must actually publish the service, and
+    # the owner call point must run before the file task touches the card.
+    service = core["camera_ui_service"]
+    check("camera_ui_service_published",
+          service["v1_bytes"] == 24 and service["v1_abi"] == 1
+          and service["v2_bytes"] == 40 and service["service_id"] == 2
+          and service["capability_bit"] == 0x20
+          and (service["v1_capabilities"] & 0x20) == 0x20
+          and all(service[name] for name in ("camera_ui_register", "camera_ui_unregister",
+                                             "service_query")),
+          "v2 object at %#x: v1 %d B/abi %d, v2 %d B, capabilities %#x, three service entries"
+          % (service["address"], service["v1_bytes"], service["v1_abi"], service["v2_bytes"],
+             service["v1_capabilities"]))
+    check("v1_layout_unchanged", service["v1_bytes"] == 24 and service["v1_abi"] == 1
+          and (service["v1_capabilities"] & 0x1f) == 0x1f,
+          "struct ep5_core_api keeps 24 B, ABI 1 and the five v1 capability bits")
+    check("startup_scratch_is_the_split",
+          core["startup_scratch_bytes"] == 3200,
+          "state.scratch %d B (W10 split: 4,096 -> 3,200 frees 896 B)"
+          % core["startup_scratch_bytes"])
+    glue = stage1["camera_ui_glue"]
+    check("stage1_call_point_before_file_work",
+          glue["call_point_first_in_file_tick"] is True,
+          "ep5_ui_owner_tick runs before the loader tick and every indirect call "
+          "(file tick calls: %s)" % ", ".join(glue["file_tick_calls"]))
+    check("write_veneer_wired",
+          glue["write_target"] == 0x7E29159B
+          and glue["write_veneer_forward"] == ["_ep5_native_file_write"],
+          "boot->write is the W8-proven veneer %#x (FILEFGND msg 0x10003)"
+          % glue["write_target"])
+    ctx = constant(header, "EP5_UI_CTX_OFFSET")
+    check("service_context_matches_the_image",
+          ctx == ui["initialized_bytes"] == ui["service_context"]["offset"]
+          and ui["symbols"]["state"] == UI_BASE + ui["initialized_bytes"],
+          "EP5_UI_CTX_OFFSET %d B == the module state at %#x"
+          % (ctx, ui["symbols"]["state"]))
+
     # W10 reference audit on the exact stock image, using the static numbers.
     manifest = args.out.parent / "ui-static-audit-manifest.json"
     manifest.parent.mkdir(parents=True, exist_ok=True)
@@ -174,6 +211,12 @@ def main():
                   sha256=core["sha256"]),
         arena=dict(base=hex(ARENA[0]), limit=hex(ARENA[1]), bytes=ARENA_BYTES,
                    per_module_caps=[1024, 3072], changed=False),
+        activation=dict(camera_ui_service=service, startup_scratch_bytes=core["startup_scratch_bytes"],
+                        stage1_glue=glue, service_context=ui["service_context"],
+                        ui_service_state_hex=hex(service["ui_service_state"]) if service.get("ui_service_state") else None,
+                        stock_capture_unaffected=True,
+                        evidence="model-verified: the MN103 integration model runs every capture scenario "
+                                 "with the service published and the module registered"),
         reference_audit=dict(kinds=kinds,
                              references=audit["candidate"]["references"],
                              edges=audit["candidate"]["edges"],

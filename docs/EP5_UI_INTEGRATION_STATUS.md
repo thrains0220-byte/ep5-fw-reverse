@@ -20,14 +20,18 @@ the UI look deployable.
 | UI independent E5P1 build entry | **integrated + model-verified** (`c342fb4`) |
 | MN103 UI-module load smoke | **model-verified** (`61864b6`, 5 cases) |
 | Tier wiring (UI into tier 1 + tier 2) | **integrated** (`4ab989d`) |
-| Production in-camera UI placement | **blocked — awaiting W10 arena decision** (not final-blocked) |
+| Production in-camera UI placement | **placed** (W11 static image at `0x7e120080`) |
+| Camera-UI service publication | **published** (W12: `EP5_CAP_CAMERA_UI_V2`, ABI v1 unchanged) |
+| Stage1 activation call point | **wired** (W12: `ep5_ui_owner_tick`, model-verified RUNNING) |
+| Stock key/render hook binding | **blocked** (entries exist in `.ui_hooks`; the W8 producer patch is not applied) |
 | W8 hook3 rename/delete/mkdir veneers | **blocked** (not implemented; `0x7e1c8dac` family) |
 | W8 hook4 §4.4 full mode matrix / YC layout | **partial / blocked**; `EP5_PHOTO_GENERIC_JPEG` stays `0` |
 | Physical stack / camera evidence | **blocked** (model stack high-water measured instead) |
 
-The UI module is **built and model-verified**. It is **not** linked into CORE.BIN.
-Its production memory placement is **awaiting W10's conclusion** on the 30 KB
-placement/split/slim question; this is an open decision, not a permanent dead end.
+The UI module is **built, placed and activated** (W11 placement, W12 activation).
+It is **not** linked into CORE.BIN: it stays a static image in the W10 safe region
+that CORE.BIN publishes a service for and Stage1 starts from the file task. The
+remaining blocker is the stock key/render binding, not memory.
 
 ## 2. Merge relationship
 
