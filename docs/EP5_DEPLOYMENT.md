@@ -85,7 +85,7 @@ python -X utf8 tools/verify_native_card.py --card build/deploy/film-grain `
 
 1. 拷出相机内全部照片/视频并核对数量与总字节。
 2. 记录当前设置：ART 模式（本候选只覆盖**针孔 I**）、图像模式、画幅（全尺寸 4:3）、保存格式、存储设置。
-3. 准备官方 1.8 恢复包：`data/ep5-stock/OLY_E_108_1800_0000_0000.BIN`（SHA-256 `dfe255e4d5a43329712c1fdfd6861ee1f3ef54a268b6096628bf045d8cc590df`）按 `docs/UPDATE_LED.md` 的官方更新流程单独放一张卡，与候选卡物理分开；该包不包含任何 EP5 核心或插件文件。
+3. 准备官方 1.8 恢复包：`data/ep5-stock/OLY_E_108_1800_0000_0000.BIN`，**44,826,624 B，SHA-256 `cc59a4e13b3bf6c46405bd396975cb9c93a7634b7a4a36822259b1fc498b5cfd`**（这是原厂升级容器；`dfe255e4…` 是它解码后的 MAIN 镜像哈希，用于核对补丁点，**不是**恢复文件的指纹——W4 文档此处写反，W5 更正）。按 `docs/UPDATE_LED.md` 的官方更新流程单独放一张卡，与候选卡物理分开；该包不包含任何 EP5 核心或插件文件。项目重建的恢复容器在 `DCOLYMP/E1089999.BIN`，同一个 `cc59a4e1…` 指纹。
 4. 校对候选卡：`SHA256SUMS` 与 `verify_native_card.py` 输出一致；不得手工改名或混入其它卡包文件。
 5. 电池充满（官方更新要求），相机已关机、未连 USB。
 
@@ -191,7 +191,7 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 ### 8.3 强制操作规则
 
 1. **恢复/更新必须使用物理独立的卡**：候选卡（含 `EP5MODS/`）拔出，只插恢复卡。不得同一张卡同时放 `EP5MODS/` 与官方更新 BIN。
-2. **官方恢复包独立于 EP5 核心**：恢复卡只含官方 1.8 原样镜像（`OLY_E_108_1800_0000_0000.BIN`，SHA-256 `dfe255e4d5a43329712c1fdfd6861ee1f3ef54a268b6096628bf045d8cc590df`）+ 原厂 `DCOLYMP` 目录结构，**不含** `CORE.BIN`、`LIST.TXT`、`Stage1.research.bin` 或任何 `.E5P`/`.CFG`/`.LUT`。恢复包由 `tools/build_native_core_trial.py` 从原厂镜像生成，不得从候选卡派生。
+2. **官方恢复包独立于 EP5 核心**：恢复卡只含官方 1.8 升级容器（`OLY_E_108_1800_0000_0000.BIN` 或项目重建的 `DCOLYMP/E1089999.BIN`，**44,826,624 B，SHA-256 `cc59a4e1…`**）+ 原厂 `DCOLYMP` 目录结构，**不含** `CORE.BIN`、`LIST.TXT`、`Stage1.research.bin`、`manifest.json` 或任何 `.E5P`/`.ep5p`/`.CFG`/`.LUT`。恢复包由 `tools/build_native_core_trial.py` 从原厂镜像生成，不得从候选卡派生。`tools/verify_recovery_card.py` 会按上面的指纹与禁止清单核对，并对“同一路径/嵌套/同一卷”给出显式结论（同卷只证明路径独立，不假装证明物理介质独立）。
 3. 每次刷写前用恢复包**自身的** SHA-256 指纹核对（不依赖候选卡的 `SHA256SUMS`）。
 4. 更新过程中严格按官方灯态判断（`docs/UPDATE_LED.md`）：常亮=处理中；成功路径随后进入约每秒两次的均匀闪烁并等待电源开关；一旦出现快闪/成组闪无法辨认，保持供电并记录灯态，不要按“成功”处理。
 5. 更新完成、正常开机后重新执行第 6 节冷启动与对照。

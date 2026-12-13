@@ -130,6 +130,10 @@ class RecoveryCardTests(unittest.TestCase):
                                        hashlib.sha256(self.image).hexdigest())
         self.patch.start()
         self.addCleanup(self.patch.stop)
+        # The pinned size is checked too, so the synthetic card declares its own.
+        self.size = mock.patch.object(si, "RECOVERY_BYTES", len(self.image))
+        self.size.start()
+        self.addCleanup(self.size.stop)
 
     def test_clean_recovery_card_is_accepted(self):
         report = si.recovery_card(self.recovery)
@@ -139,15 +143,18 @@ class RecoveryCardTests(unittest.TestCase):
 
     def test_every_addon_artefact_is_refused(self):
         for name in ("CORE.BIN", "LIST.TXT", "Stage1.research.bin", "LUT.E5P", "GRAIN.E5P",
-                     "FILM0001.CFG", "L0000001.LUT", "manifest.json", "SHA256SUMS"):
+                     "FILM0001.CFG", "L0000001.LUT", "manifest.json", "EP5MODS/LIST.TXT"):
             with self.subTest(name=name):
                 path = self.recovery / name
+                path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"x")
                 with self.assertRaises(si.StockIdentityError) as caught:
                     si.recovery_card(self.recovery)
                 self.assertEqual(caught.exception.reason, "EP5_RECOVERY_NOT_INDEPENDENT")
                 self.assertIn(name, caught.exception.detail)
                 path.unlink()
+                if path.parent != self.recovery:
+                    path.parent.rmdir()
 
     def test_stack1_named_file_inside_a_subdirectory_is_refused(self):
         nested = self.recovery / "EP5MODS"
@@ -178,10 +185,31 @@ class RecoveryCardTests(unittest.TestCase):
         self.assertIn("candidate", report)
 
     def test_modified_recovery_image_is_refused(self):
-        (self.recovery / si.RECOVERY_NAME).write_bytes(b"modified")
+        # Same size, one changed byte: the container hash is the identity.
+        broken = bytearray(self.image)
+        broken[-1] ^= 0x01
+        (self.recovery / si.RECOVERY_NAME).write_bytes(bytes(broken))
         with self.assertRaises(si.StockIdentityError) as caught:
             si.recovery_card(self.recovery)
         self.assertEqual(caught.exception.reason, "EP5_RECOVERY_HASH")
+
+    def test_truncated_recovery_image_is_refused(self):
+        (self.recovery / si.RECOVERY_NAME).write_bytes(self.image[:-1])
+        with self.assertRaises(si.StockIdentityError) as caught:
+            si.recovery_card(self.recovery)
+        self.assertEqual(caught.exception.reason, "EP5_RECOVERY_SIZE")
+
+    def test_rebuild_inside_dcolymp_is_accepted_and_sidecars_allowed(self):
+        # The project rebuild lives at DCOLYMP/E1089999.BIN; checksum sidecars and
+        # the readme are not add-on artefacts.
+        root = self.root / "rebuild"
+        (root / si.RECOVERY_DIR).mkdir(parents=True)
+        (root / si.RECOVERY_CONTAINER).write_bytes(self.image)
+        (root / "SHA256SUMS").write_text("x\n", encoding="utf-8")
+        (root / "READ-ME.txt").write_text("x\n", encoding="utf-8")
+        report = si.recovery_card(root)
+        self.assertEqual(report["image"], si.RECOVERY_CONTAINER)
+        self.assertEqual(report["addon_files_found"], [])
 
     def test_missing_image_or_directory_is_refused(self):
         (self.recovery / si.RECOVERY_NAME).unlink()

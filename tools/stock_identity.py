@@ -113,13 +113,18 @@ def verify_file(path):
     return verify(Path(path).read_bytes())
 
 
+# The official recovery medium holds the *vendor updater container*, not the
+# decoded MAIN image the patches are verified against. Their hashes differ, and
+# confusing them would make an operator reject a correct recovery card.
+RECOVERY_SHA256 = "cc59a4e13b3bf6c46405bd396975cb9c93a7634b7a4a36822259b1fc498b5cfd"
 RECOVERY_NAME = "OLY_E_108_1800_0000_0000.BIN"
+RECOVERY_BYTES = 44826624
 RECOVERY_DIR = "DCOLYMP"
-RECOVERY_SHA256 = STOCK_HASH
+RECOVERY_CONTAINER = f"{RECOVERY_DIR}/E1089999.BIN"
 # The recovery card must stay independent of the candidate: no add-on artefact of
-# any kind, in any case, at any depth.
-FORBIDDEN_SUFFIXES = (".e5p", ".ep5p", ".cfg", ".lut", ".bin")
-FORBIDDEN_NAMES = ("core.bin", "list.txt", "stage1.research.bin", "manifest.json", "sha256sums")
+# any kind, in any case, at any depth. Checksum/readme sidecars are allowed.
+FORBIDDEN_SUFFIXES = (".e5p", ".ep5p", ".cfg", ".lut")
+FORBIDDEN_NAMES = ("core.bin", "list.txt", "stage1.research.bin", "manifest.json")
 
 
 def recovery_card(recovery, candidate=None):
@@ -128,13 +133,21 @@ def recovery_card(recovery, candidate=None):
     if not recovery.is_dir():
         raise StockIdentityError("EP5_RECOVERY_MISSING", f"{recovery} is not a directory")
     root = recovery.resolve()
-    image = root / RECOVERY_NAME
-    if not image.is_file():
-        raise StockIdentityError("EP5_RECOVERY_MISSING", f"{RECOVERY_NAME} is not on the card")
-    digest = hashlib.sha256(image.read_bytes()).hexdigest()
+    # Either the vendor file at the card root or the rebuild inside DCOLYMP/: both
+    # are the same updater container and are verified by its own SHA-256.
+    image = next((root / name for name in (RECOVERY_NAME, RECOVERY_CONTAINER)
+                  if (root / name).is_file()), None)
+    if image is None:
+        raise StockIdentityError("EP5_RECOVERY_MISSING",
+                                 f"neither {RECOVERY_NAME} nor {RECOVERY_CONTAINER} is on the card")
+    data = image.read_bytes()
+    if len(data) != RECOVERY_BYTES:
+        raise StockIdentityError("EP5_RECOVERY_SIZE",
+                                 f"{image.name} is {len(data)} B, expected {RECOVERY_BYTES}")
+    digest = hashlib.sha256(data).hexdigest()
     if digest != RECOVERY_SHA256:
         raise StockIdentityError("EP5_RECOVERY_HASH",
-                                 f"{RECOVERY_NAME} hash {digest} != {RECOVERY_SHA256}")
+                                 f"{image.name} hash {digest} != {RECOVERY_SHA256}")
     if not (root / RECOVERY_DIR).is_dir():
         raise StockIdentityError("EP5_RECOVERY_LAYOUT", f"{RECOVERY_DIR}/ is missing")
     offenders = []
@@ -142,15 +155,19 @@ def recovery_card(recovery, candidate=None):
         if not path.is_file():
             continue
         name = path.name.lower()
+        relative = path.relative_to(root).as_posix()
+        allowed_container = relative in (RECOVERY_NAME, RECOVERY_CONTAINER)
         if name in FORBIDDEN_NAMES or name.startswith("stage1") or \
-                (name.endswith(FORBIDDEN_SUFFIXES) and name != RECOVERY_NAME.lower()):
-            offenders.append(str(path.relative_to(root)))
+                (name.endswith(FORBIDDEN_SUFFIXES) and not allowed_container):
+            offenders.append(relative)
     if offenders:
         raise StockIdentityError("EP5_RECOVERY_NOT_INDEPENDENT",
                                  "the recovery card contains add-on files: " + ", ".join(offenders))
-    report = dict(recovery=str(root), image=RECOVERY_NAME, sha256=digest,
-                  directory=RECOVERY_DIR, addon_files_found=[], independent_of_candidate=None,
-                  physical_media_proven=False)
+    report = dict(recovery=str(root), image=str(image.relative_to(root)).replace("\\", "/"),
+                  bytes=len(data), sha256=digest, directory=RECOVERY_DIR,
+                  addon_files_found=[], independent_of_candidate=None,
+                  physical_media_proven=False,
+                  decoded_main_sha256=STOCK_HASH)
     if candidate is not None:
         candidate = Path(candidate)
         if not candidate.is_dir():
