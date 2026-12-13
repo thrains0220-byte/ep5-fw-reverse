@@ -286,7 +286,105 @@ jog 入口语义：
 
 ## Hook 2：绘制/OSD 表面
 
-（进行中；已有基线见 `docs/EP5_DISPLAY_API.md`、`docs/EP5_ART_DRAW_CHAIN.md`。）
+基线见 `docs/EP5_DISPLAY_API.md`、`docs/EP5_ART_DRAW_CHAIN.md`。本节给出
+`Disp_LayerCustom` 的完整命名参数结构、真实调用方、以及**异步绘制**的关键结论。
+
+### 2.1 `Disp_LayerCustom 0x7e34e5ee` 参数结构（proven-static）
+
+入口 `mov a0,(32,sp)` 保存参数指针；随后逐字段调用日志助手
+`call 0x7e34dd16,[d2],8`，其 `A0` 指向**字段名字符串**，据此无猜测地还原布局。
+顶层参数（`A0` 所指）：
+
+| 偏移 | 字段 | 类型 | 证据 |
+|---|---|---|---|
+| +0 | `bg` 指针 → {r+0,g+1,b+2} | ptr→3×byte | `0x7e34e60f` `mov (a0),a1` + `movbu (a1)/(1,a1)/(2,a1)` |
+| +4 | `img1_info` 指针 | ptr | `0x7e34e64a` `add 4,d0` → (24,sp) |
+| +8 | `img2_info` 指针 | ptr | `0x7e34e7a8` `add 8,d0` |
+| +12 | `img3_info` 指针 | ptr | `0x7e34e906` `add 12,d0` |
+| +16 | `osd1_info` 指针 | ptr | `0x7e34ea64` `add 16,d3` |
+| +20 | `osd2_info` 指针 | ptr | `0x7e34ebc0` `add 20,a3` |
+| +24 | `osd3_info` 指针 | ptr | `0x7e34ecf6` `add 24,a2` |
+| +28 | `osd_mixorder` | u32 | `0x7e34ee41` `add 28` + `mov (a0),d1`；串 `0x7e4b79c1` |
+| +32 | `osd_blink_cycle` | byte | `0x7e34ee2e` `add 32` + `movbu`；串 `0x7e4b79e7` |
+| +33 | `color_range` | byte | `0x7e34ee57` `add 33` + `movbu`；串 `0x7e4b7a10` |
+
+每个 `layer_info`（img/osd 通用，32 字节；NULL 指针被跳过）：
+
+| 偏移 | 字段 | 指向结构 |
+|---|---|---|
+| +0 | `from_area` | {HW+0 u16, VW+2 u16} |
+| +4 | `from_target` | {HW, VW} |
+| +8 | `from_coordinate` | {x+0 u16, y+2 u16} |
+| +12 | `to_target` | {HW, VW} |
+| +16 | `to_coordinate` | {x, y} |
+| +20 | `address_trans[0]` | u32 |
+| +24 | `address_trans[1]` | u32 |
+| +28 | `layer_type` | byte |
+
+证据（img1 组）：`mov (8,a0),a0`/`mov (12,a0),a0`/`mov (16,a0),a0`
+（`0x7e34e6c6/6fe/736`），`mov (20,a0),d1`/`mov (24,a0),d1`/`movbu (28,a0),d1`
+（`0x7e34e770/784/798`）；六组完全同构。字段名串例：
+`0x7e4b69fb = "Disp_LayerCustom param->img1_info->from_area->HW"`。
+
+### 2.2 真实调用方与帧契约（proven-static）
+
+全 MAIN 扫描 `call`（cd/dd，目标=PC+位移）得 `Disp_LayerCustom` 的 **7 个直接调用方**，
+全部 `call 0x7e34e5ee,[d2,d3,a2,a3],80`：`0x7e650246 / 0x7e662e3b / 0x7e704170 /
+0x7e7bf63a / 0x7e7c7319 / 0x7e7d687f / 0x7e875824`。函数尾 `0x7e34efa6`
+`ret [d2,d3,a2,a3],80`，帧 80 与调用方一致。调用方在栈上构造参数后
+`mov (32,sp),a0` 传入（例 `0x7e650244`）。`Disp_UpdateScreen 0x7e34deac`
+无直接 `call`（经指针/表分发），其参数为 img_handle[0..2] u32 +0/+4/+8、
+osd_handle[0..2] u32 +12/+16/+20、img_trans[0..2] u16 +40/+42/+44、through_permit、bg->r/g/b。
+
+### 2.3 绘制是异步消息投递（proven-static，关键）
+
+`Disp_LayerCustom` 先把参数**整理进自身栈帧**（缓冲地址助手 `0x7e34e1a1` 发布两个
+缓冲指针到 sp+36/sp+40；尾部把 layer_type/osd_mixorder/color_range 写入该缓冲），
+再按显示状态全局 `0x602ac804` 分支：
+- `==1`：走 `0x7e388266`/`0x7e35477f`/`0x7e34e1dd`/`0x7e354852`；
+- `!=1`：`call 0x7e354e62,[d2,d3,a2,a3],28`，`A0=整理后结构`、`D1=6`、`A1=api 串 0x7e4b662a`。
+
+绘制服务 `0x7e354e62` 把请求写入 **128 槽环形缓冲**（计数全局 `0x605da85c`，
+`0x7e354e7e` 与 127 比较回绕），随后 `call 0x7e13452b,[d2,d3],12` —— 与文件服务
+**同一个 RTOS 消息发送**。结论：**Disp_* 不在调用方任务里画屏，而是投递消息给显示
+任务异步执行**；参数指针所指数据必须在消息被消费前保持有效。调用方无需是显示任务，
+但须保证参数生命周期。这解释了为何不能在按键/绘制回调里做阻塞卡 I/O。
+
+### 2.4 动态证据：最小可用 render hook 证明（proven-model，本次新增）
+
+`tools/ep5_render_hook_probe.c` + `tools/validate_render_hook_probe.py`：在 MN103 模型上
+执行**真实 `Disp_LayerCustom`**，参数为合成结构（bg + 6 层共享一个只读 layer_info）。
+高频日志/字段报告助手与另一分支显示服务用**匹配的 `ret` 指令**替换；缓冲地址助手
+`0x7e34e1a1` 换成发布两个 scratch 指针的桩；绘制服务 `0x7e354e62` 被拦截以记录
+被投递的整理后参数。已证明：
+
+1. 命名参数结构被无fault读取并整理进函数自身帧；
+2. 到达绘制服务 `0x7e354e62`，`D1=6`、`A1=0x7e4b662a`、`A0` 指向栈内整理后结构
+   （即异步消息投递路径被真实走到）；
+3. `ret [d2,d3,a2,a3],80` 返回，SP 恢复到调用前；
+4. 负向控制：非 NULL 但未映射的 `img1_info` 指针在字段报告解引用处 abort
+   （`0x7e34e65a` unmapped read），证明参数被真实读取而非空操作。
+
+关键 ISA 事实（探针据此实现）：MN103 `call` 仅按 imm8 移动 SP，返回地址存于
+`[SP+imm8]`（寄存器保存写入预留区但不额外动 SP）；`ret ...,imm8` 先 `SP+=imm8`
+再 `PC=[SP]`。复现：`python tools/validate_render_hook_probe.py`。
+
+### 2.5 Hook 2 小结
+
+- proven-static：`Disp_LayerCustom` 完整命名参数结构（顶层 + layer_info）、7 个真实
+  调用方与帧 80、`Disp_UpdateScreen` 参数、**异步消息投递绘制**（环形缓冲 + `0x7e13452b`）、
+  显示状态门 `0x602ac804`。
+- proven-model：**真实 `Disp_LayerCustom` + 合成参数的最小可用 render hook 证明**
+  （参数读取/整理、异步投递、帧返回、坏指针负向控制）。
+- 未证明：显示任务对消息的消费与真实画屏；层缓冲生命周期/拷贝语义与 cache 同步；
+  自定义 `layer_type` 取值是否被接受；字体/OSD 坐标与语言资源绑定；
+  `Disp_UpdateScreen` 的真实调用表。
+- 最小接线建议：W7 自绘页面有两条路——(a) 直接调 `Disp_LayerCustom`（3 img + 3 osd 层），
+  但须保证参数及其子结构在显示任务消费前存活，且不在回调内做卡 I/O；
+  (b) **优先复用 W7 已执行的 GUI update-table/notify/refresh 串行机制**（更安全、
+  生命周期由原厂管理）。无论哪条，绘制都发生在显示任务，按键回调只负责置状态/发通知。
+
+---
 
 ## Hook 3：SD 写入/改名
 
