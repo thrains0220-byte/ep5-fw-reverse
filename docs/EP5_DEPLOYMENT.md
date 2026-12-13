@@ -145,7 +145,8 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 | 11 | 栈高水位 | MN103 全幅调用链实测 | **blocked**：现有 CPU 模型只在固定栈区执行，不统计高水位 |
 | 12 | 更新入口旁路 | 候选卡在卡时按 OK+电源进入 SD 更新 / USB 更新，不得读取 `EP5MODS` | **模型已验证、真机 blocked**：tier2 场景 0/1 证明入口输入正确时加载器零次打开文件；机身如何暴露入口未测 |
 | 13 | 一次性载荷与熔断 | `TEST.E5P` 只跑一次、坏测试包回正式载荷、连续 3 次异常回 stock | **模型已验证**（tier1 + tier2 场景 2–5）；跨启动计数与看门狗复位的真机策略 blocked |
-| 14 | 帧缓冲对齐 | 机身 claim 的帧起点/行距/分配为 32 B 整行 | **blocked**：模型帧满足，真机未测；不满足会 fail closed（拍摄失败而不是坏像素） |
+| 14 | 帧缓冲对齐 | 机身 claim 的帧起点/行距/分配为 32 B 整行 | **blocked**：模型帧满足，真机未测；不满足会 fail closed——**该次拍摄以 `EP5_REC_IO_ERROR (0x9a06)` 结束**（不是静默出原厂图，见 `docs/EP5_DMA_CACHE_CONTRACT.md` 第 2 节） |
+| 15 | 启动策略接线 | 上电时由可靠接线点调用 `ep5_core_boot_notice()` 并提供复位原因 | **blocked**：交付镜像无调用者，H1 的更新旁路/看门狗保持目前只在模型生效 |
 
 逐格记录模板见 `docs/verification/hardware-acceptance.template.md`。全部为实测通过之前保持：
 
@@ -185,6 +186,7 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 - **Stage1 常驻时按下 OK+电源进入 SD 更新入口会发生什么，没有证据**：更新流程是否也经过被挂钩的 FILEFGND tick、更新期间卡上 `EP5MODS/CORE.BIN` 是否被读取、更新成功后 Stage1 是否仍在候选区，均未测。
 - **USB 更新路径未纳入本项目证据**。`docs/UPDATE_LED.md` 明确不要把其它机型的 USB 更新行为套到 E-P5；本轮没有 USB 更新实测。
 - 因此不能声称“更新路径已被插件边界完全隔离”，只能声称“更新器代码未被补丁修改，且核心/插件不会在更新请求构造路径上注册”。
+- **W5 的旁路 API 目前没有任何生产调用者（休眠 API）**：`ep5_core_boot_notice(entry, reset, limit)` 只被 `tests/fixtures/w5_guard_target.c` 调用，补丁表里没有接线点。**因此交付镜像在机上仍是 W4 行为**（tier2 场景 5：无 notice 时恰好 1 次 `open`），下列模型证据只在 fixture/MN103 模型中生效。在没有可靠的上电接线点与复位原因来源之前不要强行接线（两者都属 blocked）；真机试验前必须闭合该接线，否则不得声称更新入口已隔离。
 - **W5 增加了模型层旁路证据（仍不改变上面的 blocked）**：Stage1 通过 `ep5_core_boot_notice(entry, reset, limit)` 取得入口与复位原因；入口为 SD/USB 更新时策略立即进入 `STOCK`，`ep5_core_file_tick()` 连一次 `open` 都不做。MN103 目标模型场景 0/1 实测 300 次 tick 后 `opens==0`、`addons==0`、所有钩子 passthrough（`tools/verify_w5_guard.py`）。这证明的是“给定正确入口输入时加载器不碰卡”，**不证明机身能正确识别入口**，也不证明更新流程不经过被挂钩的 FILEFGND tick。
 - 复位原因同样只有模型输入：看门狗或未知复位一律 `STOCK`（`EP5_REASON_WATCHDOG_HOLD` / `EP5_REASON_RESET_UNKNOWN`），但“机身如何上报复位原因”未证实。
 

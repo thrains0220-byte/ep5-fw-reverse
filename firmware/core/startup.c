@@ -162,9 +162,11 @@ static int valid_config(const struct ep5_startup *s, unsigned index)
 }
 
 /* Post-load health check. The registry is only published when every reserved
- * slot is an active module with its own arena, aligned execution base and a
- * unique owner, and every registered effect belongs to one of those modules.
- * A half-loaded or cross-linked registry fails closed before any pixel exists. */
+ * slot is an active module with a non-zero owner, its own arena and an aligned
+ * execution base, and every registered effect belongs to one of those slots.
+ * Slot-to-slot owner uniqueness is NOT checked here (the manager issues a fresh
+ * owner per start); this only rejects half-loaded or cross-linked registries
+ * before any pixel exists. */
 static int healthy(const struct ep5_startup *s)
 {
     if (!s->count || s->reserved != s->count || !s->core.count) return 0;

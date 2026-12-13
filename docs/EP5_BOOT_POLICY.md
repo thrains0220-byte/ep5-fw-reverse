@@ -4,6 +4,14 @@
 
 **证据级别固定为 `model-verified`：`installable=false`、`camera_ready=false`、`physical_camera_test=false`。** 本文件描述的是模型层可复现的行为，不是机身行为；真机启动、更新入口和看门狗仍需实测。
 
+> **接线状态（重要，先读这一段）：交付镜像里 `ep5_core_boot_notice()` 没有任何生产调用者。**
+> `grep -rn ep5_core_boot_notice` 只命中 `firmware/core/stage1.c` 的定义、`stage1.h` 的声明与
+> `tests/fixtures/w5_guard_target.c` 的调用；补丁表里也没有会调用它的 site。因此本文第 3、6 节的
+> “SD/USB 更新入口旁路”“看门狗/未知复位保持”**目前只在 fixture 与 MN103 模型里生效**，
+> 交付镜像没人调用时 Stage1 的行为与 W4 完全相同（tier2 场景 5：恰好 1 次 `open`）。
+> 这是**休眠 API**，不是已接线的保护：真机前必须闭合“可靠的上电接线点 + 复位原因来源”，
+> 两项都属 blocked，不得用模型结论替代。
+
 ## 1. 状态机
 
 两个二进制各持有一个策略实例：Stage1（加载器）与卡上核心。二者使用同一份代码 `firmware/core/boot_policy.c`，但决定的事情不同。
@@ -45,6 +53,7 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 - 该保持**不能**在本启动内被重新武装：`ep5_boot_policy_rearm()` 拒绝非 `EP5_ENTRY_NORMAL` 的入口。
 - MN103 目标模型证据（tier2 `w5-boot-guard-target-8`，场景 0/1）：300 次空闲 tick 后 `opens == 0`，`state == STOCK`、`reason == UPDATE_ENTRY`、`addons == 0`，且 `ep5_core_before_jpeg()` 返回 0、`ep5_core_wait()` 返回 passthrough，即原厂拍照路径完整。
 - 这证明的是**给定正确入口输入时加载器不碰卡**；它不证明机身能正确识别“OK+电源 SD 更新”或 USB 更新入口，也不证明更新流程不经过被挂钩的 FILEFGND tick。**真机入口仍为 blocked**（见第 8 节）。
+- **再次强调**：上述三条都是模型证据。交付镜像中该 API 无调用者，所以机上行为仍等于 W4；在接线并实测前，不要把本节的结论当作“更新时不会碰卡”的机上保证。
 
 ## 4. 原厂回退条件（逐项可复现）
 
@@ -69,7 +78,7 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 
 1. `count != 0` 且 `reserved == count`（没有半加载的 slot）；
 2. 每个 slot 的模块状态为 `EP5_MODULE_ACTIVE`，`module.memory == space.arena`，`load_info.memory_bytes <= arena_bytes`，执行基址 4 B 对齐，owner 非零；
-3. 每个已注册 effect 的 owner 必须属于某个活 slot（跨链/孤儿注册即失败）。
+3. 每个已注册 effect 的 owner 必须属于某个活 slot（跨链/孤儿注册即失败）。**不检查 slot 之间的 owner 唯一性**：owner 由 `module_manager` 每次 `start` 递增发放，`healthy()` 只做“属于活 slot”的归属校验，不做去重。
 
 失败时不发布、逐 slot `stop` + `release`，然后进入 `EP5_BOOT_FAILED` / `EP5_BOOT_UNHEALTHY`。
 
@@ -121,6 +130,7 @@ Stage1 在 `ep5_core_file_tick()` 的第一行检查 `ep5_boot_policy_addons()`�
 
 ## 8. 未证明 / blocked
 
+0. **接线本身（生产未接线）**：`ep5_core_boot_notice()` 在交付镜像里没有调用者，因此第 3、6 节的入口/复位保护在机上不生效。需要（a）一个经字节校验的新 patch site 或等价的上电接线点，（b）可靠的复位原因来源；两者都未证实，属 blocked。
 1. **真机 SD 更新入口与 USB 更新入口**：不知道机身如何暴露入口状态，也不知道更新流程是否经过被挂钩的 FILEFGND tick；模型只能证明“给定入口输入时加载器不碰卡”。
 2. **真机复位原因来源**：没有已证实的寄存器/标志读取方式；`EP5_RESET_COLD` 目前由平台（模型/未来的接线）声明，不能自行推断。
 3. **跨启动熔断计数持久化**：无写/删原语，且不得在拍摄回调写卡；需要 ABI 新能力 + 掉电原子写设计。

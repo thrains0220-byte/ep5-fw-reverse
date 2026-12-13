@@ -27,7 +27,7 @@ FREE -> DMA_WRITE -> READY -> CPU_READ -> FREE
 | `CPU_READ -> FREE` | `ep5_buf_cpu_done(dirty)` | CPU 写过则先 `clean`，然后 `barrier`，再清空守卫 |
 
 - 任何非法迁移返回 0，且不会产生像素写入：`photo_core` 在 `claim` 失败时直接 `finish(FAILED)`，插件链不会运行。
-- `claim` 失败后基座走原厂提交/错误状态，插件永远看不到该帧。
+- **拒绝后的落点是“该次拍摄失败”，不是静默回原厂提交**：`ep5_core_photo_ready()` 非 OK/STYLED 时，`ep5_rec.c` 置 `bridge->status = EP5_REC_IO_ERROR (0x9a06)`、`phase = EP5_REC_FAILED`，`native_runtime.before_jpeg()` 把 `0x9a06` 返回给原厂 ART 调用者。因此真机帧若长期不满足第 4 节的对齐条件，表现为**每次拍摄都报 ART I/O 错误**，而不是“少一层调色”。（架构上这是可接受选择：回复已被消费后再想回 passthrough 会挂住原厂等待；但后果必须在部署前确认。）
 - 第二次 `dma_begin`（同一缓冲已被生产者占用）会被拒绝并清空守卫，帧被丢弃而不是共享。
 
 ## 3. 缓存维护顺序
@@ -103,6 +103,7 @@ MN103 目标模型（tier2 `w5-boot-guard-target-8` 场景 6/7，真实 MN103 �
 | 插件 arena | 3,072 / 1,024 / 4,096 B | **不变** |
 
 - 每次拍摄的 `data_sync`（原厂刷新）从 2 次增加到 6 次（claim 3 + submit 2 + 发送前 1），模型场景 3–6 实测 `data_sync_calls=7`（含一次注册期调用）。这是“先正确后优化”，H7 才做预算。
+- 失败代价（必须与上面的 `data_sync` 成本一起读）：守卫拒绝 **不等于** 回原厂提交，而是该次拍摄以 `0x9a06` 结束。真机若帧不整行对齐，就是“每次拍摄都失败”，比性能开销严重得多。
 - `CORE.BIN` 余量从 1,404 B 降到 **88 B**：任何后续核心增长都必须先重新评估分区，不能直接塞进去。
 - 插件、色表、`LIST.TXT` 的字节与哈希与 W4 逐字节相同（见 W5 报告第 5 节）。
 

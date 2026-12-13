@@ -10,9 +10,14 @@
  *
  * Cache clean, invalidate and every barrier are base-only operations. The frozen
  * Photo ABI hands a plugin a struct ep5_image and nothing else, so add-on code
- * has no cache or MMIO entry point at all. An illegal transition fails before a
- * pixel is written: the platform drops the claim, the plugin chain never runs
- * and the stock submission path owns the frame. */
+ * has no cache or MMIO entry point at all.
+ *
+ * Fail closed means: an illegal transition or an unsafe geometry is refused
+ * before a single pixel is written, the plugin chain never runs, and that shot
+ * ends with EP5_REC_IO_ERROR (0x9a06) through ep5_rec.c. It is NOT a silent
+ * fallback to a stock submission. A real camera frame that does not meet the
+ * alignment rule would therefore fail every shot, which is why the physical
+ * frame geometry is a deployment blocker. */
 #define EP5_CACHE_LINE_DEFAULT 32u
 enum ep5_buf_state { EP5_BUF_FREE, EP5_BUF_DMA_WRITE, EP5_BUF_READY, EP5_BUF_CPU_READ };
 
