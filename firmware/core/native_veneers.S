@@ -204,6 +204,30 @@ _ep5_file_read:
     mov (52,sp),a3
     add 60,sp
     ret [],0
+    /* W12: the write veneer 0x7e29159b takes the same four arguments in the
+     * same registers as read (a0=buf, d0=size, d1=count, a1=file), so this
+     * wrapper mirrors _ep5_file_read exactly and only the stock target differs.
+     * The W8 hook3 proof pinned that contract (ret [d2,d3,a2,a3],40). */
+    .global _ep5_file_write
+_ep5_file_write:
+    mov (12,sp),a0
+    mov (16,sp),a1
+    add -60,sp
+    mov d2,(40,sp)
+    mov d3,(44,sp)
+    mov a2,(48,sp)
+    mov a3,(52,sp)
+    mov d0,(56,sp)
+    mov d1,d0
+    mov a0,d1
+    mov (56,sp),a0
+    call _ep5_native_file_write,[d2,d3,a2,a3],40
+    mov (40,sp),d2
+    mov (44,sp),d3
+    mov (48,sp),a2
+    mov (52,sp),a3
+    add 60,sp
+    ret [],0
     .global _ep5_file_close
 _ep5_file_close:
     add -32,sp

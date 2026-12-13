@@ -4,8 +4,12 @@
 #include "bootstrap.h"
 #include "stage1.h"
 #include "boot_status.h"
+#include "ui_owner.h"
 extern void *ep5_file_open(const char *,const char *);
 extern int32_t ep5_file_read(void *,uint32_t,uint32_t,void *);
+/* W12: the W8-proven write veneer 0x7e29159b, same frame/argument shape as the
+ * read veneer. Its message path is synchronous, so only the file task calls it. */
+extern int32_t ep5_file_write(const void *,uint32_t,uint32_t,void *);
 extern int32_t ep5_file_close(void *);
 extern int32_t ep5_file_tell(void *);
 extern int32_t ep5_file_seek(void *,int32_t,uint32_t);
@@ -36,8 +40,8 @@ static int exec_sync(void *ctx,uint8_t *destination,size_t bytes,uint32_t base)
     for(size_t i=0;i<bytes;++i)if(execution[i]!=written[i])return 0;
     return 1;
 }
-static const struct ep5_boot_api api={sizeof api,EP5_BOOT_ABI,EP5_PROFILE_E108_18,
-    ep5_file_open,ep5_file_read,ep5_file_close,ep5_file_tell,ep5_file_seek,
+const struct ep5_boot_api ep5_boot_platform={sizeof ep5_boot_platform,EP5_BOOT_ABI,EP5_PROFILE_E108_18,
+    ep5_file_open,ep5_file_read,ep5_file_write,ep5_file_close,ep5_file_tell,ep5_file_seek,
     ep5_pool_alloc,ep5_pool_free,ep5_irq_lock,ep5_irq_unlock,exec_sync,
     ep5_data_sync,ep5_rec_receive,ep5_rec_yield,ep5_art_neutral_finish};
 static const struct ep5_native_ops *enter(void *ctx,uint32_t entry,const struct ep5_boot_api *platform)
@@ -86,7 +90,7 @@ void ep5_core_file_tick(void)
         if(!ep5_boot_policy_addons(&ep5_core_boot_record))return;
     }
     if(!initialized) {
-        const struct ep5_bootstrap_platform p={&api,
+        const struct ep5_bootstrap_platform p={&ep5_boot_platform,
             (uint8_t *)(uintptr_t)(EP5_RUNTIME_BASE+0x40000000u),EP5_RUNTIME_LIMIT-EP5_RUNTIME_BASE,
             EP5_RUNTIME_BASE,0,enter};
         if(ep5_bootstrap_init(&bootstrap,&p)){record(EP5_REASON_CORE);return;}
@@ -94,7 +98,17 @@ void ep5_core_file_tick(void)
         advance(EP5_UPDATE_CHECK);
     }
     const struct ep5_native_ops *ops=bootstrap.ops;
-    if(ops){advance(EP5_RUN);ops->file_tick();return;}
+    if(ops){
+        advance(EP5_RUN);
+        /* W12 call point. The core published the v2 camera-UI service when it
+         * was entered, so it is live before this tick touches the card; the UI
+         * itself starts and does its own file work here, on the FILEFGND task
+         * and never inside a key or draw callback. A failed activation stays
+         * latched in the core: the stock path below is unaffected. */
+        ep5_ui_owner_tick(ops);
+        ops->file_tick();
+        return;
+    }
     if(bootstrap.phase==EP5_CORE_BAD && ++retry_ticks==256) {
         retry_ticks=0;
         /* One rejected attempt per retry interval, so the breaker is deterministic. */

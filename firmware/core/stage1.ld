@@ -16,6 +16,8 @@ _ep5_file_loop = 0x7e28dd36;
 _ep5_file_continue = 0x7e28dd3c;
 _ep5_native_file_open = 0x7e291515;
 _ep5_native_file_read = 0x7e2915ea;
+/* W12: the W8-proven SD write veneer (msg 0x10003, channel 0x22, frame 40). */
+_ep5_native_file_write = 0x7e29159b;
 _ep5_native_file_close = 0x7e291557;
 _ep5_native_file_tell = 0x7e291639;
 _ep5_native_file_seek = 0x7e29167b;
@@ -31,7 +33,7 @@ _ep5_native_queue_read_remote = 0x7e13307e;
 _ep5_native_delay = 0x7e3f7f93;
 SECTIONS
 {
-    .text 0x7e128010 : { KEEP(*(.text.entry)) *(.text .text.*) }
+    .text 0x7e128010 : { KEEP(*(.text.entry)) KEEP(*(.ui_hooks)) *(.text .text.*) }
     .rodata : { *(.rodata .rodata.*) }
     _ep5_stage1_data_load = ALIGN(.,4);
     .data (_ep5_stage1_data_load+0x40000000) : AT(_ep5_stage1_data_load) {

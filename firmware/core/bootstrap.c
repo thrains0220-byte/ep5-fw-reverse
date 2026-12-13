@@ -31,13 +31,13 @@ static int valid_ops(const struct ep5_bootstrap *s,const struct ep5_native_ops *
         code(s,(uintptr_t)ops->sent,1)&&code(s,(uintptr_t)ops->wait,1)&&
         code(s,(uintptr_t)ops->before_jpeg,1)&&code(s,(uintptr_t)ops->before_release,1)&&
         code(s,(uintptr_t)ops->released,1)&&code(s,(uintptr_t)ops->list,1)&&
-        code(s,(uintptr_t)ops->caller_status,1);
+        code(s,(uintptr_t)ops->caller_status,1)&&code(s,(uintptr_t)ops->ui_tick,1);
 }
 int ep5_bootstrap_init(struct ep5_bootstrap *s,const struct ep5_bootstrap_platform *p)
 {
     if(!s||!p||!p->api||p->api->bytes!=sizeof *p->api||p->api->abi!=EP5_BOOT_ABI||
-       p->api->profile!=EP5_PROFILE_E108_18||!p->api->open||!p->api->read||!p->api->close||
-       !p->api->seek||!p->api->tell||!p->api->exec_sync||!p->enter||!p->destination||
+       p->api->profile!=EP5_PROFILE_E108_18||!p->api->open||!p->api->read||!p->api->write||
+       !p->api->close||!p->api->seek||!p->api->tell||!p->api->exec_sync||!p->enter||!p->destination||
        !p->capacity||p->execution_base!=EP5_RUNTIME_BASE||p->capacity>EP5_RUNTIME_LIMIT-EP5_RUNTIME_BASE)
         return -1;
     *s=(struct ep5_bootstrap){0};s->platform=*p;s->phase=EP5_CORE_OPEN;return 0;

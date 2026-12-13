@@ -9,7 +9,18 @@
 #include "boot_policy.h"
 #include "photo_mode.h"
 #include "dma_guard.h"
+#include "camera_ui_service.h"
 #include "../../plugins/lut/lut_plugin.h"
+
+/* W12 memory: the W10 split plan takes the 896 B the camera-UI service needs out
+ * of this startup scratch buffer (4,096 -> 3,200 B) instead of growing the core
+ * slot or the 4 KiB arena. The buffer only stages the largest module file a
+ * card may carry; LUT.E5P is 3,076 B, so 3,200 B keeps 124 B of margin and a
+ * file that no longer fits fails the module load instead of overrunning state. */
+#define EP5_CORE_STARTUP_SCRATCH 3200u
+typedef char ep5_assert_scratch_fits_lut[(EP5_CORE_STARTUP_SCRATCH>=3200u)?1:-1];
+typedef char ep5_assert_scratch_freed[(EP5_CORE_STARTUP_SCRATCH<4096u)?1:-1];
+typedef char ep5_assert_chunk_covers_scratch[(EP5_STARTUP_CHUNK>=EP5_CORE_STARTUP_SCRATCH)?1:-1];
 
 static const struct ep5_boot_api *boot;
 static struct {
@@ -21,7 +32,7 @@ static struct {
     uint32_t medium,arena_used,retry;
     uintptr_t frame;
     uint32_t geometry;
-    uint8_t scratch[4096],last_reply[12];
+    uint8_t scratch[EP5_CORE_STARTUP_SCRATCH];
     struct {void *handle;uint32_t size,position,medium;} file;
     struct {
         struct ep5_startup_space space;
@@ -207,6 +218,17 @@ static void report_failure(void)
 {
     ep5_boot_policy_fail(&state.policy,ep5_boot_reason_for((uint32_t)state.startup.error));
 }
+/* W12 Stage1 call point (ep5_native_ops.ui_tick). The service is published when
+ * this core is entered, so it is live before the first card operation; the UI
+ * starts only once the startup registry is active and no capture is in flight,
+ * and every card access it needs happens here on the FILEFGND task. */
+static uint32_t ui_tick(struct ep5_ui_activation *activation)
+{
+    if(!cpu0()||!ep5_boot_policy_addons(&state.policy))return 0;
+    if(state.startup.phase!=EP5_BOOT_ACTIVE)return ep5_ui_service_state.published?EP5_UI_STATUS_PUBLISHED:0;
+    return ep5_camera_ui_service_tick(&state.startup.core,state.medium,
+                                     state.startup.core.count,activation);
+}
 static void file_tick(void)
 {
     if(!cpu0())return;
@@ -269,7 +291,7 @@ static int32_t wait_reply(const uint8_t *context,uint8_t reply[12])
         int32_t count=boot->receive(raw);
         int result=ep5_rec_reply(&state.rec,(uintptr_t)context,raw,count);
         if(result==EP5_CORE_OK||result==EP5_CORE_FAILED) {
-            for(unsigned i=0;i<12;++i){state.last_reply[i]=raw[i];if(reply)reply[i]=raw[i];}
+            if(reply)for(unsigned i=0;i<12;++i)reply[i]=raw[i];
             if(result==EP5_CORE_OK) {
                 state.frame=*(volatile const uint32_t *)(uintptr_t)0x605f455cu;
                 state.geometry=*(volatile const uint32_t *)(uintptr_t)0x605f4560u;
@@ -382,15 +404,21 @@ static uint32_t caller_status(uint8_t *context,uint32_t status)
     return 0;
 }
 static const struct ep5_native_ops ops={sizeof ops,EP5_BOOT_ABI,file_tick,before_send,sent,wait_reply,
-    before_jpeg,before_release,released,list,caller_status};
+    before_jpeg,before_release,released,list,caller_status,ui_tick};
 
 __attribute__((section(".text.entry")))
 const struct ep5_native_ops *ep5_core_start(const struct ep5_boot_api *api)
 {
     if(!api||api->bytes!=sizeof *api||api->abi!=EP5_BOOT_ABI||api->profile!=EP5_PROFILE_E108_18||
-       !api->open||!api->read||!api->close||!api->seek||!api->tell||!api->allocate||!api->release||
+       !api->open||!api->read||!api->write||!api->close||!api->seek||!api->tell||!api->allocate||!api->release||
        !api->lock||!api->unlock||!api->exec_sync||!api->data_sync||!api->receive||!api->yield||!api->neutral_finish||!cpu0())return 0;
     boot=api;
+    /* W12: publish the additive camera-UI service before anything else can use
+     * the core. A malformed object (wrong v1 bytes/abi, missing capability or a
+     * missing service entry) makes the core refuse to start, so a broken build
+     * can never silently drop back to the v1-only surface. */
+    if(!ep5_camera_ui_service_publish(api,EP5_UI_CTX,
+        (ep5_ui_entry_fn)(uintptr_t)EP5_UI_BASE))return 0;
     const struct ep5_startup_platform p={0,file_open,file_read,file_close,reserve,release,bind,
                                         api->exec_sync,publish,quiescent};
     if(ep5_startup_init(&state.startup,&p,state.scratch,sizeof state.scratch))return 0;

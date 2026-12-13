@@ -42,7 +42,7 @@ static int cleanup(struct ep5_module *module)
     module->state = EP5_MODULE_CLEANUP;
     if (core->phase != EP5_PHOTO_IDLE) return EP5_CORE_BUSY;
     if (owner_referenced(module)) {
-        int result = ep5_core_api.photo_unregister(&module->env);
+        int result = EP5_CORE_API_V1->photo_unregister(&module->env);
         if (result != EP5_CORE_OK) return result;
         if (owner_referenced(module)) return EP5_CORE_FAILED;
     }
