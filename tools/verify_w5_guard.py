@@ -36,7 +36,7 @@ def build_target(out):
     sources = [ROOT / "tests/fixtures/w5_guard_target.c", ROOT / "firmware/core/stage1.c",
                ROOT / "firmware/core/bootstrap.c", ROOT / "firmware/core/boot_policy.c",
                ROOT / "firmware/core/boot_status.c", ROOT / "firmware/core/dma_guard.c",
-               ROOT / "firmware/core/runtime.c"]
+               ROOT / "firmware/core/ui_owner.c", ROOT / "firmware/core/runtime.c"]
     flags = ["-std=c99", "-Os", "-mno-am33", "-ffreestanding", "-fno-builtin",
              "-fno-tree-loop-distribute-patterns", "-fno-pic", "-fno-common",
              "-ffunction-sections", "-fdata-sections", "-Wall", "-Wextra", "-Werror",
@@ -174,6 +174,7 @@ def verify(out):
                                  for p in [ROOT / "tests/fixtures/w5_guard_target.c",
                                            ROOT / "tests/fixtures/w5_guard_probe.c",
                                            ROOT / "firmware/core/stage1.c",
+                                           ROOT / "firmware/core/ui_owner.c",
                                            ROOT / "firmware/core/bootstrap.c",
                                            ROOT / "firmware/core/boot_policy.c",
                                            ROOT / "firmware/core/boot_status.c",

@@ -117,10 +117,17 @@ static int sync_memory(void *unused, uint8_t *data, size_t n, uint32_t base)
     return 1;
 }
 
+static int32_t write_file(const void *source, uint32_t size, uint32_t count, void *file)
+{
+    CHECK(!source || size == 1);
+    CHECK(!file);
+    return (int32_t)(size * count);
+}
+
 static const struct ep5_boot_api api = {
     .bytes = sizeof api, .abi = EP5_BOOT_ABI, .profile = EP5_PROFILE_E108_18,
-    .open = open_file, .read = read_file, .close = close_file, .tell = tell_file,
-    .seek = seek_file, .exec_sync = sync_memory
+    .open = open_file, .read = read_file, .write = write_file, .close = close_file,
+    .tell = tell_file, .seek = seek_file, .exec_sync = sync_memory
 };
 
 static const struct ep5_native_ops *observe_entry(void *context, uint32_t address,

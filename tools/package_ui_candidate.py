@@ -93,8 +93,9 @@ def main():
                        ("verification/card.json", card / "manifest.json")):
         files[name] = read(path)
     head = (
-        "E-P5 1.8 相机 UI 最终候选（W11）· EXPERIMENTAL，未上机验证\n\n"
-        "本包把 W9 相机 UI 模块以固定基址静态写入 MAIN 覆盖镜像，含四部分：\n"
+        "E-P5 1.8 相机 UI 最终候选（W12）· EXPERIMENTAL，未上机验证\n\n"
+        "本包把 W9 相机 UI 模块以固定基址静态写入 MAIN 覆盖镜像，W12 让核心发布\n"
+        "EP5_CORE_CAMERA_UI 并由 Stage1 在文件任务里激活它。包内四部分：\n"
         "  EP5MODS/        每次开机读取的卡上目录（CORE.BIN、插件、色表、LIST.TXT）\n"
         "  installer/      实验升级容器，安装 Stage1 + 静态 UI 区域\n"
         "  recovery/       官方 1.8 原样镜像，必须放在另一张卡单独使用\n"

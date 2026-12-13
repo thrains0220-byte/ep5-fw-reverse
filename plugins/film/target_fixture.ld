@@ -10,6 +10,8 @@ SECTIONS
   .data : { *(.data .data.* .sdata .sdata.*) }
   .bss : { *(.bss .bss.* .sbss .sbss.* COMMON) }
   ASSERT(. < 0x2000fff0, "film target fixture overlaps stop address")
-  ASSERT(SIZEOF(.data)==0 && SIZEOF(.bss)==0, "unexpected film target fixture initialization")
+  /* W12: the model core publishes the camera-UI service (_ui, 28 B .bss);
+     nothing else may be initialized in this fixture. */
+  ASSERT(SIZEOF(.data)==0 && SIZEOF(.bss)==28, "unexpected film target fixture initialization")
   /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }
