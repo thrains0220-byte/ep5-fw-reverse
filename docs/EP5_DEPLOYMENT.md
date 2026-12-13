@@ -94,7 +94,8 @@ python -X utf8 tools/verify_native_card.py --card build/deploy/film-grain `
 1. **关机**（不要热插拔）。
 2. 插入含 `EP5MODS/` 的 SD 卡；若使用实验 Stage1，按 `docs/NATIVE_CORE_TRIAL.txt` 流程先完成 Stage1/容器写入。
 3. 开机：预期正常进入拍摄界面；ART 菜单选择**针孔 I**，全尺寸 4:3。
-4. `CORE.BIN` 校验失败、缺 `LIST.TXT`、坏插件、arena 不足时，**应回退到原厂路径**（正常拍照，不出现本插件的调色/纹理）。
+4. `CORE.BIN` 校验失败、缺 `LIST.TXT`、坏插件、arena 不足、**健康检查失败**时，**应回退到原厂路径**（正常拍照，不出现本插件的调色/纹理）。状态机、原因码与逐项模型证据见 [`EP5_BOOT_POLICY.md`](EP5_BOOT_POLICY.md)。
+6. 一次性测试载荷：`LIST.TXT` 里的 `TEST.E5P` 行每个挂载纪元只执行一次；消耗后该行被丢弃，同一张卡再读只跑正式载荷（或全关）。测试包损坏时那一轮回原厂，重试时回正式载荷。**文件不会被自动删除**（ABI v1 无删除原语），试完请手动移出卡包。
 5. 首次确认：半按对焦、拍 1 张、回放 1 张、正常关机。
 
 预期现象：LUT 卡首拍出现明确色彩改变；Film 卡（grain 50）只增加亮度颗粒，色度与行填充不变，无光晕/柔光/清晰度。**不得**出现 ART 预览黑屏、快门无反应、关机卡住——出现即执行第 7 节。
@@ -116,6 +117,8 @@ python -X utf8 tools/verify_native_card.py --card build/deploy/<卡包> --out bu
 wsl --exec python3 tools/verify_native_card.py --build build/deploy/native-core --card build/deploy/<卡包> --out build/deploy/verification/<卡包>-model
 wsl --exec python3 plugins/film/verify_target.py --out build/deploy/film-target
 wsl --exec python3 tools/verify_plugin_core.py --out build/deploy/plugin-core
+wsl --exec python3 tools/verify_w5_guard.py --out build/deploy/w5-guard
+python -X utf8 tools/verify_recovery_card.py --recovery <恢复卡> --candidate build/deploy/lut-33 --out build/deploy/verification/recovery.json
 python -X utf8 tools/run_plugin_tests.py --tier 0 --out build/evidence/tier0.json
 python -X utf8 tools/run_plugin_tests.py --tier gui --out build/evidence/gui.json
 wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tier123.json
@@ -140,6 +143,9 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 | 9 | 官方恢复 | 恢复包可用，恢复后复测 3 张基准照片 | 未执行 |
 | 10 | 性能 | 全幅 17³/33³/grain 的处理耗时与可再拍间隔 | 未执行 |
 | 11 | 栈高水位 | MN103 全幅调用链实测 | **blocked**：现有 CPU 模型只在固定栈区执行，不统计高水位 |
+| 12 | 更新入口旁路 | 候选卡在卡时按 OK+电源进入 SD 更新 / USB 更新，不得读取 `EP5MODS` | **模型已验证、真机 blocked**：tier2 场景 0/1 证明入口输入正确时加载器零次打开文件；机身如何暴露入口未测 |
+| 13 | 一次性载荷与熔断 | `TEST.E5P` 只跑一次、坏测试包回正式载荷、连续 3 次异常回 stock | **模型已验证**（tier1 + tier2 场景 2–5）；跨启动计数与看门狗复位的真机策略 blocked |
+| 14 | 帧缓冲对齐 | 机身 claim 的帧起点/行距/分配为 32 B 整行 | **blocked**：模型帧满足，真机未测；不满足会 fail closed（拍摄失败而不是坏像素） |
 
 逐格记录模板见 `docs/verification/hardware-acceptance.template.md`。全部为实测通过之前保持：
 
@@ -179,6 +185,8 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 - **Stage1 常驻时按下 OK+电源进入 SD 更新入口会发生什么，没有证据**：更新流程是否也经过被挂钩的 FILEFGND tick、更新期间卡上 `EP5MODS/CORE.BIN` 是否被读取、更新成功后 Stage1 是否仍在候选区，均未测。
 - **USB 更新路径未纳入本项目证据**。`docs/UPDATE_LED.md` 明确不要把其它机型的 USB 更新行为套到 E-P5；本轮没有 USB 更新实测。
 - 因此不能声称“更新路径已被插件边界完全隔离”，只能声称“更新器代码未被补丁修改，且核心/插件不会在更新请求构造路径上注册”。
+- **W5 增加了模型层旁路证据（仍不改变上面的 blocked）**：Stage1 通过 `ep5_core_boot_notice(entry, reset, limit)` 取得入口与复位原因；入口为 SD/USB 更新时策略立即进入 `STOCK`，`ep5_core_file_tick()` 连一次 `open` 都不做。MN103 目标模型场景 0/1 实测 300 次 tick 后 `opens==0`、`addons==0`、所有钩子 passthrough（`tools/verify_w5_guard.py`）。这证明的是“给定正确入口输入时加载器不碰卡”，**不证明机身能正确识别入口**，也不证明更新流程不经过被挂钩的 FILEFGND tick。
+- 复位原因同样只有模型输入：看门狗或未知复位一律 `STOCK`（`EP5_REASON_WATCHDOG_HOLD` / `EP5_REASON_RESET_UNKNOWN`），但“机身如何上报复位原因”未证实。
 
 ### 8.3 强制操作规则
 
@@ -198,3 +206,6 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 - 真实 ISP 打包顺序、量化范围、色度位置、CPU/DMA 独占和缓存可见性仍无机身证据。
 - 没有热换卡、机内选表、核心热替换、取景或回看插件服务。
 - 永久 draining 没有已证明的强制取消方法；真机试验必须有外部停止条件和独立恢复包。
+- 连续异常启动熔断只在一次上电会话内有效：ABI v1 没有写/删原语，跨启动计数与掉电原子性未实现（见 `docs/EP5_BOOT_POLICY.md` 第 8 节）。
+- 帧缓冲按 32 B 整行做 clean/invalidate；机身缓冲不满足时拍摄会 fail closed（`docs/EP5_DMA_CACHE_CONTRACT.md` 第 4/8 节）。
+- `CORE.BIN` 余量只剩 88 B（20,392 / 20,480），后续核心增长必须先重新评估分区。

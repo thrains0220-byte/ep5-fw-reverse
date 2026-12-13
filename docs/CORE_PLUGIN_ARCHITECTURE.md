@@ -57,6 +57,20 @@ v1 的 LUT 数据由平台拥有，须在整个模块注册期间保持有效且
 
 插件顺序具有可见意义：LUT 后去色与去色后 LUT 已生成不同且可核对的结果。新增效果应作为独立模块注册，不在 LUT 插件中继续堆功能分支。
 
+## W5 基座硬化（2026-12-13）
+
+| 项 | 内容 |
+|---|---|
+| 启动状态机 | `STOCK <-> UPDATE_CHECK -> VALIDATE -> LOAD_ADDON -> HEALTH_CHECK -> RUN`（`firmware/core/boot_policy.c`）；任何失败记录 `EP5_REASON_*` 并回 `STOCK`，`RUN` 不可跳步到达 |
+| 更新入口旁路 | Stage1 由 `ep5_core_boot_notice(entry,reset,limit)` 取得入口；SD/USB 更新入口、看门狗复位、复位原因未知一律不读卡、不跑插件 |
+| 健康检查 | `startup.c:healthy()` 在发布前校验 slot 状态、arena 归属、对齐与 owner 归属；失败不发布并回原厂 |
+| 一次性测试载荷 | `TEST.E5P` 行每个挂载纪元执行一次，消耗后丢弃该行 → 下一轮跑正式载荷；文件不会被删除（无写/删原语） |
+| 异常熔断 | 连续 3 次异常尝试后本会话内不再加载插件；成功 `RUN` 清零；计数不跨上电持久化 |
+| DM/cache 合同 | `dma_guard.c` 的 `FREE -> DMA_WRITE -> READY -> CPU_READ -> FREE`；基座独占 clean/invalidate/barrier；整缓存行对齐否则 fail closed |
+| 固件身份 | `tools/stock_identity.py` 在打补丁前核对完整镜像 SHA-256、机型/版本、8 个补丁点与候选区；`tools/verify_recovery_card.py` 校验恢复卡独立性 |
+
+尺寸：Stage1 initialized/memory **3,944 / 4,124 B**；`CORE.BIN` **13,520 / 20,392 B**（上限 20,480，余 88 B），package 13,584 B。三个插件的 initialized/memory/package/arena 与 W1–W4 完全相同。
+
 ## 验证与继续施工
 
 验证器 [verify_plugin_core.py](../tools/verify_plugin_core.py) 在固定版本的 MN103 CPU 中运行真正的基座机器码，加载两个独立插件，并调用其真实指令。测试地址全是模拟器映射，不是相机可执行内存的证明。打包测试还将 C 加载器在两个基址的结果与 GNU 链接器分别直接链接的输出逐字节比较。

@@ -339,6 +339,18 @@ v1 只接受显式传入的 full-range BT.601 packed 4:2:2：
 - 平台必须在 claim 前完成生产者完成/缓存可见性，在 submit 前完成写回/可见性。
 - 插件不得假设其他 CPU、DMA 或编码器正在读取同一帧。
 
+### 8.5 基座独占的 cache/DMA 与缓冲状态机（W5 追加，不改 ABI）
+
+本节只把已实现的平台义务写进合同，**不改变任何结构体布局、枚举值或二进制格式**；插件 ABI 仍然只有 `photo_register`/`photo_unregister`，没有任何 cache、MMIO 或寄存器入口。
+
+- 缓冲状态：`FREE -> DMA_WRITE -> READY -> CPU_READ -> FREE`，由基座独占推进；非法迁移在写入任何像素之前失败。
+- cache 维护顺序：`claim` 时 `barrier -> invalidate(整块) -> barrier`；`submit` 时若 CPU 写过则 `clean -> barrier`。
+- 对齐：帧起点、行距与整个分配必须是整缓存行（模型 32 B）；不满足即 fail closed，插件链不会运行。
+- 有效矩形：插件只允许访问有效矩形内、2 B 对齐的字节；行尾 padding 与矩形之外保持不动。
+- 帧/scratch 交集：基座在 claim 前检查，命中即拒绝该帧。
+
+展开与负控制见 [`EP5_DMA_CACHE_CONTRACT.md`](EP5_DMA_CACHE_CONTRACT.md)。
+
 ### 8.4 提交失败所有权
 
 - `submit == 1`：编码器已接管，平台不再写帧。

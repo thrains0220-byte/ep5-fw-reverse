@@ -14,9 +14,11 @@
 | 独立插件 | `LUT.E5P` 私有链接 17³/33³ 内核；`MONO.E5P` 去色。插件只接收照片 API 和图像，均没有原厂挂接地址。名单顺序就是处理顺序。 |
 | 目录准备 | `tools/prepare_native_core_card.py`（LUT/MONO 入口，逻辑在 `ep5studio/native_card.py`）、`tools/build_native_card.py`（LUT 17³/33³ 与 grain-only Film 卡包）与 `tools/verify_native_card.py --card`。验证核心、插件、重定位、色表、`EP5CFG01` 及容量，生成本地 `EP5MODS`、`SHA256SUMS` 和 `manifest.json`；清单固定 CRLF、名称限 5–12 字符、目录 rename 原子发布并读回 SHA-256。支持 `lut`/`mono`/两种组合顺序/`film`/`off`，以及个人 `.cube`（17³/33³）。 |
 
-候选内存分区为 Stage1 `0x7e128010..0x7e12a000`、核心 `0x7e12a000..0x7e12f000`、插件 `0x7e12f000..0x7e130000`。链接器强制边界；构建器要求整个候选区在固定原厂 MAIN 中为空。Stage1 当前占 3,604 字节（初始 3,468）；核心初始化 12,288 字节、含 BSS 共 19,076 字节（上限 20,480，余 1,404 字节）；LUT/去色插件分别 2,980/684 字节，预留 3,072/1,024 字节；grain-only Film 插件 1,752 字节，预留 3,072。它们位于原厂启动代码的复制请求范围内，但实际硬件驻留仍须单独验收。
+候选内存分区为 Stage1 `0x7e128010..0x7e12a000`、核心 `0x7e12a000..0x7e12f000`、插件 `0x7e12f000..0x7e130000`。链接器强制边界；构建器要求整个候选区在固定原厂 MAIN 中为空。Stage1 当前占 4,124 字节（初始 3,944）；核心初始化 13,520 字节、含 BSS 共 20,392 字节（上限 20,480，余 88 字节；W5 的启动策略与缓冲守卫增加了约 1.3 KiB）；LUT/去色插件分别 2,980/684 字节，预留 3,072/1,024 字节；grain-only Film 插件 1,752 字节，预留 3,072。它们位于原厂启动代码的复制请求范围内，但实际硬件驻留仍须单独验收。
 
 八处补丁均先核对原厂字节：JPEG、ART 发送、等待、释放、ART 列表、REC 调用者、FILEFGND 接收以及接收超时。额外的调用者转接用于跳过原厂错误后仍会进入的 MakeImage 路径。此构建器只输出解码 MAIN 覆盖镜像和独立 Stage1，不生成升级容器。
+
+W5 起，加载器在读取 `CORE.BIN` 前先由启动策略裁决入口与复位原因（`firmware/core/boot_policy.c`，见 [`EP5_BOOT_POLICY.md`](EP5_BOOT_POLICY.md)），核心在发布注册表前做健康检查，拍摄帧由 `firmware/core/dma_guard.c` 的状态机与整缓存行对齐约束（见 [`EP5_DMA_CACHE_CONTRACT.md`](EP5_DMA_CACHE_CONTRACT.md)）守卫。打补丁前的固件身份由 `tools/stock_identity.py` 核对完整镜像 SHA-256、机型/版本、8 个补丁点与候选区。
 
 数据同步直接使用原厂 IRQ 保存/恢复及 `0x7e14b661` 刷新序列，避免在 FILEFGND 中带入 ART 包装器额外的调试消息调用；指令同步使用原厂 `0x7e14b601(0)`。处理器模型执行这些维护指令和地址读回，仍未模拟物理缓存。
 

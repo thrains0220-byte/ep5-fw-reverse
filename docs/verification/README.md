@@ -30,15 +30,16 @@ wsl --exec python3 tools/verify_native_card.py --card build/deploy/film-grain --
 
 | Tier | 内容 | 需要 | 归档证据环境 |
 |---|---|---|---|
-| 0 | 宿主卡包/`EP5CFG01`/Studio 预览/清单语法/证据打包 | CPython + NumPy/Pillow | Windows 宿主 |
-| 1 | `cc` 编译的 C 宿主合同：`EP5CFG01`、帧、Film FX、LUT 插件契约（8 个 C 契约用例）、plugin ABI 指针宽度/`offsetof` | Linux/WSL `cc`；MN103 布局用例还需 `toolchains/mn103` | WSL |
-| 2 | MN103 目标模型：插件核心 64+25、Film grain 6 案例、Film 插件宿主 | MN103 GCC + 固定 CPU 模型 | WSL |
-| 3 | 生产 Stage1/CORE 构建与 REC/JPEG 模型 6 场景 | 同上 | WSL |
+| 0 | 宿主卡包/`EP5CFG01`/Studio 预览/清单语法/证据打包/固件身份与恢复卡校验 | CPython + NumPy/Pillow | Windows 宿主 |
+| 1 | `cc` 编译的 C 宿主合同：`EP5CFG01`、帧、Film FX、启动状态机与一次性载荷、缓冲守卫负控制、LUT 插件契约（8 个 C 契约用例）、plugin ABI 指针宽度/`offsetof` | Linux/WSL `cc`；MN103 布局用例还需 `toolchains/mn103` | WSL |
+| 2 | MN103 目标模型：插件核心 64+25、Film grain 6 案例、Film 插件宿主、W5 启动闸门/缓冲守卫 8 场景 | MN103 GCC + 固定 CPU 模型 | WSL |
+| 3 | 生产 Stage1/CORE 构建与 REC/JPEG 模型 6 场景（含完整固件身份核对与每次拍摄的 cache 维护下限断言） | 同上 | WSL |
 | gui | 真实 Tk 用例（含 `NativeCardDialog` 卡包发布） | Tk + 显示环境；无显示记 `blocked` | Windows 宿主 |
 
 - 每个 step 的输出写进 `<证据文件名>.steps/<tier>/<step>`，**运行级唯一**：同一工作区连续复跑不会撞上旧目录。`--force` 才覆盖同名证据文件；不带它时证据文件已存在即拒绝运行。
 - 脚本型 step（`verify_plugin_core.py`、`verify_target.py`、`verify_native_core.py`）的用例数从它们打印的 JSON 解析并写入 `cases`/`details`，成功步骤不会显示成 `cases=null`。
 - GUI tier 在无显示环境下记 `blocked`（不是 skip）；显示探测成功时，该 tier 内出现任何 skip 直接判失败。
+- W5 新增：`tests.test_stock_identity`（tier0）、`tests.test_boot_policy` 与 `tests.test_dma_guard`（tier1）、`tools/verify_w5_guard.py` 的 8 个 MN103 场景（tier2）。这些证据只覆盖模型层；`docs/EP5_BOOT_POLICY.md` 第 8 节与 `docs/EP5_DMA_CACHE_CONTRACT.md` 第 8 节列出仍然 blocked 的项（真机更新入口/复位原因、跨启动计数、真实缓存行与帧对齐）。
 - **CI 未运行**：本分支未推送、未建 PR，`.github/workflows/ep5-plugin-parity.yml` 从未真正执行，CI 绿灯不能作为证据。归档的 tier 0 来自 Windows 宿主；LUT 插件 C 契约（8 个用例）与 plugin ABI 用例由 tier 1 在 WSL 下覆盖。
 
 `build/` 已被 Git 忽略：证据文件随卡包保留在本地，提交进仓库的是报告正文、命令、退出码和哈希，而不是被忽略的二进制。
