@@ -1,14 +1,18 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "photo_core.h"
+#include "camera_ui_service.h"
 
-static int environment(const struct ep5_plugin_env *env)
+int ep5_core_env_valid(const struct ep5_plugin_env *env)
 {
-    if(!env || env->bytes != sizeof *env || !env->owner || !env->core || env->api != &ep5_core_api)
+    if(!env || env->bytes != sizeof *env || !env->owner || !env->core || env->api != EP5_CORE_API_V1)
         return 0;
     const struct ep5_photo_core *core=env->core;
     for(unsigned i=0;i<EP5_PHOTO_MAX_EFFECTS;++i)if(core->owners[i]==env->owner)return 1;
     return 0;
 }
+
+static int environment(const struct ep5_plugin_env *env)
+{return ep5_core_env_valid(env);}
 
 static int register_effect(const struct ep5_plugin_env *env, const struct ep5_photo_effect *effect)
 {
@@ -39,11 +43,13 @@ static int unregister_owner(const struct ep5_plugin_env *env)
     return EP5_CORE_OK;
 }
 
-const struct ep5_core_api ep5_core_api = {
-    sizeof(struct ep5_core_api), EP5_CORE_ABI, EP5_PROFILE_E108_18,
-    EP5_CORE_PHOTO | EP5_CAP_CONFIG_CFG01 | EP5_CAP_PLATFORM_SCRATCH |
-    EP5_CAP_TOKEN_SEED | EP5_CAP_FRAME_CONTRACT_V1,
-    register_effect, unregister_owner
+const struct ep5_core_api_v2 ep5_core_api_v2 = {
+    {sizeof(struct ep5_core_api), EP5_CORE_ABI, EP5_PROFILE_E108_18,
+     EP5_CORE_PHOTO | EP5_CAP_CONFIG_CFG01 | EP5_CAP_PLATFORM_SCRATCH |
+     EP5_CAP_TOKEN_SEED | EP5_CAP_FRAME_CONTRACT_V1 | EP5_CAP_CAMERA_UI_V2,
+     register_effect, unregister_owner},
+    sizeof(struct ep5_core_api_v2),
+    ep5_core_camera_ui_register, ep5_core_camera_ui_unregister, ep5_core_camera_ui_query
 };
 
 void ep5_photo_core_init(struct ep5_photo_core *core)
@@ -77,7 +83,17 @@ int ep5_core_plugin_env(struct ep5_plugin_env *env, struct ep5_photo_core *core,
     while(slot<EP5_PHOTO_MAX_EFFECTS&&core->owners[slot])++slot;
     if(slot==EP5_PHOTO_MAX_EFFECTS)return EP5_CORE_INVALID;
     core->owners[slot]=owner;core->issued_owner=owner;
-    env->bytes=sizeof *env; env->owner=owner; env->api=&ep5_core_api; env->core=core;
+    env->bytes=sizeof *env; env->owner=owner; env->api=EP5_CORE_API_V1; env->core=core;
+    return EP5_CORE_OK;
+}
+
+/* W12: undo an env whose owner never completed registration (a rejected camera
+ * UI start). The owner id stays burned: issued_owner only moves forward. */
+int ep5_core_env_revoke(struct ep5_plugin_env *env)
+{
+    if (!ep5_core_env_valid(env)) return EP5_CORE_INVALID;
+    if (unregister_owner(env) != EP5_CORE_OK) return EP5_CORE_BUSY;
+    for (unsigned i=0;i<sizeof *env;++i) ((uint8_t *)env)[i]=0;
     return EP5_CORE_OK;
 }
 

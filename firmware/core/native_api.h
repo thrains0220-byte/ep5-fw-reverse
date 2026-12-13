@@ -21,8 +21,21 @@
 #define EP5_UI_BASE 0x7e120080u
 #define EP5_UI_LIMIT 0x7e128000u
 #define EP5_UI_BYTES (EP5_UI_LIMIT-EP5_UI_BASE) /* 32,640 B */
+/* W12 activation: the module's service context (its private `struct state`,
+ * which starts with `struct ep5_camera_ui`) is the first object of the static
+ * image's .bss, so its address is EP5_UI_BASE + the initialized image span.
+ * `tools/build_ui_static.py` asserts `_state == EP5_UI_BASE + initialized_bytes`
+ * and that span is pinned at 26,080 B here; a UI image that moves fails the
+ * build instead of handing the core a stale context.
+ * `enum ep5_ui_service_phase` is never placed here: the core owns the state. */
+#define EP5_UI_CTX_OFFSET 26080u
+#define EP5_UI_CTX ((void *)(uintptr_t)(EP5_UI_BASE+EP5_UI_CTX_OFFSET))
 #define EP5_CORE_IMAGE_MAGIC 0x31433545u /* E5C1 */
+struct ep5_ui_activation;
+struct ep5_camera_ui_ops;
 typedef char ep5_ui_assert_region_bytes[(EP5_UI_BYTES==32640u)?1:-1];
+typedef char ep5_ui_assert_ctx_inside[(EP5_UI_CTX_OFFSET<EP5_UI_BYTES)?1:-1];
+typedef char ep5_ui_assert_ctx_image_span[(EP5_UI_CTX_OFFSET+4080u<=EP5_UI_BYTES)?1:-1];
 typedef char ep5_ui_assert_region_alignment[((EP5_UI_BASE&31u)==0u)?1:-1];
 typedef char ep5_ui_assert_region_below_stage1[(EP5_UI_LIMIT<=EP5_STAGE1_BASE)?1:-1];
 typedef char ep5_ui_assert_region_inside_copy[(0x7e110000u<=EP5_UI_BASE)?1:-1];
@@ -36,6 +49,10 @@ struct ep5_boot_api {
     uint32_t bytes,abi,profile;
     void *(*open)(const char *path,const char *mode);
     int32_t (*read)(void *dst,uint32_t size,uint32_t count,void *file);
+    /* W12: the W8-proven write veneer (0x7e29159b, FILEFGND message 0x10003).
+     * Its message path blocks until the FILEFGND task completes, so only the
+     * file task may call it - never a key/render callback. */
+    int32_t (*write)(const void *source,uint32_t size,uint32_t count,void *file);
     int32_t (*close)(void *file);
     int32_t (*tell)(void *file);
     int32_t (*seek)(void *file,int32_t offset,uint32_t origin);
@@ -60,6 +77,33 @@ struct ep5_native_ops {
     void (*released)(void);
     void (*list)(uint8_t *record_body);
     uint32_t (*caller_status)(uint8_t *context,uint32_t status);
+    /* W12: Stage1's camera-UI call point. Called on every idle tick before the
+     * file task runs. The core publishes the additive v2 service when it is
+     * entered, hands the owner module its env/mount/config store here and fills
+     * `ops`/`ctx` once the module registered. A rejected activation stays
+     * latched in the core: the stock path is unaffected. */
+    uint32_t (*ui_tick)(struct ep5_ui_activation *);
 };
+
+/* W12 camera-UI activation block, exchanged between Stage1 (owner: card I/O,
+ * config store, key/render hook surface) and the core (service: env, module
+ * entry, published vtable). The owner fills `io`/`store`; the core fills
+ * `mount`/`plugins`/`ops`/`ctx`/`flags` and only when no capture is in flight.
+ * `io`/`store` stay `const void *` so this frozen header needs no UI type. */
+/* Result bits the core reports through `ep5_ui_activation.flags`. */
+#define EP5_UI_STATUS_PUBLISHED 1u /* v2 api + capability + service_query live */
+#define EP5_UI_STATUS_RUNNING 2u   /* module registered its ops */
+#define EP5_UI_STATUS_FAILED 4u    /* activation rejected; stock stays active */
+struct ep5_ui_activation {
+    const void *io;    /* struct ep5_look_io *, owner-owned, module lifetime */
+    const void *store; /* struct ep5_camera_ui_store *, owner-owned */
+    uint32_t mount;    /* mount lease from the core, never zero when ready */
+    uint32_t plugins;  /* effect slots the PLUGINS page may show */
+    const struct ep5_camera_ui_ops *ops; /* published vtable, 0 = not running */
+    void *ctx;         /* module service context (its own state object) */
+    uint32_t flags;    /* EP5_UI_STATUS_* bitmask */
+};
+typedef char ep5_assert_ops_ui_last[(offsetof(struct ep5_native_ops,ui_tick)==
+    sizeof(struct ep5_native_ops)-sizeof(void *))?1:-1];
 typedef const struct ep5_native_ops *(*ep5_core_start_fn)(const struct ep5_boot_api *);
 #endif

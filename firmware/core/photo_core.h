@@ -2,6 +2,7 @@
 #ifndef EP5_PHOTO_CORE_H
 #define EP5_PHOTO_CORE_H
 #include "plugin_api.h"
+#include "camera_ui_api.h"
 
 enum ep5_photo_phase { EP5_PHOTO_IDLE, EP5_PHOTO_WAITING, EP5_PHOTO_PROCESSING,
                        EP5_PHOTO_DRAINING, EP5_PHOTO_BEGINNING, EP5_PHOTO_FINISHING };
@@ -21,7 +22,13 @@ struct ep5_frame_backend {
     int (*submit)(void *, uint32_t, int modified);
     void (*discard)(void *, uint32_t);
 };
-extern const struct ep5_core_api ep5_core_api;
+/* W12: the published object is the additive v2 extension. `EP5_CORE_API_V1`
+ * names its v1 header at offset 0, so every `env->api` identity check and every
+ * v1 layout assertion keeps the exact meaning it had before activation. */
+extern const struct ep5_core_api_v2 ep5_core_api_v2;
+#define EP5_CORE_API_V1 (&ep5_core_api_v2.v1)
+int ep5_core_env_valid(const struct ep5_plugin_env *);
+int ep5_core_env_revoke(struct ep5_plugin_env *);
 /* One serialized capture-task owner; no implicit lock or ISR safety. Initialize
  * once, only with the native producer/queues drained and all modules stopped.
  * owner IDs must monotonically increase for this core session; never reuse. */
