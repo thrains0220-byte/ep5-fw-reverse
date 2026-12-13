@@ -94,6 +94,9 @@ class CameraUiTest(unittest.TestCase):
     def test_gui_input_matches_the_proven_dispatcher_shape(self):
         self.assertIn("GUI_OK", self.run_ui("--gui"))
 
+    def test_gui_migration_exit_enter_passthrough_and_negative_codes(self):
+        self.assertIn("MIGRATE_OK", self.run_ui("--gui-migrate"))
+
     def test_config_survives_restart_and_isolates_cards(self):
         a, b = self.persistence_card(), self.persistence_card()
         self.persist(a, "write", 2)  # film on, amount 224, plugin0 off, master off, look1

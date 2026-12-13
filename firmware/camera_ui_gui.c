@@ -167,12 +167,23 @@ uint32_t ep5_ui_gui_dispatch(void *object, uint32_t event,
     uint32_t ret=cb(o,event,param1,param2);
     o->callback=EP5_UI_GUI_IDLE_CALLBACK; /* reset immediately after return */
     uint32_t high=(ret>>8)&0xffu, low=ret&0xffu;
-    if (high)
-        o->descriptor=(uint8_t)high;
-    if (low)
-        o->state=(uint8_t)low;
-    /* enter/exit arrays are NULL in this slice; production migration callbacks
-     * (old exit -> new enter) are W8 hook work. */
+    if (high || low) {
+        /* Proven migration (W8 hook1 B): exit[old state-1] first, then update
+         * descriptor/state, then enter[new state-1]. A 0 return is passthrough
+         * and triggers neither exit nor enter. */
+        uint8_t old_state=o->state;
+        if (d->exit && old_state>=1u && old_state<=d->states && d->exit[old_state-1u])
+            d->exit[old_state-1u](o,event,param1,param2);
+        if (high)
+            o->descriptor=(uint8_t)high;
+        if (low)
+            o->state=(uint8_t)low;
+        const struct ep5_ui_descriptor *nd=
+            (o->descriptor>=1u && o->descriptor<=o->count && o->table)?
+            o->table[o->descriptor-1u]:0;
+        if (nd && nd->enter && o->state>=1u && o->state<=nd->states && nd->enter[o->state-1u])
+            nd->enter[o->state-1u](o,event,param1,param2);
+    }
     return EP5_UI_GUI_OK;
 }
 

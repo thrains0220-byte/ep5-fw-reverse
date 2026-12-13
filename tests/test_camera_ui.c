@@ -381,6 +381,60 @@ static void gui_slice(void)
     puts("GUI_OK");
 }
 
+/* Migration contract mirroring W8 hook1 dynamic proof B: exit[old state-1] ->
+ * descriptor/state update -> enter[new state-1]; 0 return is passthrough. */
+static char mig_log[64]; static unsigned mig_n; static uint32_t mig_ret;
+static void mig_tag(const char *t)
+{
+    while (*t && mig_n<sizeof mig_log-1u) mig_log[mig_n++]=*t++;
+    if (mig_n<sizeof mig_log-1u) mig_log[mig_n++]=';';
+    mig_log[mig_n]=0;
+}
+static void mig_reset(void){ mig_n=0; mig_log[0]=0; }
+static uint32_t mig_hook(void *o,uint32_t e,uint32_t p1,const void *p2)
+{ (void)o;(void)e;(void)p1;(void)p2; return mig_ret; }
+#define MIG_SPY(name,tag) static uint32_t name(void *o,uint32_t e,uint32_t p1,const void *p2) \
+    { (void)o;(void)e;(void)p1;(void)p2; mig_tag(tag); return 0; }
+MIG_SPY(exA1,"exA1") MIG_SPY(exA2,"exA2") MIG_SPY(entA1,"entA1") MIG_SPY(entA2,"entA2")
+MIG_SPY(exB1,"exB1") MIG_SPY(exB2,"exB2") MIG_SPY(exB3,"exB3")
+MIG_SPY(entB1,"entB1") MIG_SPY(entB2,"entB2") MIG_SPY(entB3,"entB3")
+static const struct ep5_ui_event mig_events[1]={{0x900cu,0}};
+static const uint8_t mig_matrixA[2]={0,0};
+static const uint8_t mig_matrixB[3]={0,0,0};
+static const ep5_ui_callback mig_cbs[1]={mig_hook};
+static const ep5_ui_callback mig_null_cbs[1]={0};
+static const ep5_ui_callback mig_enterA[2]={entA1,entA2};
+static const ep5_ui_callback mig_exitA[2]={exA1,exA2};
+static const ep5_ui_callback mig_enterB[3]={entB1,entB2,entB3};
+static const ep5_ui_callback mig_exitB[3]={exB1,exB2,exB3};
+static struct ep5_ui_descriptor mig_descA={2,0,1,0,1,mig_matrixA,mig_cbs,mig_events,mig_enterA,mig_exitA,0,{0}};
+static struct ep5_ui_descriptor mig_descB={3,0,1,0,1,mig_matrixB,mig_cbs,mig_events,mig_enterB,mig_exitB,0,{0}};
+static const struct ep5_ui_descriptor *mig_table[2]={&mig_descA,&mig_descB};
+static void gui_migrate(void)
+{
+    struct ep5_ui_gui_object o={0};
+    o.descriptor=1; o.state=1; o.count=2; o.table=mig_table;
+    o.dispatch=ep5_ui_gui_dispatch; o.read_state=ep5_ui_gui_read_state;
+    o.read_callback=ep5_ui_gui_read_callback;
+    mig_ret=0x0002u; mig_reset();
+    assert(ep5_ui_gui_dispatch(&o,0x900cu,0,0)==EP5_UI_GUI_OK);
+    assert(!strcmp(mig_log,"exA1;entA2;")); assert(o.state==2 && o.descriptor==1);
+    assert(o.callback==EP5_UI_GUI_IDLE_CALLBACK);
+    mig_ret=0; mig_reset(); /* passthrough: no exit/enter, state unchanged */
+    assert(ep5_ui_gui_dispatch(&o,0x900cu,0,0)==EP5_UI_GUI_OK);
+    assert(mig_log[0]==0 && o.state==2 && o.descriptor==1);
+    mig_ret=0x0203u; mig_reset(); /* descriptor switch + state */
+    assert(ep5_ui_gui_dispatch(&o,0x900cu,0,0)==EP5_UI_GUI_OK);
+    assert(!strcmp(mig_log,"exA2;entB3;")); assert(o.descriptor==2 && o.state==3);
+    assert(ep5_ui_gui_dispatch(0,0x900cu,0,0)==EP5_UI_GUI_NULL_OBJECT);
+    o.state=99; assert(ep5_ui_gui_dispatch(&o,0x900cu,0,0)==EP5_UI_GUI_STATE_RANGE); o.state=3;
+    assert(ep5_ui_gui_dispatch(&o,0x1234u,0,0)==EP5_UI_GUI_UNKNOWN_EVENT);
+    mig_descB.callbacks=mig_null_cbs;
+    assert(ep5_ui_gui_dispatch(&o,0x900cu,0,0)==EP5_UI_GUI_NULL_CALLBACK);
+    mig_descB.callbacks=mig_cbs;
+    puts("MIGRATE_OK");
+}
+
 int main(int argc, char **argv)
 {
     struct ep5_look_io card={NULL,open_file,read_file,close_file};
@@ -389,6 +443,7 @@ int main(int argc, char **argv)
     else if (argc==2 && !strcmp(argv[1],"--photo")) photo_matrix();
     else if (argc==2 && !strcmp(argv[1],"--abi")) abi();
     else if (argc==2 && !strcmp(argv[1],"--gui")) gui_slice();
+    else if (argc==2 && !strcmp(argv[1],"--gui-migrate")) gui_migrate();
     else if (argc==3 && !strcmp(argv[1],"--persist")) persist(argv[2],0);
     else if (argc==4 && !strcmp(argv[1],"--persist")) persist(argv[2],atoi(argv[3]));
     else if (argc==3 && !strcmp(argv[1],"--trace")) trace(argv[2]);
