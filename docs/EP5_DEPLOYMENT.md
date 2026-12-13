@@ -210,4 +210,4 @@ wsl --exec python3 tools/run_plugin_tests.py --tier 1-3 --out build/evidence/tie
 - 永久 draining 没有已证明的强制取消方法；真机试验必须有外部停止条件和独立恢复包。
 - 连续异常启动熔断只在一次上电会话内有效：ABI v1 没有写/删原语，跨启动计数与掉电原子性未实现（见 `docs/EP5_BOOT_POLICY.md` 第 8 节）。
 - 帧缓冲按 32 B 整行做 clean/invalidate；机身缓冲不满足时拍摄会 fail closed（`docs/EP5_DMA_CACHE_CONTRACT.md` 第 4/8 节）。
-- `CORE.BIN` 余量只剩 88 B（20,392 / 20,480），后续核心增长必须先重新评估分区。
+- `CORE.BIN` 余量只剩 76 B（20,404 / 20,480），后续核心增长必须先重新评估分区。

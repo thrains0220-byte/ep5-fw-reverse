@@ -96,9 +96,9 @@ MN103 目标模型（tier2 `w5-boot-guard-target-8` 场景 6/7，真实 MN103 �
 
 | 项 | W5 前 | W5 后 |
 |---|---:|---:|
-| `CORE.BIN` initialized | 12,288 B | **13,520 B** |
-| `CORE.BIN` memory（上限 20,480） | 19,076 B（余 1,404） | **20,392 B（余 88）** |
-| `CORE.BIN` package | 12,352 B | **13,584 B** |
+| `CORE.BIN` initialized | 12,288 B | **13,532 B** |
+| `CORE.BIN` memory（上限 20,480） | 19,076 B（余 1,404） | **20,404 B（余 76）** |
+| `CORE.BIN` package | 12,352 B | **13,596 B** |
 | `Stage1.research.bin` initialized / memory | 3,468 / 3,604 B | **3,944 / 4,124 B** |
 | 插件 arena | 3,072 / 1,024 / 4,096 B | **不变** |
 
