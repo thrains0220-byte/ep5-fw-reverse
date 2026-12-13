@@ -10,20 +10,24 @@ import zlib
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.check_mn103_lut import X,checked
+from tools import stock_identity
 
 BASE,LIMIT=0x7e12a000,0x7e12f000
 STAGE1_BASE,STAGE1_LIMIT=0x7e128010,BASE
-MAIN_BASE=0x7e101020
-MAIN_SHA256='dfe255e4d5a43329712c1fdfd6861ee1f3ef54a268b6096628bf045d8cc590df'
+MAIN_BASE=stock_identity.MAIN_BASE
+MAIN_SHA256=stock_identity.STOCK_HASH
 
 
 def build_stage1(out, stock):
     """Produce a decoded research overlay, never an updater container."""
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
     stock=Path(stock).read_bytes()
-    if hashlib.sha256(stock).hexdigest()!=MAIN_SHA256:raise ValueError('unexpected MAIN image')
+    # Before any patch or relocation: whole-image SHA-256, model/version profile,
+    # every patch point and the erased candidate region, or nothing happens.
+    identity=stock_identity.verify(stock)
     sources=[ROOT/'firmware'/name for name in ('core/native_veneers.S','core/stage1.c',
-        'core/bootstrap.c','core/ep5_rec_io.S','ep5_art_finish.S','core/runtime.c')]
+        'core/bootstrap.c','core/boot_policy.c','core/ep5_rec_io.S','ep5_art_finish.S',
+        'core/runtime.c')]
     flags=['-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
            '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
            '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']
@@ -53,14 +57,10 @@ def build_stage1(out, stock):
     def jump(address,before,symbol):
         target=symbols[symbol]
         edit(address,bytes.fromhex(before),b'\xdc'+struct.pack('<i',target-address)+b'\xcb'*(len(bytes.fromhex(before))-5),symbol)
-    for args in [(0x7e3ed8d1,'cdb36ff010','_ep5_art_entry'),
-                 (0x7e3ed835,'dd62f20000a014','_ep5_param_entry'),
-                 (0x7e3ed850,'dd57a700000014','_ep5_wait_entry'),
-                 (0x7e3f2476,'cd4bb60004','_ep5_release_entry'),
-                 (0x7e40b4e1,'cdab09b010','_ep5_art_list_entry'),
-                 (0x7e3f242f,'838d1da500','_ep5_caller_entry'),
-                 (0x7e28dd37,'cd09012008','_ep5_file_entry')]:jump(*args)
-    edit(0x7e28de51,bytes.fromhex('fcddffffffff'),bytes.fromhex('9501cbcbcbcb'),'FILEFGND bounded wait')
+    # The jump table is the identity table: same pinned addresses and bytes.
+    for address,expected,label in stock_identity.PATCH_SITES[:7]:jump(address,expected,label)
+    address,expected,label=stock_identity.PATCH_SITES[7]
+    edit(address,bytes.fromhex(expected),bytes.fromhex('9501cbcbcbcb'),label)
     cave=STAGE1_BASE-MAIN_BASE
     if stock[cave:cave+(0x7e130000-STAGE1_BASE)]!=b'\xff'*(0x7e130000-STAGE1_BASE):
         raise ValueError('candidate code cave is occupied')
@@ -69,7 +69,7 @@ def build_stage1(out, stock):
     (out/'MAIN.overlay.bin').write_bytes(stock)
     report=dict(base=hex(STAGE1_BASE),initialized_bytes=initialized,memory_bytes=memory,
         symbols={k:hex(v) for k,v in symbols.items()},edits=edits[:-1],
-        main_sha256=MAIN_SHA256,overlay_sha256=hashlib.sha256(stock).hexdigest(),
+        main_sha256=MAIN_SHA256,identity=identity,overlay_sha256=hashlib.sha256(stock).hexdigest(),
         stage1_sha256=hashlib.sha256(raw).hexdigest(),elf_sha256=hashlib.sha256(elf.read_bytes()).hexdigest(),
         installable=False,physical_camera_test=False,
         source_sha256={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in
@@ -82,7 +82,7 @@ def build_runtime(out):
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
     sources=[ROOT/'firmware'/name for name in ('core/native_runtime.c','core/ep5_rec.c',
         'core/startup.c','core/module_manager.c','core/photo_core.c','core/plugin_loader.c',
-        'core/runtime.c','film.c')]
+        'core/boot_policy.c','core/dma_guard.c','core/runtime.c','film.c')]
     flags=['-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
            '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
            '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']

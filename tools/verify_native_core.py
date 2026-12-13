@@ -12,6 +12,7 @@ from tools.build_native_core import build_runtime,build_stage1
 from tools.build_plugin import build_plugin
 from tools.check_mn103_lut import X,checked
 from tools.native_probe import build_probe,MAIN_SHA256,REVISION
+from tools.stock_identity import verify_file as verify_stock_identity
 from tools.compile_lut import warm_negative
 from ep5studio.wire import pack_lut
 from tools.prepare_native_core_card import prepare
@@ -21,7 +22,7 @@ def verify(out,full=False,reuse=False):
     out=Path(out)
     if not reuse:out.mkdir(parents=True,exist_ok=False)
     image=ROOT/'data/ep5-decoded/00_0100_402c0020.decoded.bin'
-    if hashlib.sha256(image.read_bytes()).hexdigest()!=MAIN_SHA256:raise ValueError('stock hash mismatch')
+    identity=verify_stock_identity(image)
     if reuse:
         stage1=json.loads((out/'stage1/manifest.json').read_text());core=json.loads((out/'core/manifest.json').read_text())
         for report in (stage1,core):
@@ -76,6 +77,7 @@ def verify(out,full=False,reuse=False):
         cases.append(json.loads(run.stdout))
     report=dict(scope='Production native Stage1/card core/plugins at their linked addresses; explicit file, ISP, queue and codec backends.',
         physical_camera_test=False,installable=False,cpu_source_revision=REVISION,main_sha256=MAIN_SHA256,
+        stock_identity=identity,
         stage1=stage1,core=core,plugins=[lut_build,mono_build],card=card_report,cases=cases,
         models=['SD contents and file data services','poll timeout and scheduling','ISP completion and full-size YUYV frame',
                 'B3 delivery; original B3 routing/queue is verified separately','JPEG codec and pool allocation'],
