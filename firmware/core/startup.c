@@ -53,6 +53,12 @@ static int parse(struct ep5_startup *s)
             if (!name(s->list+split,end-split,"LUT",entry->asset) &&
                 !name(s->list+split,end-split,"CFG",entry->asset)) return 0;
         }
+        /* One-shot test payload. The row is still parsed with the frozen
+         * grammar; the policy decides whether it participates. Once consumed
+         * for this mount, the row is dropped so the next attempt loads the
+         * formal payload, or nothing at all (stock) when no row remains. */
+        if (same_name(entry->module,EP5_BOOT_TEST_MODULE) &&
+            !ep5_boot_policy_test_once(s->policy)) continue;
         ++s->count;
     }
     return 1;
@@ -155,6 +161,31 @@ static int valid_config(const struct ep5_startup *s, unsigned index)
     return 1;
 }
 
+/* Post-load health check. The registry is only published when every reserved
+ * slot is an active module with its own arena, aligned execution base and a
+ * unique owner, and every registered effect belongs to one of those modules.
+ * A half-loaded or cross-linked registry fails closed before any pixel exists. */
+static int healthy(const struct ep5_startup *s)
+{
+    if (!s->count || s->reserved != s->count || !s->core.count) return 0;
+    for (unsigned i=0; i<s->reserved; ++i) {
+        const struct ep5_startup_slot *slot=&s->slots[i];
+        if (slot->module.state!=EP5_MODULE_ACTIVE || !slot->module.env.owner ||
+            slot->module.memory!=slot->space.arena ||
+            slot->module.load_info.memory_bytes>slot->space.arena_bytes ||
+            (slot->space.execution_base&3u)) return 0;
+    }
+    /* Every registered effect must belong to a live slot: a partial or
+     * cross-linked registry is not published. */
+    for (uint32_t k=0; k<s->core.count; ++k) {
+        uint32_t owned=0;
+        for (unsigned i=0; i<s->reserved; ++i)
+            if (s->slots[i].module.env.owner==s->core.slots[k].owner) { owned=1; break; }
+        if (!owned) return 0;
+    }
+    return 1;
+}
+
 int ep5_startup_init(struct ep5_startup *s, const struct ep5_startup_platform *p,
                      uint8_t *scratch, size_t bytes)
 {
@@ -167,6 +198,11 @@ int ep5_startup_init(struct ep5_startup *s, const struct ep5_startup_platform *p
     for (size_t i=0; i<sizeof *s; ++i) memory[i]=0;
     s->platform=*p; s->scratch=scratch; s->scratch_bytes=bytes;
     return EP5_CORE_OK;
+}
+
+void ep5_startup_policy(struct ep5_startup *s, struct ep5_boot_policy *policy)
+{
+    if (s) s->policy=policy;
 }
 
 static void start_epoch(struct ep5_startup *s)
@@ -317,7 +353,11 @@ enum ep5_startup_phase ep5_startup_tick(struct ep5_startup *s)
         if (ep5_module_start(&slot->module,&s->core,s->scratch,s->used,slot->space.arena,
                             slot->space.arena_bytes,slot->space.execution_base,slot->config,
                             p->exec_sync,p->ctx)!=EP5_CORE_OK) fail(s,EP5_BOOT_MODULE);
-        else s->phase=s->count==s->reserved ? EP5_BOOT_PUBLISH : EP5_BOOT_RESERVE;
+        else s->phase=s->count==s->reserved ? EP5_BOOT_HEALTH : EP5_BOOT_RESERVE;
+        break;
+    case EP5_BOOT_HEALTH:
+        if (!healthy(s)) fail(s,EP5_BOOT_UNHEALTHY);
+        else s->phase=EP5_BOOT_PUBLISH;
         break;
     case EP5_BOOT_PUBLISH:
         s->phase=EP5_BOOT_ACTIVE; p->publish(p->ctx,&s->core,s->working_medium); break;

@@ -4,6 +4,7 @@
 
 #include "module_manager.h"
 #include "plugin_config.h"
+#include "boot_policy.h"
 
 #define EP5_STARTUP_LIMIT EP5_PHOTO_MAX_EFFECTS
 #define EP5_STARTUP_CHUNK 4096u
@@ -56,12 +57,14 @@ enum ep5_startup_phase {
     EP5_BOOT_OFF, EP5_BOOT_OPEN_LIST, EP5_BOOT_READ_LIST, EP5_BOOT_CLOSE_LIST,
     EP5_BOOT_PARSE, EP5_BOOT_RESERVE, EP5_BOOT_OPEN_ASSET, EP5_BOOT_READ_ASSET,
     EP5_BOOT_CLOSE_ASSET, EP5_BOOT_OPEN_MODULE, EP5_BOOT_READ_MODULE,
-    EP5_BOOT_CLOSE_MODULE, EP5_BOOT_BIND, EP5_BOOT_START, EP5_BOOT_PUBLISH,
-    EP5_BOOT_ACTIVE, EP5_BOOT_RETIRE, EP5_BOOT_MISSING, EP5_BOOT_FAILED
+    EP5_BOOT_CLOSE_MODULE, EP5_BOOT_BIND, EP5_BOOT_START, EP5_BOOT_HEALTH,
+    EP5_BOOT_PUBLISH, EP5_BOOT_ACTIVE, EP5_BOOT_RETIRE, EP5_BOOT_MISSING,
+    EP5_BOOT_FAILED
 };
 enum ep5_startup_error {
     EP5_BOOT_NO_ERROR, EP5_BOOT_MANIFEST, EP5_BOOT_IO, EP5_BOOT_ASSET,
-    EP5_BOOT_SPACE, EP5_BOOT_CONFIG, EP5_BOOT_MODULE, EP5_BOOT_UNSUPPORTED
+    EP5_BOOT_SPACE, EP5_BOOT_CONFIG, EP5_BOOT_MODULE, EP5_BOOT_UNSUPPORTED,
+    EP5_BOOT_UNHEALTHY
 };
 struct ep5_startup_slot {
     struct ep5_startup_space space;
@@ -77,6 +80,9 @@ struct ep5_startup {
     uint8_t list[EP5_STARTUP_LIST_BYTES], *scratch;
     size_t scratch_bytes, used;
     void *file;
+    /* Optional boot policy: gates the one-shot test payload row and records why
+     * a boot fell back to the original path. NULL keeps the plain behaviour. */
+    struct ep5_boot_policy *policy;
     uint32_t desired_medium, working_medium, crc;
     unsigned count, reserved, drain;
     enum ep5_startup_phase phase;
@@ -89,6 +95,8 @@ struct ep5_startup {
  * the capture/UI lock while performing file I/O or synchronizing code. */
 int ep5_startup_init(struct ep5_startup *, const struct ep5_startup_platform *,
                      uint8_t *module_scratch, size_t scratch_bytes);
+/* Attach the boot policy after init, before the first medium notification. */
+void ep5_startup_policy(struct ep5_startup *, struct ep5_boot_policy *);
 /* A new mount receives a fresh nonzero epoch, removal is zero. Repeated
  * notifications for the same epoch leave progress untouched. */
 void ep5_startup_media(struct ep5_startup *, uint32_t medium);

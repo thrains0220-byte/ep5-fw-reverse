@@ -6,6 +6,8 @@
 #include "startup.h"
 #include "plugin_config.h"
 #include "ep5_rec.h"
+#include "boot_policy.h"
+#include "dma_guard.h"
 #include "../../plugins/lut/lut_plugin.h"
 
 static const struct ep5_boot_api *boot;
@@ -13,6 +15,8 @@ static struct {
     struct ep5_startup startup;
     struct ep5_rec_bridge rec;
     struct ep5_photo_core *published,*reader;
+    struct ep5_boot_policy policy;
+    struct ep5_buf_guard guard;
     uint32_t medium,arena_used,retry;
     uintptr_t frame;
     uint32_t geometry;
@@ -27,6 +31,15 @@ static struct {
         uint8_t film_payload[EP5_CFG01_FILM_PAYLOAD_BYTES];
     } slots[EP5_STARTUP_LIMIT];
 } state;
+
+/* Base-owned cache maintenance. The frozen boot API exposes one stock refresh
+ * sequence and no separate invalidate, so every request maps to it and the
+ * ordering (fence, invalidate, fence / clean, fence) is what the model proves. */
+static void cache_refresh(void *context,uintptr_t address,size_t bytes)
+{(void)context;(void)address;(void)bytes;boot->data_sync();}
+static void cache_barrier(void *context)
+{(void)context;boot->data_sync();}
+static const struct ep5_cache_ops cache_ops={cache_refresh,cache_refresh,cache_barrier};
 
 static uint16_t half(const uint8_t *p){return (uint16_t)((unsigned)p[0]|(unsigned)p[1]<<8);}
 static uint32_t word(const uint8_t *p)
@@ -189,13 +202,39 @@ static int quiescent(void *ctx,const struct ep5_photo_core *core)
 static void leave_reader(void)
 {uint32_t psw=boot->lock();state.reader=0;boot->unlock(psw);}
 
+/* Indexed by enum ep5_startup_error, in declaration order. */
+static const uint8_t failure_reason[9]={
+    EP5_REASON_NONE,EP5_REASON_MANIFEST,EP5_REASON_CORE,EP5_REASON_ASSET,EP5_REASON_SPACE,
+    EP5_REASON_CONFIG,EP5_REASON_MODULE,EP5_REASON_UNSUPPORTED,EP5_REASON_HEALTH};
+typedef char ep5_failure_reason_table[(sizeof failure_reason)==EP5_BOOT_UNHEALTHY+1u?1:-1];
+static void report_failure(void)
+{
+    uint32_t error=(uint32_t)state.startup.error;
+    ep5_boot_policy_fail(&state.policy,
+        error<sizeof failure_reason?failure_reason[error]:EP5_REASON_CORE);
+}
 static void file_tick(void)
 {
     if(!cpu0())return;
+    /* A stock hold (bad card, open breaker) performs no file I/O at all and keeps
+     * every hook on the original firmware path. */
+    if(!ep5_boot_policy_addons(&state.policy))return;
     if(state.startup.phase==EP5_BOOT_FAILED||state.startup.phase==EP5_BOOT_MISSING) {
-        if(++state.retry==256){state.retry=0;ep5_startup_retry(&state.startup);}
+        if(++state.retry==256) {
+            state.retry=0;
+            if(state.startup.phase==EP5_BOOT_FAILED) {
+                report_failure();
+                /* The breaker counts attempts, not ticks: after the limit the
+                 * startup is never retried again in this boot session. */
+                if(!ep5_boot_policy_rearm(&state.policy))return;
+            }
+            ep5_startup_retry(&state.startup);
+        }
     }
     (void)ep5_startup_tick(&state.startup);
+    /* A published, healthy registry clears the streak for this boot session. Stage1
+     * owns the full boot state machine; the core records health and the streak. */
+    if(state.startup.phase==EP5_BOOT_ACTIVE)ep5_boot_policy_healthy(&state.policy);
 }
 
 static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[16],const uint8_t *frame)
@@ -266,20 +305,39 @@ static int claim(void *ctx,uint32_t token,struct ep5_image *image,unsigned *enco
 {
     struct frame_view *view=ctx;const uint8_t *request=view->request;
     if(token!=state.rec.token||word(request)!=state.frame)return 0;
-    boot->data_sync();
+    /* FREE -> DMA_WRITE -> READY -> CPU_READ. The producer already completed, so
+     * the base fences and invalidates before any pixel is read; the state machine
+     * refuses the claim when a cache line, the capacity or a scratch region is
+     * unsafe. A refused claim never reaches a plugin or an encoder. */
+    if(!ep5_buf_dma_begin(&state.guard,&cache_ops,0,state.frame,(size_t)4608u*3456u*2u,9216u,
+                          4608u,3456u,EP5_CACHE_LINE_DEFAULT))return 0;
+    for(unsigned i=0;i<EP5_STARTUP_LIMIT;++i)if(state.slots[i].live &&
+        ep5_buf_overlaps(&state.guard,(uintptr_t)state.slots[i].space.scratch,
+                         state.slots[i].space.scratch_bytes)) {
+        (void)ep5_buf_dma_done(&state.guard);
+        (void)ep5_buf_cpu_done(&state.guard,0);
+        return 0;
+    }
+    if(!ep5_buf_dma_done(&state.guard)||!ep5_buf_cpu_begin(&state.guard))return 0;
     image->data=(uint8_t *)state.frame;image->width=4608;image->height=3456;image->stride=9216;
     image->capacity=(size_t)4608*3456*2;*encoding=EP5_BT601_FULL_YUYV;
-    size_t span=(size_t)(image->height-1u)*image->stride+(size_t)image->width*2u;
-    for(unsigned i=0;i<EP5_STARTUP_LIMIT;++i)if(state.slots[i].live &&
-        ep5_region_overlap((uintptr_t)image->data,span,
-                           (uintptr_t)state.slots[i].space.scratch,
-                           state.slots[i].space.scratch_bytes))return 0;
     return 1;
 }
 static int submit(void *ctx,uint32_t token,int modified)
-{(void)token;((struct frame_view *)ctx)->modified=(uint32_t)modified;boot->data_sync();return 1;}
+{
+    (void)token;
+    /* CPU_READ -> FREE cleans first (when the CPU wrote) and then fences, so the
+     * encoder never sees a dirty line. */
+    if(!ep5_buf_cpu_done(&state.guard,modified))return 0;
+    ((struct frame_view *)ctx)->modified=(uint32_t)modified;return 1;
+}
 static void discard(void *ctx,uint32_t token)
-{(void)ctx;(void)token;/* original REC release still owns the YC allocation */}
+{
+    (void)ctx;(void)token;
+    /* The CPU may have written: clean before dropping ownership, then leave the
+     * original REC release to free the YC allocation. */
+    if(state.guard.state==EP5_BUF_CPU_READ)(void)ep5_buf_cpu_done(&state.guard,1);
+}
 static uint32_t before_jpeg(const uint8_t *request,const uint8_t *context)
 {
     if(!cpu0()||!request||state.rec.context!=(uintptr_t)context||word(request)!=state.frame)return 0;
@@ -337,6 +395,11 @@ const struct ep5_native_ops *ep5_core_start(const struct ep5_boot_api *api)
     const struct ep5_startup_platform p={0,file_open,file_read,file_close,reserve,release,bind,
                                         api->exec_sync,publish,quiescent};
     if(ep5_startup_init(&state.startup,&p,state.scratch,sizeof state.scratch))return 0;
+    ep5_startup_policy(&state.startup,&state.policy);
+    /* The core-level instance enforces the load/health/streak rules and the
+     * one-shot test payload; Stage1 already enforced the update-entry and
+     * watchdog holds before it loaded this core. */
+    if(!ep5_boot_policy_open(&state.policy,1,0))return 0;
     ep5_startup_media(&state.startup,1);
     return &ops;
 }

@@ -11,8 +11,9 @@ Tiers:
   1  C host contracts compiled by the system `cc` (EP5CFG01, frames, film FX, the
      LUT plugin C contract and the plugin ABI/pointer-width contract).
   2  MN103 target model: 64+25 plugin core cases, the six grain load/stop/reload
-     cases and E5P1 packaging. Needs `toolchains/mn103/bin` plus the pinned CPU
-     emulator under `external/em10-fw`; without them the step is `blocked`.
+     cases, E5P1 packaging and the eight W5 boot-gate / buffer-guard cases. Needs
+     `toolchains/mn103/bin` plus the pinned CPU emulator under `external/em10-fw`;
+     without them the step is `blocked`.
   3  full native integration: production Stage1/core build, prepared cards and
      the REC/JPEG model. Same toolchain requirement as tier 2.
   gui  the real Tk card-dialog cases (`tests.test_studio_gui`). Without a display
@@ -51,9 +52,11 @@ CPU_REVISION = "6adb3bef36239859ae3fcd94b0dbb7db6de6ffa1"
 # Tier 0 therefore has no compiler-dependent skip at all.
 HOST_TESTS = ["tests.test_native_card_bridge", "tests.test_native_core_card",
               "tests.test_studio_preview", "tests.test_studio_cube",
-              "tests.test_studio_app", "tests.test_evidence_package"]
+              "tests.test_studio_app", "tests.test_evidence_package",
+              "tests.test_stock_identity"]
 C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
                 "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager",
+                "tests.test_boot_policy", "tests.test_dma_guard",
                 "tests.test_lut_plugin_contract", "tests.test_plugin_contract"]
 GUI_TESTS = ["tests.test_studio_gui"]
 
@@ -69,7 +72,9 @@ TIER_SPECS = {
         "tools/build_native_card.py", "tools/verify_native_card.py",
         "tools/prepare_native_core_card.py", "tools/package_native_core.py",
         "tests/test_native_card_bridge.py", "tests/test_native_core_card.py",
-        "tests/test_studio_preview.py", "tests/test_evidence_package.py"]},
+        "tests/test_studio_preview.py", "tests/test_evidence_package.py",
+        "tools/stock_identity.py", "tools/verify_recovery_card.py",
+        "tests/test_stock_identity.py"]},
     "1": {"needs": "cc", "sources": [
         "firmware/core/plugin_config.h", "firmware/core/plugin_api.h",
         "firmware/core/photo_core.c", "firmware/core/startup.c", "firmware/film.c",
@@ -77,18 +82,27 @@ TIER_SPECS = {
         "tests/test_plugin_config.py", "tests/test_photo_core_contract.py",
         "tests/test_film_fx.py", "tests/test_core_startup.py",
         "tests/test_module_manager.py", "tests/test_lut_plugin_contract.py",
-        "tests/test_plugin_contract.py", "tests/fixtures/plugin_abi_target.c"]},
+        "tests/test_plugin_contract.py", "tests/fixtures/plugin_abi_target.c",
+        "firmware/core/boot_policy.c", "firmware/core/boot_policy.h",
+        "firmware/core/dma_guard.c", "firmware/core/dma_guard.h",
+        "tests/test_boot_policy.py", "tests/test_dma_guard.py",
+        "tests/fixtures/boot_policy_host.c", "tests/fixtures/dma_guard_host.c"]},
     "2": {"needs": "mn103", "sources": [
         "plugins/film/plugin.c", "plugins/film/grain_plugin.c", "plugins/film/build_variant.py",
         "plugins/film/verify_target.py", "plugins/film/target_fixture.c", "plugins/lut/plugin.c",
         "firmware/lut.c", "firmware/film.c", "firmware/core/plugin_loader.c",
         "firmware/core/module_manager.c", "firmware/core/photo_core.c",
-        "tools/verify_plugin_core.py", "tools/build_plugin.py"]},
+        "tools/verify_plugin_core.py", "tools/build_plugin.py",
+        "firmware/core/stage1.c", "firmware/core/bootstrap.c",
+        "firmware/core/boot_policy.c", "firmware/core/dma_guard.c",
+        "tests/fixtures/w5_guard_target.c", "tests/fixtures/w5_guard_probe.c",
+        "tests/fixtures/w5_target.ld", "tools/verify_w5_guard.py"]},
     "3": {"needs": "mn103", "sources": [
         "firmware/core/stage1.c", "firmware/core/bootstrap.c", "firmware/core/native_runtime.c",
         "firmware/core/startup.c", "firmware/core/photo_core.c", "firmware/core/ep5_rec.c",
+        "firmware/core/boot_policy.c", "firmware/core/dma_guard.c",
         "tools/verify_native_core.py", "tools/build_native_core.py",
-        "tests/native_core_integration_probe.c"]},
+        "tools/stock_identity.py", "tests/native_core_integration_probe.c"]},
     "gui": {"needs": "gui", "sources": [
         "ep5studio/app.py", "ep5studio/app_v2.py", "ep5studio/card_zip.py",
         "ep5studio/library.py", "ep5studio/native_card.py", "ep5studio/wire.py",
@@ -239,7 +253,11 @@ def steps_for(tier, work):
                      out_dir=work / "film-target", counts=("cases",)),
                 dict(name="film-plugin-host",
                      argv=[python, "-X", "utf8", "-m", "unittest",
-                           "tests.test_film_plugin", "-v"])]
+                           "tests.test_film_plugin", "-v"]),
+                dict(name="w5-boot-guard-target-8",
+                     argv=[python, "-X", "utf8", "tools/verify_w5_guard.py",
+                           "--out", str(work / "w5-guard")],
+                     out_dir=work / "w5-guard")]
     return [dict(name="native-core-integration",
                  argv=[python, "-X", "utf8", "tools/verify_native_core.py",
                        "--out", str(work / "native-core")],

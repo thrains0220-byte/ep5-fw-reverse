@@ -271,6 +271,9 @@ int main(int argc,char **argv)
         REQUIRE(!mem_rd(0x605f455c,4));previous_wire=wire;
         malformed_reply=stale_reply=0;
     }
+    /* Base-owned cache maintenance, W5: a processed frame must show at least the
+     * claim fence+invalidate+fence and the submit clean+fence of the buffer guard. */
+    if (scenario == 0 || scenario >= 3) REQUIRE(dsyncs >= 5);
     printf("{\"scenario\":%d,\"opens\":%u,\"reads\":%u,\"closes\":%u,\"polls\":%u,\"exec_sync_calls\":%u,\"data_sync_calls\":%u,\"sends\":%u,\"receives\":%u,\"codecs\":%u,\"frees\":%u,\"yields\":%u,\"first_wire\":%u,\"last_wire\":%u,\"instructions\":%llu,\"physical_camera_test\":false}\n",
         scenario,opens,reads,closes,polls,syncs,dsyncs,sends,receives,codecs,frees,yields,first_wire,previous_wire,(unsigned long long)total_instructions);
     return 0;

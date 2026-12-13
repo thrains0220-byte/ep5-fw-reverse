@@ -10,13 +10,14 @@
 #define ASSET_MAX (24u + EP5_LUT33_VALUES*2u)
 struct mock {
     struct ep5_startup startup;
+    struct ep5_boot_policy policy;
     struct ep5_photo_core *visible;
     unsigned loads, starts, stops, opens, reads, closes, ops, publishes, withdrawals, releases;
     unsigned order[8], stop_order[8], binding[3], release_order[8], reserve_count;
     unsigned scratch_releases, arena_used;
     uint32_t visible_medium, card, pinned, open_medium, chunk;
     int no_list, close_error, load_error, sync_error, stop_error, can_retire, short_module, read_error;
-    int bind_error, overlap_scratch;
+    int bind_error, overlap_scratch, no_register, orphan_register;
     const char *manifest, *open_name;
     size_t pos, size, asset_size;
     const uint8_t *data;
@@ -37,6 +38,17 @@ static int plugin_start(unsigned id, const struct ep5_plugin_env *env, const voi
     const struct ep5_photo_effect e={sizeof e,EP5_PHOTO_PACKED422,0,NULL,NULL,effect,NULL};
     const struct {uint32_t bytes,id;} *typed=config;
     assert(typed && typed->bytes==sizeof *typed && !m.visible);
+    if (m.no_register) { m.order[m.starts++]=id; return EP5_CORE_OK; }
+    if (m.orphan_register) {
+        /* A registration owned by nobody in the manifest: the registry no longer
+         * matches the live slots, like a half-finished rollback. */
+        struct ep5_plugin_env fake=*env;
+        fake.owner=env->owner+1000u;
+        m.startup.core.owners[1]=fake.owner;
+        assert(env->api->photo_register(&fake,&e)==EP5_CORE_OK);
+        m.order[m.starts++]=id;
+        return EP5_CORE_OK;
+    }
     assert(env->api->photo_register(env,&e)==EP5_CORE_OK);
     m.order[m.starts++]=id;
     return EP5_CORE_OK;
@@ -90,7 +102,9 @@ static int open_file(void *ctx,uint32_t medium,const char *name,void **fd)
         m.data=(const uint8_t *)m.manifest; m.size=strlen(m.manifest);
     } else if (!strcmp(name,"COLOR.LUT")) { m.data=m.card_asset; m.size=m.asset_size; }
     else if (!strcmp(name,"FILM0001.CFG")) { m.data=m.card_cfg; m.size=sizeof m.card_cfg; }
-    else if (!strcmp(name,"LUT.E5P")) { m.data=m.mod[0]; m.size=sizeof m.mod[0]-(size_t)m.short_module; }
+    else if (!strcmp(name,"LUT.E5P") || !strcmp(name,"TEST.E5P")) {
+        m.data=m.mod[0]; m.size=sizeof m.mod[0]-(size_t)m.short_module;
+    }
     else if (!strcmp(name,"MONO.E5P")) { m.data=m.mod[1]; m.size=sizeof m.mod[1]; }
     else if (!strcmp(name,"FILM.E5P")) { m.data=m.mod[2]; m.size=sizeof m.mod[2]; }
     else return 0;
@@ -332,6 +346,47 @@ int main(int argc,char **argv)
         assert(m.startup.retire_result==EP5_CORE_FAILED && !m.scratch_releases);
         until(EP5_BOOT_ACTIVE);
         assert(m.scratch_releases==1 && m.publishes==2);
+    } else if (!strcmp(test,"health_empty") || !strcmp(test,"health_orphan")) {
+        /* Post-load health check: a registry with no effect, or with an effect
+         * owned by no live slot, is never published, so the stock path runs. */
+        m.manifest="MONO.E5P";
+        if(!strcmp(test,"health_empty"))m.no_register=1; else m.orphan_register=1;
+        until(EP5_BOOT_FAILED);
+        assert(m.startup.error==EP5_BOOT_UNHEALTHY);
+        assert(!m.visible && !m.publishes && m.starts==1 && m.stops==1 && m.releases==1);
+        assert(m.orphan_register ? m.startup.core.count==1 : m.startup.core.count==0);
+    } else if (!strcmp(test,"one_shot_test") || !strcmp(test,"one_shot_bad")) {
+        /* One-shot test payload: admitted once per mount epoch, then dropped so the
+         * formal payload runs. A broken test payload therefore costs one attempt. */
+        m.manifest="TEST.E5P\nMONO.E5P";
+        assert(ep5_boot_policy_open(&m.policy,1,0)==1);
+        ep5_startup_policy(&m.startup,&m.policy);
+        if (!strcmp(test,"one_shot_test")) {
+            until(EP5_BOOT_ACTIVE);
+            assert(m.starts==2 && m.order[0]==0 && m.order[1]==1 && m.publishes==1);
+            assert(m.policy.test_consumed==1);
+            /* Re-read the same mount without a new epoch: the test row is gone. */
+            media(0); until(EP5_BOOT_OFF);
+            assert(m.stops==2 && m.releases==2 && !m.visible);
+            media(1); until(EP5_BOOT_ACTIVE);
+            assert(m.starts==3 && m.order[2]==1 && m.publishes==2);
+        } else {
+            m.mod[0][67]=0;
+            until(EP5_BOOT_FAILED);
+            assert(m.startup.error==EP5_BOOT_MODULE && !m.publishes && !m.starts);
+            /* The loader owns the state machine; this instance stays armed and
+             * records the consumed test payload. */
+            assert(m.policy.test_consumed==1 && m.policy.state==EP5_UPDATE_CHECK);
+            assert(m.policy.abnormal==0 && m.policy.reason==EP5_REASON_NONE);
+            media(0); until(EP5_BOOT_OFF);
+            media(1); until(EP5_BOOT_ACTIVE);
+            assert(m.starts==1 && m.order[0]==1 && m.publishes==1);
+        }
+    } else if (!strcmp(test,"test_requires_policy")) {
+        /* Without an attached policy no test payload row is admitted at all. */
+        m.manifest="TEST.E5P";
+        until(EP5_BOOT_MISSING);
+        assert(!m.starts && !m.publishes && !m.opens==!m.opens);
     } else if (!strcmp(test,"manifest")) {
         const char *bad[]={"../LUT.E5P", "LUT.E5P\nLUT.E5P","LUT.E5P ../A.LUT","LUT.E5P A.LUT extra"};
         for (unsigned i=0;i<sizeof bad/sizeof bad[0];++i) {
