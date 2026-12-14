@@ -15,7 +15,9 @@ Tiers:
      `toolchains/mn103/bin` plus the pinned CPU emulator under `external/em10-fw`;
      without them the step is `blocked`.
   3  full native integration: production Stage1/core build, prepared cards and
-     the REC/JPEG model. Same toolchain requirement as tier 2.
+     the REC/JPEG model, plus the W15/W16 route-B display-layer cases (the
+     static caller/op-ring contract and the model probe that measures whether a
+     caller buffer is ever read). Same toolchain requirement as tier 2.
   gui  the real Tk card-dialog cases (`tests.test_studio_gui`). Without a display
      the tier is recorded as `blocked`, never as a silent skip; when the display
      probe succeeds a skip inside the tier fails the run.
@@ -143,7 +145,13 @@ TIER_SPECS = {
         "tools/stock_identity.py", "tests/native_core_integration_probe.c",
         "tools/validate_ui_bind_probe.py", "tools/ep5_ui_bind_probe.c",
         "tests/fixtures/ui_bind_target.c", "tests/fixtures/ui_bind_target.ld",
-        "firmware/core/native_veneers.S", "firmware/core/stage1.ld"]},
+        "firmware/core/native_veneers.S", "firmware/core/stage1.ld",
+        # W16: the W15 route-B evidence is part of this tier. The static case
+        # pins the display-layer contract to bytes; the model case runs the
+        # real Disp_LayerCustom and measures the caller buffer.
+        "tools/inspect_surface_route_b.py", "tests/test_surface_route_b.py",
+        "tools/ep5_surface_probe.c", "tools/validate_surface_probe.py",
+        "tests/test_surface_probe.py"]},
     "gui": {"needs": "gui", "sources": [
         "ep5studio/app.py", "ep5studio/app_v2.py", "ep5studio/card_zip.py",
         "ep5studio/library.py", "ep5studio/native_card.py", "ep5studio/wire.py",
@@ -313,7 +321,13 @@ def steps_for(tier, work):
                  out_dir=work / "ui-hook-binding"),
             dict(name="native-card-model",
                  argv=[python, "-X", "utf8", "-m", "unittest",
-                       "tests.test_native_core", "tests.test_core_bootstrap", "-v"])]
+                       "tests.test_native_core", "tests.test_core_bootstrap", "-v"]),
+            dict(name="ui-surface-route-b-static",
+                 argv=[python, "-X", "utf8", "-m", "unittest",
+                       "tests.test_surface_route_b", "-v"]),
+            dict(name="ui-surface-route-b-model",
+                 argv=[python, "-X", "utf8", "-m", "unittest",
+                       "tests.test_surface_probe", "-v"])]
 
 
 def run(tiers, out, allow_blocked, git_head=None, git_branch=None, force=False):

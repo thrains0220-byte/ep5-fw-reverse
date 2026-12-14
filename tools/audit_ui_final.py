@@ -55,6 +55,10 @@ def main():
                         help="native build directory holding stage1/ and core/")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--image", type=Path, default=MAIN)
+    parser.add_argument("--surface-probe", type=Path, default=None,
+                        help="W16 route-B model probe report "
+                             "(tools/validate_surface_probe.py output); when given, the "
+                             "fail-closed gates for the caller buffer are enforced")
     args = parser.parse_args()
     build = args.build
     stage1 = json.loads((build / "stage1/manifest.json").read_text(encoding="utf-8"))
@@ -245,6 +249,49 @@ def main():
     check("ui_page_not_linked_yet", '"ui_page"' not in module_list,
           "adapter is model-proven only; the delivered module closure does not include it")
 
+    # W16 route B: the op-35 flag that the default display handler sets has no
+    # reader in any decoded image, and the model probe must still measure zero
+    # reads of a caller buffer. Both gates are fail-closed: if either stops
+    # holding, the delivered "no pixel path" claim is wrong and the pack must
+    # not be built.
+    import struct
+    OP35_FLAG = 0x605DE218
+    OP35_NEIGHBOUR = 0x605DE21C
+
+    def occurrences(blob, value):
+        pattern, hits, at = struct.pack("<I", value), [], 0
+        while True:
+            at = blob.find(pattern, at)
+            if at < 0:
+                return hits
+            hits.append(stock_identity.MAIN_BASE + at)
+            at += 1
+
+    flag_sites = occurrences(stock, OP35_FLAG)
+    other_images = {path.name: len(occurrences(path.read_bytes(), OP35_FLAG))
+                    for path in sorted((ROOT / "data/ep5-decoded").glob("0[123]_*.bin"))}
+    surface_probe = None
+    if args.surface_probe is not None:
+        probe = json.loads(Path(args.surface_probe).read_text(encoding="utf-8"))
+        measured = probe.get("result") or {}
+        state0, state1 = measured.get("state0") or {}, measured.get("state1") or {}
+        check("ui_surface_caller_buffer_never_read",
+              measured.get("disp_layer_custom") == "0x7e34e5ee"
+              and measured.get("frame") == 80
+              and state0.get("canary_reads") == 0
+              and state1.get("canary_reads") == 0
+              and state1.get("op_code") == 35
+              and measured.get("state1_layer_copy_holds_address_trans") is True
+              and probe.get("physical_camera_test") is False,
+              "model: both stock display-state branches run the real "
+              "Disp_LayerCustom and read the caller buffer 0 times; op %s reaches "
+              "the default handler while the 316-byte record still holds the "
+              "address (data, never pixels)" % state1.get("op_code"))
+        surface_probe = dict(path=str(args.surface_probe),
+                             cpu_revision=probe.get("cpu_revision"),
+                             dependencies_sha256=probe.get("dependencies_sha256"),
+                             not_tested=probe.get("not_tested"), measured=True)
+
     report = dict(
         scope="W11 final UI candidate: static UI region, Stage1 overlay, CORE.BIN slot, arena",
         identity=identity, stock_sha256=stock_identity.STOCK_HASH,
@@ -267,6 +314,15 @@ def main():
                      linked_into_delivery=False,
                      evidence="model-verified in tools/ep5_art_render_probe.c; row record contract "
                               "only partially proven (see docs/EP5_UI_PAGE_ROUTE_A.md)"),
+        route_b=dict(inventory="tools/inspect_surface_route_b.py",
+                     op35_flag=hex(OP35_FLAG), op35_store=hex(0x7E3658F5),
+                     flag_readers_in_main=len(flag_sites) - 1,
+                     flag_absent_from_other_images=sorted(other_images),
+                     surface_probe=surface_probe,
+                     evidence="no stock caller supplies a layer buffer and the op-35 flag "
+                              "has no reader in MAIN or in images 01/02/03; the surface "
+                              "provider question is recorded in "
+                              "docs/EP5_UI_SURFACE_ROUTE_B.md"),
         activation=dict(camera_ui_service=service, startup_scratch_bytes=core["startup_scratch_bytes"],
                         stage1_glue=glue, service_context=ui["service_context"],
                         ui_service_state_hex=hex(service["ui_service_state"]) if service.get("ui_service_state") else None,

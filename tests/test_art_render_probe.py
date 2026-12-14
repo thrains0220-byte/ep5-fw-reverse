@@ -78,6 +78,15 @@ class ArtRenderProbeTests(unittest.TestCase):
         self.assertTrue(page['stock_record_with_foreign_ids_diverges'])
         self.assertTrue(page['record_read_offsets'])
 
+    def test_stock_by_id_entry_draws_our_label_from_the_ram_text_table(self):
+        result = self.report['result']
+        # W16: the stock ART record's +6 resource id is resolved through the RAM
+        # text table (bank selector 0x602b7730, bank table 0x602be06c, per-bank
+        # pointer table) to a UTF-16 string in the delivered UI window, and the
+        # stock by-id entry 0x7ea1b100 then lays out our own characters.
+        self.assertIn('resource_card_label', result['text_cases'])
+        self.assertTrue(result['stock_text_borrows_label_during_draw'])
+
     def test_stock_read_copies_existing_payload_and_preserves_tail(self):
         self.assertIn('read_contract_cases', self.report['result'])
         self.assertEqual(self.report['result']['read_contract_cases'], [

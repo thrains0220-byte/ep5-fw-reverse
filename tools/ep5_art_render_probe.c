@@ -95,6 +95,7 @@
 #define TEXT_BANK_1 (RAM + 0x8a00u)
 #define TEXT_RESOURCE_ID 597u
 #define UI_TABLE 0x7e124000u /* the real UI window: 0x7e120080-0x7e128000 */
+#define UI_LABEL 0x7e125000u /* W16: a label that lives in the delivered UI window */
 #define UI_RECORDS (UI_TABLE + offsetof(struct ep5_ui_page_table,records_data))
 #define UI_AVAILABLE (UI_TABLE + offsetof(struct ep5_ui_page_table,available))
 
@@ -676,7 +677,8 @@ static int run_contract(unsigned index, unsigned read)
 }
 
 enum text_case { DIRECT_LABEL, DIRECT_MAX, LOCALE_ZERO, LOCALE_ONE,
-                 MISSING_RESOURCE, MISSING_FONT, ALLOC_FAILURE, EMPTY_LABEL };
+                 MISSING_RESOURCE, MISSING_FONT, ALLOC_FAILURE, EMPTY_LABEL,
+                 RESOURCE_CARD_LABEL };
 
 static int run_text(enum text_case test, const uint16_t *card_label)
 {
@@ -689,9 +691,14 @@ static int run_text(enum text_case test, const uint16_t *card_label)
     struct ep5_lut_menu_slot slots[EP5_LUT_MENU_SLOTS] = {0};
     struct ep5_lut_menu_line lines[EP5_LUT_MENU_LINE_COUNT];
     const uint16_t *label = test==DIRECT_MAX ? longest : custom;
-    const unsigned resource = test==LOCALE_ZERO || test==LOCALE_ONE || test==MISSING_RESOURCE;
+    const unsigned resource = test==LOCALE_ZERO || test==LOCALE_ONE ||
+                              test==MISSING_RESOURCE || test==RESOURCE_CARD_LABEL;
     const unsigned paint = test!=MISSING_RESOURCE && test!=MISSING_FONT &&
                            test!=ALLOC_FAILURE && test!=EMPTY_LABEL;
+    /* W16: the stock ART record list names the row label with a resource id in
+     * its +6 field. Resolve that id through the RAM text table and let the
+     * stock by-id entry draw our own UTF-16 label instead of the stock one. */
+    const unsigned id = test==RESOURCE_CARD_LABEL ? mem_rd(RECORDS+6,2) : TEXT_RESOURCE_ID;
     setup();
     ep5_lut_menu_init(&menu);
     slots[0].configured=1;
@@ -706,12 +713,13 @@ static int run_text(enum text_case test, const uint16_t *card_label)
     text_locale=(uint8_t)(test==LOCALE_ONE);
     mem_wr(TEXT_BANKS,TEXT_BANK_0,4);
     mem_wr(TEXT_BANKS+4,TEXT_BANK_1,4);
-    mem_wr(TEXT_BANK_0+4*TEXT_RESOURCE_ID,test==MISSING_RESOURCE?0:TEXT_BORROW,4);
-    mem_wr(TEXT_BANK_1+4*TEXT_RESOURCE_ID,TEXT_ALT,4);
-    text_address=test==LOCALE_ONE?TEXT_ALT:TEXT_BORROW;
+    mem_wr(TEXT_BANK_0+4*id,test==MISSING_RESOURCE?0:(test==RESOURCE_CARD_LABEL?UI_LABEL:TEXT_BORROW),4);
+    mem_wr(TEXT_BANK_1+4*id,TEXT_ALT,4);
+    text_address=test==LOCALE_ONE?TEXT_ALT:(test==RESOURCE_CARD_LABEL?UI_LABEL:TEXT_BORROW);
     memset(expected_text,0,sizeof expected_text);
     if(test!=EMPTY_LABEL) {
-        label=resource?(test==LOCALE_ONE?stock1:stock0):(card_label?card_label:lines[1].text);
+        label=resource?(test==LOCALE_ONE?stock1:(test==RESOURCE_CARD_LABEL?card_label:stock0))
+                       :(card_label?card_label:lines[1].text);
         for(unsigned i=0;i<EP5_LUT_MENU_LABEL_UNITS && label[i];i++) expected_text[i]=label[i];
     }
     if(expected_text[EP5_LUT_MENU_LABEL_UNITS-1]) return 0;
@@ -741,7 +749,7 @@ static int run_text(enum text_case test, const uint16_t *card_label)
     cpu_t *cpu=&cpus[0];
     cpu->regs[REG_A0]=TEXT_CONTEXT;
     cpu->regs[REG_A0+1]=TEXT_RECT;
-    cpu->regs[REG_D0]=resource?TEXT_RESOURCE_ID:TEXT_STYLE;
+    cpu->regs[REG_D0]=resource?id:TEXT_STYLE;
     cpu->regs[REG_D0+1]=resource?TEXT_STYLE:text_address;
     if(!execute(resource?TEXT_RESOURCE:TEXT_DIRECT,resource?0xb0:0xf0,resource?16:252))
         return 0;
@@ -1049,8 +1057,11 @@ int main(int argc,char **argv)
         if(!run_contract(i,1)) { fprintf(stderr,"read contract %s failed; order=%s\n",contract_cases[i].name,order); return 1; }
     if(!run_observer_lifecycle()) { fprintf(stderr,"observer lifecycle failed\n"); return 1; }
     if(!run_target_prune()) { fprintf(stderr,"target notification prune failed\n"); return 1; }
-    for(enum text_case test=DIRECT_LABEL;test<=EMPTY_LABEL;test++)
-        if(!run_text(test,NULL)) { fprintf(stderr,"text case %u failed\n",test); return 1; }
+    for(enum text_case test=DIRECT_LABEL;test<=RESOURCE_CARD_LABEL;test++) {
+        static const uint16_t ours[] = {'M','E','N','U',' ',0x83dc,0x5355,0};
+        if(!run_text(test,test==RESOURCE_CARD_LABEL?ours:NULL))
+            { fprintf(stderr,"text case %u failed\n",test); return 1; }
+    }
     if(!run_card_change(argv+2)) { fprintf(stderr,"SD menu refresh failed\n"); return 1; }
     if(!run_ui_page()) { fprintf(stderr,"route A page adapter failed\n"); return 1; }
     printf("{\"ui_page\":{\"cases\":%u,\"rows\":%u,\"published\":%u,\"labels_laid_out\":%u,"
@@ -1081,7 +1092,8 @@ int main(int argc,char **argv)
            "\"stock_base_refresh_verified\":true,\"refresh_cases\":[\"children_and_view\",\"empty_children\"],"
            "\"stock_observer_lifecycle_verified\":true,\"stock_target_prune_verified\":true,"
            "\"text_cases\":[\"direct_label\",\"direct_max\",\"locale_zero\",\"locale_one\","
-           "\"missing_resource\",\"missing_font\",\"alloc_failure\",\"empty_label\"],"
+           "\"missing_resource\",\"missing_font\",\"alloc_failure\",\"empty_label\","
+           "\"resource_card_label\"],"
            "\"stock_text_borrows_label_during_draw\":true,"
            "\"sd_display_cases\":[\"first_card\",\"replacement\",\"bad_crc\",\"closed\"],"
            "\"notification_code\":6400,\"service_contract_cases\":[");
