@@ -22,7 +22,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import card_docs, card_package, stock_identity
+from tools import card_docs, card_package, rename_art_entries, stock_identity
 from tools.build_native_core_trial import compose
 from tools.film_update import build_update, _check_helper
 from tools.inspect_ep5 import STOCK_SHA256, check_stock
@@ -49,9 +49,14 @@ def compose_installer(build, stock_path):
             or hashlib.sha256(ui_bytes).hexdigest() != profile["ui"]["bin_sha256"]):
         raise ValueError("changed native overlay")
     edits = compose(main, overlay, stage1, ui_bytes, profile)
-    candidate = build_update(stock, edits)
+    language_edits, _report = rename_art_entries.default_language_edits(bytes(blocks[1].payload))
+    expected_language = rename_art_entries.apply_language_edits(
+        bytes(blocks[1].payload), language_edits)
+    candidate = build_update(stock, edits, language_edits=language_edits)
     parsed = oly_container.parse(candidate)
-    if (bytes(parsed[0].payload) != overlay or parsed[1:] != blocks[1:]
+    if (bytes(parsed[0].payload) != overlay
+            or bytes(parsed[1].payload) != expected_language
+            or parsed[2:] != blocks[2:]
             or oly_container.reconstruct(parsed) != candidate):
         raise ValueError("independent container roundtrip failed")
     return candidate, stock
