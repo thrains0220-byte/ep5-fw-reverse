@@ -28,4 +28,9 @@ void ep5_core_boot_notice(uint32_t entry, uint32_t reset, uint32_t limit);
 void ep5_core_boot_probe(void);
 /* Structured, read-only fallback record: state, reason, entry, reset, streak. */
 extern struct ep5_boot_policy ep5_core_boot_record;
+/* W19: put the five stock ART row-label bank entries back and re-arm the apply.
+ * Called from the release hook (focus lost, half shutter, playback, power) and
+ * while a capture owns the frame, so a shot never runs with our text in the
+ * stock language bank. The next file tick re-applies it. No file I/O. */
+void ep5_core_art_bank_restore(void);
 #endif

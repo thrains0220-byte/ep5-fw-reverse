@@ -4,6 +4,7 @@
  * Evidence level: model-verified. No camera ran and no card was written.
  */
 #include "ui_owner.h"
+#include "stage1.h"
 #include "../camera_ui.h"
 #include "../../plugins/ui/ui_plugin.h"
 
@@ -242,6 +243,12 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
          * they are dropped rather than replayed after the capture ends. */
         owner.armed = 0;
         owner.queued = 0;
+        /* W19: while a capture owns the frame the stock language bank carries
+         * the stock ART labels again; the next idle tick re-applies ours. A
+         * rejected activation keeps our labels in place, because there is no
+         * capture to protect and flapping them every tick would be worse. */
+        if (!(activation.flags & EP5_UI_STATUS_FAILED))
+            ep5_core_art_bank_restore();
         return;
     }
     owner.armed = 1;
@@ -319,6 +326,9 @@ int ep5_ui_owner_render(void)
  * always forwards the same event to stock afterwards. */
 UI_HOOK void ep5_ui_owner_release(uint32_t reason)
 {
+    /* W19: focus lost, half shutter, playback and power-off put the stock ART
+     * labels back before anything else runs; the next file tick re-applies. */
+    ep5_core_art_bank_restore();
     if (!owner.ops || !owner.ops->release) return;
     if (reason < (uint32_t)EP5_CAMERA_FOCUS_LOST || reason > (uint32_t)EP5_CAMERA_POWER_OFF) return;
     owner.ops->release(owner.ctx, owner.mount, ui_foreground(), (enum ep5_camera_release)reason);

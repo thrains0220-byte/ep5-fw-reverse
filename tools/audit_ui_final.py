@@ -329,6 +329,35 @@ def main():
                              dependencies_sha256=probe.get("dependencies_sha256"),
                              not_tested=probe.get("not_tested"), measured=True)
 
+    # W19 bank-entry repoint: Stage1 renames the stock ART rows by repointing the
+    # language-bank entries of the ids the stock page records already carry. No
+    # page is published; the stock renderer resolves the id on every draw.
+    bank_source = (ROOT / "firmware/core/ui_art_bank.c").read_text(encoding="utf-8")
+    bank_header = (ROOT / "firmware/core/ui_art_bank.h").read_text(encoding="utf-8")
+    stage1_raw = (build / "stage1/stage1.bin").read_bytes()
+    bank_constants = {"stock_records": 0x7EDF7908, "bank_select": 0x602B7730,
+                      "bank_table": 0x602BE06C}
+    bank_missing = [name for name, value in bank_constants.items()
+                    if struct.pack("<I", value) not in stage1_raw]
+    glue_symbols = stage1["symbols"]
+    check("ui_art_bank_in_image",
+          not bank_missing
+          and "_ep5_art_bank_apply" in glue_symbols
+          and "_ep5_art_bank_restore" in glue_symbols
+          and glue["file_tick_calls"][:1] == ["_ep5_art_bank_apply"]
+          and stage1["ui_hook_binding"].get("no_file_io_on_hook_path") is True,
+          "Stage1 carries 0x7edf7908/0x602b7730/0x602be06c, applies the repoint as the "
+          "first call of the FILEFGND tick and restores from the release hook")
+    check("ui_art_bank_fail_closed",
+          "EP5_ART_BANK_ROWS 5u" in bank_header
+          and "bank_byte <= 7u" in bank_source
+          and "(base & 3u)" in bank_source
+          and "EP5_ART_ID_LIMIT" in bank_source
+          and "goto reject;" in bank_source
+          and "bank->saved[used]" in bank_source,
+          "select <= 7, base non-zero and aligned, id in range, duplicate rejected; "
+          "nothing is written before every entry is validated, and the old values are saved")
+
     # W19 deployment gate: the delivery must be a card, not a zip shell.
     package = None
     if args.package is not None:

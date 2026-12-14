@@ -5,6 +5,7 @@
 #include "stage1.h"
 #include "boot_status.h"
 #include "ui_owner.h"
+#include "ui_art_bank.h"
 extern void *ep5_file_open(const char *,const char *);
 extern int32_t ep5_file_read(void *,uint32_t,uint32_t,void *);
 /* W12: the W8-proven write veneer 0x7e29159b, same frame/argument shape as the
@@ -21,6 +22,7 @@ extern void ep5_instruction_sync(void),ep5_data_sync(void),ep5_art_neutral_finis
 extern int32_t ep5_rec_receive(uint8_t [16]);
 extern int32_t ep5_rec_yield(void);
 static struct ep5_bootstrap bootstrap;
+static struct ep5_art_bank art_bank;
 static uint32_t initialized,retry_ticks,noticed,probed;
 /* Zero until the boot probe reports the entry and reset cause: an unreported boot
  * holds STOCK and never reads the card. */
@@ -62,6 +64,10 @@ void ep5_core_boot_probe(void)
     ep5_core_boot_notice(ep5_boot_status_entry(),ep5_boot_status_reset(),
         EP5_BOOT_ABORT_LIMIT_DEFAULT);
 }
+void ep5_core_art_bank_restore(void)
+{
+    ep5_art_bank_restore(&art_bank);
+}
 /* Map the observed loader progress onto the policy state machine. Forward steps
  * only; a rejected step records EP5_REASON_ILLEGAL_STEP and returns to STOCK. */
 static void advance(uint32_t target)
@@ -75,6 +81,16 @@ static void record(uint32_t reason)
 void ep5_core_file_tick(void)
 {
     if(*(volatile const uint32_t *)(uintptr_t)0x8050u)return;
+    /* W19: repoint the stock ART list's own row-label bank entries at our five
+     * labels. This is the whole display path: the stock row renderer resolves
+     * the id it already has through the runtime bank on every draw, so nothing
+     * is published to slot 58 and no descriptor is touched. It runs here, on the
+     * file task, before the boot policy and before any core work, so a boot that
+     * never loads CORE.BIN still gets the labels. Until the resource loader has
+     * filled the bank the apply is a few reads and declines; a succeeded patch
+     * stays applied and `ep5_core_art_bank_restore()` re-arms it.
+     */
+    if(!art_bank.state)(void)ep5_art_bank_apply(&art_bank);
     /* Official SD/USB update entries, a watchdog reset, an unknown reset cause or
      * an open abort breaker never reach this point: the card stays untouched and
      * every hook keeps the original firmware path. */

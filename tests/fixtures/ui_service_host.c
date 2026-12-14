@@ -104,6 +104,11 @@ static int32_t host_receive(uint8_t buffer[16]) { (void)buffer; return -1; }
 static int32_t host_yield(void) { return 0; }
 static void host_finish(void) {}
 
+/* W19: ui_owner.c restores the stock ART bank entries from the release hook and
+ * while a capture owns the frame. On the host the bank is not mapped (the
+ * target reads 0x7edf7908/0x602b7730), so the fixture stubs the restore. */
+void ep5_core_art_bank_restore(void) {}
+
 /* ui_owner.c owns this name on target; the fixture supplies the platform. */
 const struct ep5_boot_api ep5_boot_platform = {
     sizeof ep5_boot_platform, EP5_BOOT_ABI, EP5_PROFILE_E108_18,

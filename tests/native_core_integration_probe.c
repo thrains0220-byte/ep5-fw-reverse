@@ -24,6 +24,12 @@ static uint8_t *image,*pixels,stack[65536],context[0x5000],native[0x3000],asset[
 static uint8_t mmio[0x1000],cache0[2048],cache1[2048];
 /* Stock power-on factor global (0x60523a04): the production boot probe reads it. */
 static uint8_t factor_word[8];
+/* W19: the language-bank selector/table window (0x602b7730/0x602be06c) and the
+ * stock ART record table (0x7edf7908) are mapped zero-filled. That is the
+ * "resource loader has not run" state, so the Stage1 bank repoint declines
+ * without touching anything; a filled bank needs the camera. Synthetic emulator
+ * mappings, not camera RAM proposals. */
+static uint8_t stock_bank[0x8000], art_rows[0x1000];
 static uint8_t file_curmsg[4];
 static uint8_t core_file[22000],lut_file[4096],mono_file[4096],lut_asset[220000],list_file[256];
 static uint8_t pollret[8]={0xdf,0xe0,48},selectret[8]={0xdf,0,8},openret[8]={0xdf,0xf0,64};
@@ -79,6 +85,8 @@ uint8_t *mem_host(uint32_t a,uint32_t n)
     if(within(a,n,FRAME,FRAME_BYTES))return pixels+a-FRAME;
     if(within(a,n,ASSET,sizeof asset))return asset+a-ASSET;
     if(within(a,n,0x8000,sizeof mmio))return mmio+a-0x8000;
+    if(within(a,n,0x602b7000u,sizeof stock_bank))return stock_bank+a-0x602b7000u;
+    if(within(a,n,0x7edf7000u,sizeof art_rows))return art_rows+a-0x7edf7000u;
     if(within(a,n,FACTOR,sizeof factor_word))return factor_word+a-FACTOR;
     if(within(a,n,0x28a00000,sizeof cache0))return cache0+a-0x28a00000;
     if(within(a,n,0x28a80000,sizeof cache1))return cache1+a-0x28a80000;

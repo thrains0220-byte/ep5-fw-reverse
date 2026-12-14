@@ -19,9 +19,18 @@
  * synthetic emulator mapping, not a camera RAM proposal. */
 #define FACTOR 0x60523a00u
 #define FACTOR_BYTES 0x10u
+/* W19: the language-bank selector/table window and the stock ART record table
+ * live outside the fixture's code image. Both are mapped zero-filled, exactly
+ * the "resource loader has not run" state, so the bank repoint declines without
+ * writing anything (a filled bank needs the camera). Synthetic emulator
+ * mappings, not camera RAM proposals. */
+#define STOCK 0x602b7000u
+#define STOCK_BYTES 0x8000u
+#define ROWS 0x7edf7000u
+#define ROWS_BYTES 0x1000u
 
 static uint8_t core[CORE_BYTES], stack[65536], low[LOW_BYTES], control[CONTROL_BYTES];
-static uint8_t factor[FACTOR_BYTES];
+static uint8_t factor[FACTOR_BYTES], stock[STOCK_BYTES], rows[ROWS_BYTES];
 static unsigned code_bytes, stopped;
 uint64_t emu_ns;
 
@@ -39,6 +48,8 @@ uint8_t *mem_host(uint32_t a, uint32_t n)
     if (within(a, n, STACK, sizeof stack)) return stack + a - STACK;
     if (within(a, n, LOW, LOW_BYTES)) return low + a - LOW;
     if (within(a, n, FACTOR, FACTOR_BYTES)) return factor + a - FACTOR;
+    if (within(a, n, STOCK, STOCK_BYTES)) return stock + a - STOCK;
+    if (within(a, n, ROWS, ROWS_BYTES)) return rows + a - ROWS;
     if (within(a, n, CONTROL, sizeof control)) return control + a - CONTROL;
     return NULL;
 }
@@ -58,6 +69,7 @@ void mem_wr(uint32_t a, uint32_t v, int n)
     /* The fixture's own .bss lives inside CORE: target code writes it normally. */
     if (!within(a, n, CORE, CORE_BYTES) && !within(a, n, STACK, sizeof stack) &&
         !within(a, n, LOW, LOW_BYTES) && !within(a, n, FACTOR, FACTOR_BYTES) &&
+        !within(a, n, STOCK, STOCK_BYTES) && !within(a, n, ROWS, ROWS_BYTES) &&
         !within(a, n, CONTROL, sizeof control))
         emu_abort(PC, "unqualified write %08x", a);
     p = mem_host(a, n);
