@@ -55,7 +55,7 @@ CPU_REVISION = "6adb3bef36239859ae3fcd94b0dbb7db6de6ffa1"
 HOST_TESTS = ["tests.test_native_card_bridge", "tests.test_native_core_card",
               "tests.test_studio_preview", "tests.test_studio_cube",
               "tests.test_studio_app", "tests.test_evidence_package",
-              "tests.test_stock_identity"]
+              "tests.test_stock_identity", "tests.test_card_package_gate"]
 C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
                 "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager",
                 "tests.test_boot_policy", "tests.test_boot_status", "tests.test_dma_guard",
@@ -78,7 +78,8 @@ TIER_SPECS = {
         "tests/test_native_card_bridge.py", "tests/test_native_core_card.py",
         "tests/test_studio_preview.py", "tests/test_evidence_package.py",
         "tools/stock_identity.py", "tools/verify_recovery_card.py",
-        "tests/test_stock_identity.py"]},
+        "tests/test_stock_identity.py", "tools/card_package.py", "tools/card_docs.py",
+        "tests/test_card_package_gate.py"]},
     "1": {"needs": "cc", "sources": [
         "firmware/core/plugin_config.h", "firmware/core/plugin_api.h",
         "firmware/core/photo_core.c", "firmware/core/startup.c", "firmware/film.c",
@@ -151,7 +152,10 @@ TIER_SPECS = {
         # real Disp_LayerCustom and measures the caller buffer.
         "tools/inspect_surface_route_b.py", "tests/test_surface_route_b.py",
         "tools/ep5_surface_probe.c", "tools/validate_surface_probe.py",
-        "tests/test_surface_probe.py"]},
+        "tests/test_surface_probe.py",
+        # W19: the delivery layout gate and the tier-3 negative control.
+        "tools/card_package.py", "tools/card_docs.py", "tools/verify_card_package.py",
+        "tools/build_native_core_trial.py", "tools/film_update.py", "tools/inspect_ep5.py"]},
     "gui": {"needs": "gui", "sources": [
         "ep5studio/app.py", "ep5studio/app_v2.py", "ep5studio/card_zip.py",
         "ep5studio/library.py", "ep5studio/native_card.py", "ep5studio/wire.py",
@@ -333,7 +337,13 @@ def steps_for(tier, work):
                        "tests.test_art_row_text_edge", "-v"]),
             dict(name="ui-art-row-runtime",
                  argv=[python, "-X", "utf8", "-m", "unittest",
-                       "tests.test_art_row_runtime", "-v"])]
+                       "tests.test_art_row_runtime", "-v"]),
+            dict(name="card-package-deployability",
+                 argv=[python, "-X", "utf8", "tools/verify_card_package.py",
+                       "--build", str(work / "native-core"),
+                       "--out", str(work / "card-package"),
+                       "--json", str(work / "card-package.json")],
+                 out_dir=work / "card-package", counts=("cases",))]
 
 
 def run(tiers, out, allow_blocked, git_head=None, git_branch=None, force=False):

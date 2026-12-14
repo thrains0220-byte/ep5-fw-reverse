@@ -2,6 +2,13 @@
 
 2026-12-14。适用分支 `thrains0220-byte/ep5-w6-boot-wiring`（基线 `52099d6`），插件契约 `EP5_PLUGIN_CONTRACT_V1`。本文描述**研究候选卡包**的目录、部署、切换、真机验收矩阵和恢复步骤。
 
+> **W19 交付包结构**：`reports/ep5-ui-candidate.zip` 的卡上路径只放 44,826,624 B 原始镜像
+> （`DCOLYMP/E1089999.BIN` 与 `RECOVERY/E1089999.BIN.recovery`，头 `4F 45 10 80`），
+> 不再附带 `installer/`、`recovery/` 两个 15 MB zip 外壳；卡根文档只有一套。
+> 结构闸门是 `tools/card_package.py`，`tools/audit_ui_final.py --package` 与 tier3
+> `card-package-deployability` 都调用它；负控制会把外壳放回 `DCOLYMP` 路径并要求失败。
+> 报告见 `reports/ep5-w19-package-deployability.md`。
+
 **当前状态固定为：`installable=false`、`camera_ready=false`、`physical_camera_test=false`。** 模型证据全部通过不等于真机可用；未完成第 6 节矩阵前不得声称 `camera-verified`。
 
 ## 1. 卡包目录结构

@@ -1,13 +1,20 @@
-"""Assemble the W11 final UI candidate: card, Stage1 container, recovery, hashes.
+"""Assemble the W19 delivery: one card, raw images, one set of documents.
 
 One layout, written twice - as a directory (`--out`, default `build/ui-final`)
 and as a single ZIP with the same member names:
 
-    EP5MODS/...                 the card the camera reads on every boot
-    installer/DCOLYMP/...       the experimental Stage1 + static-UI updater
-    recovery/DCOLYMP/...        the untouched official 1.8 image, own card only
-    verification/...            the evidence every claim above rests on
-    先读.txt / SHA256SUMS       what this is, and one hash per member
+    DCOLYMP/E1089999.BIN             raw 44,826,624 B installer image
+    EP5MODS/...                      the card the camera reads on every boot
+    RECOVERY/E1089999.BIN.recovery   raw stock 1.8 image, own card only
+    READ-ME.txt / READ-SD-UPDATE.txt the one operational document set
+    verification/...                 the evidence every claim above rests on
+    SHA256SUMS / 先读.txt            one hash per card file, and the pack text
+
+W19: the W18 pack shipped the 15 MB trial/recovery *containers* as
+`installer/DCOLYMP/E1089999.BIN`; the camera needs the 44,826,624 B image
+inside them. Copying a shell left the update lamp solid. The raw images are
+extracted here, the card paths are checked by `tools/card_package.py`, and a
+negative control proves the check fails when a shell is put back.
 
 Nothing is installed, no camera is connected and no firmware is executed. The
 pack refuses to build unless the audit gate (`tools/audit_ui_final.py`) passed
@@ -18,12 +25,14 @@ import hashlib
 import json
 from pathlib import Path
 import sys
-from zipfile import ZipFile, ZipFile as _Zip, ZipInfo, ZIP_DEFLATED
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from tools import card_docs, card_package
+from tools.inspect_ep5 import STOCK_SHA256
 
-CARD_FILE = "DCOLYMP/E1089999.BIN"
+# W19 regression counts, refreshed from build/evidence/w19-*.json before a pack.
+TIER_COUNTS = (68, 5, 118)
 FLAGS = ("installable", "camera_ready", "physical_camera_test")
 
 
@@ -75,14 +84,19 @@ def main():
     card_report = json.loads(read(card / "manifest.json"))
     if card_report.get("installable") is not False or card_report.get("camera_ready") is not False:
         raise ValueError("card evidence must stay explicitly offline")
-    files = {}
     for name, digest in card_report["files"].items():
         data = read(card / "EP5MODS" / name)
         if hashlib.sha256(data).hexdigest() != digest:
             raise ValueError("changed card file: " + name)
-        files["EP5MODS/" + name] = data
-    files["installer/" + CARD_FILE] = read(args.trial / installer_name)
-    files["recovery/" + CARD_FILE] = read(args.trial / recovery_name)
+    # W19: the package carries the raw images, not the zip containers. The
+    # shells are 15 MB zips; copying one to the card leaves the lamp solid.
+    installer_raw = card_package.extract_image(args.trial / installer_name)
+    if hashlib.sha256(installer_raw).hexdigest() != trial["firmware_sha256"]:
+        raise ValueError("installer image differs from the trial manifest")
+    recovery_raw = card_package.extract_image(args.trial / recovery_name)
+    if hashlib.sha256(recovery_raw).hexdigest() != STOCK_SHA256:
+        raise ValueError("recovery image is not the stock 1.8 image")
+    verification = {}
     for name, path in (("verification/ui-final-audit.json", args.audit),
                        ("verification/native-fast.json", args.build / "verification.json"),
                        ("verification/native-full.json", args.build / "verification-full.json"),
@@ -91,22 +105,26 @@ def main():
                        ("verification/core.json", args.build / "core/manifest.json"),
                        ("verification/trial.json", args.trial / "manifest.json"),
                        ("verification/card.json", card / "manifest.json")):
-        files[name] = read(path)
+        verification[name] = read(path)
     head = (
-        "E-P5 1.8 相机 UI 最终候选（W18）· EXPERIMENTAL，未上机验证\n\n"
+        "E-P5 1.8 相机 UI 交付包（W19）· EXPERIMENTAL，未上机验证\n\n"
+        "本包与 W18 的固件内容相同，只修正了交付结构：卡上路径只放 44,826,624 B 原始镜像，\n"
+        "卡根文档只有一套，并加了包结构闸门；详见 reports/ep5-w19-package-deployability.md。\n"
         "一句话回答（同 reports/ep5-w18-menu-on-screen.md §0）：只有在「本包已安装、UI 菜单\n"
         "已打开（按 OK）、并且之后进入原厂 ART 设置页」这三个条件同时成立时才看得到我们的\n"
         "菜单行；不按菜单键不会凭空出菜单，任何一条前置条件不成立时 ART 页与按键逐字节回\n"
         "原厂。只写“看得到”而不承诺“一定看到”，是因为还有一条未证：发布 slot 58 之后，\n"
         "已经在屏的 ART 视图会不会重读它（见下文“未证清单”第 1 条）——这条只能在真机上看。\n"
-        "注意：包内 installer/DCOLYMP/E1089999.BIN 里还夹着一份 W16 时代的 READ-ME.txt，它仍\n"
-        "说“没有 surface、真机看不到菜单”；本轮为了不改 installer 字节没有动它，以本文件为准。\n\n"
+        "本包只发原始卡镜像：DCOLYMP/E1089999.BIN 与 RECOVERY/E1089999.BIN.recovery 都是\n"
+        "44,826,624 B、头 4F 45 10 80 的镜像；ZIP 里没有 15,490,568 B 的 installer 外壳，\n"
+        "也没有第二个同名的 E1089999.BIN。卡根文档只有一套：READ-ME.txt 与\n"
+        "READ-SD-UPDATE.txt 与本文件同源生成，W16 时代与 2026-12-08 版说明已删除。\n\n"
         "接线已经在交付镜像里（与 W16/W17 不同）：b219d5b 新增 firmware/camera_ui_art.c/.h\n"
         "并已进交付闭包，默认编译开关 EP5_CAMERA_UI_ART_ENABLE=1（camera_ui_art.h:36）。\n"
         "三个可自查的字节级事实：\n"
         "  · 包内静态 UI 镜像含 32 位常量 0x7ea13b47 ×1、0x7ea13b5f ×1（连同 0x602b7730、\n"
         "    0x602be06c、0x7edf7908）；审计门 ui_art_bridge_constants_in_image 查的就是它；\n"
-        "  · installer/DCOLYMP/E1089999.BIN 解出 MAIN 后，MAIN[0x7e120080..+27264] 与\n"
+        "  · DCOLYMP/E1089999.BIN 解出 MAIN 后，MAIN[0x7e120080..+27264] 与\n"
         "    ui-static.bin 逐字节相同，两个槽服务常量在这两个位置都出现；\n"
         "  · 语言 bank 未就绪时桥在写任何东西之前退出（ui-module-load-smoke 5/5：模型把原厂\n"
         "    RAM 窗口零填充映射，桥若先写就会因原厂服务地址未映射而 abort）。\n\n"
@@ -180,18 +198,23 @@ def main():
         "0x7eab7b61 与 Disp_LayerCustom 0x7e34e5ee 接到 UI owner，W18 补两个运行时事实\n"
         "并把 ART 行桥接进交付闭包（新增静态工具 + 8 个用例作为 tier3 步骤\n"
         "ui-art-row-runtime；桥的 fail-closed 由 ui-module-load-smoke 5/5 在模型里测）。\n"
-        "包内四部分：\n"
-        "  EP5MODS/        每次开机读取的卡上目录（CORE.BIN、插件、色表、LIST.TXT）\n"
-        "  installer/      实验升级容器，安装 Stage1 + 静态 UI 区域\n"
-        "  recovery/       官方 1.8 原样镜像，必须放在另一张卡单独使用\n"
-        "  verification/   本包每条结论对应的模型证据\n\n"
+        "包内布局（解压即得卡内容）：\n"
+        "  DCOLYMP/E1089999.BIN            %s B 原始镜像，安装 Stage1 + 静态 UI 区域\n"
+        "  EP5MODS/                        每次开机读取的卡上目录（CORE.BIN、插件、色表、LIST.TXT）\n"
+        "  RECOVERY/E1089999.BIN.recovery  %s B 官方 1.8 原样镜像，恢复卡单独使用\n"
+        "  READ-ME.txt / READ-SD-UPDATE.txt / SHA256SUMS / 先读.txt   卡根说明与逐文件哈希\n"
+        "  verification/                   本包每条结论对应的模型证据\n\n"
         "等级：model-verified。installable=false、camera_ready=false、\n"
         "physical_camera_test=false；没有真机启动、成片、缓存或恢复实测。\n"
         "首次安装仍有无法启动的风险；官方恢复只在机身还能进入原厂 SD 更新入口时有效。\n"
-        "本次重跑（W18b，只改交付文本）：审计 36 门 ok=true；tier0 62 例 / gui 5 例 /\n"
-        "tier1 118 例均 rc=0、0 skip；tier2/tier3 与本次改动无关，沿用 W18 两次 rc=0。\n\n"
-        "部署：把包内 EP5MODS/、installer/、先读.txt 放到卡根 → 机身进官方 SD 更新入口 →\n"
-        "安装 installer 容器。恢复：另一张只放 recovery/DCOLYMP/ 的卡，走同一入口。\n\n"
+        "本次重跑（W19）：审计 36 门 + 包部署闸门 ok=true；tier0 %d 例 / gui %d 例 /\n"
+        "tier1 %d 例、tier2 与 tier3 各两次、五个 W8 validator、surface probe、\n"
+        "art render probe 全 rc=0、0 skip；负控制（把外壳放回 DCOLYMP 路径）实测为失败。\n\n"
+        "部署：把 DCOLYMP/、EP5MODS/、READ-ME.txt、READ-SD-UPDATE.txt、SHA256SUMS、先读.txt\n"
+        "原样放到卡根 X:\\；RECOVERY/ 可以留在卡上（相机不读）。恢复用另一张空白卡，只放\n"
+        "改名成 DCOLYMP/E1089999.BIN 的 RECOVERY/E1089999.BIN.recovery。安装走原厂 SD 更新\n"
+        "入口；灯常亮期间不可断电。菜单：开机先按 OK 开菜单，再进原厂 ART 设置页，顺序\n"
+        "反了看到原厂内容属于预期。\n\n"
         "UI 放置：0x7e120080-0x7e128000（32,640 B 区域），镜像内写入 %d B 静态镜像，\n"
         "其余 %d B BSS 由模块入口清零；未与 4 KiB 插件 arena 合并，ABI v1 未改。\n"
         "UI 已接通：随包核心发布 EP5_CORE_CAMERA_UI（capability EP5_CAP_CAMERA_UI_V2，\n"
@@ -208,46 +231,42 @@ def main():
         "路线 A/B 证据见 docs/EP5_UI_PAGE_ROUTE_A.md、docs/EP5_UI_SURFACE_ROUTE_B.md，\n"
         "ART 行文本边与运行时事实见 docs/EP5_ART_ROW_TEXT_RUNTIME.md，\n"
         "本轮报告见 reports/ep5-w18-menu-on-screen.md。\n\n"
-        "安装器 SHA-256：%s\n恢复包 SHA-256：%s\n"
-        "每个成员的哈希见 SHA256SUMS；容器尺寸 %s 字节。\n"
+        "卡镜像 SHA-256：%s\n恢复镜像 SHA-256：%s\n"
+        "每个卡文件的哈希见 SHA256SUMS；ZIP 只含两个 44,826,624 B 原始镜像，\n"
+        "没有任何 PK 开头的成员。\n"
         "所有报告 installable=false、camera_ready=false、physical_camera_test=false。\n"
         "不推送、不连相机；本包只用于持卡人自行决定是否试用。\n"
-    ) % (ui["initialized_bytes"], ui["bss_bytes"],
-         container[installer_name]["sha256"], container[recovery_name]["sha256"],
-         format(container[installer_name]["bytes"], ","))
-    out.mkdir(parents=True, exist_ok=False)
-    files["先读.txt"] = head.encode("utf-8")
-    sums = "".join("%s  %s\n" % (hashlib.sha256(data).hexdigest(), name)
-                   for name, data in sorted(files.items()))
-    files["SHA256SUMS"] = sums.encode("utf-8")
-    for name, data in files.items():
-        path = out / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+    ) % (format(card_package.RAW_BYTES, ","), format(card_package.RAW_BYTES, ","),
+         TIER_COUNTS[0], TIER_COUNTS[1], TIER_COUNTS[2],
+         ui["initialized_bytes"], ui["bss_bytes"],
+         hashlib.sha256(installer_raw).hexdigest(),
+         hashlib.sha256(recovery_raw).hexdigest())
+    members = card_package.assemble(
+        installer_raw, recovery_raw, card,
+        card_docs.read_me(hashlib.sha256(installer_raw).hexdigest(),
+                          hashlib.sha256(recovery_raw).hexdigest()),
+        card_docs.read_sd_update(), head.encode("utf-8"), verification)
+    expected = {"EP5MODS/" + name: digest for name, digest in card_report["files"].items()}
+    expected[card_package.CARD_IMAGE] = trial["firmware_sha256"]
+    expected[card_package.RECOVERY_IMAGE] = STOCK_SHA256
+    card_package.gate(members, expected)
+    card_package.write_layout(members, out)
     if target.exists():
         raise FileExistsError(target)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with ZipFile(target, "x", ZIP_DEFLATED) as bundle:
-        for name, data in sorted(files.items()):
-            info = ZipInfo(name, (2026, 12, 14, 0, 0, 0))
-            info.compress_type = ZIP_DEFLATED
-            if not name.isascii():
-                info.flag_bits |= 0x800
-            bundle.writestr(info, data)
-    with ZipFile(target) as bundle:
-        if bundle.testzip():
-            raise ValueError("corrupt ZIP")
-        for name, data in files.items():
-            if bundle.read(name) != data:
-                raise ValueError("ZIP readback mismatch: " + name)
+    card_package.write_zip(members, target)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     target.with_suffix(target.suffix + ".sha256").write_text(
         digest + "  " + target.name + "\n", encoding="ascii")
     summary = dict(ok=True, out=str(out), zip=str(target), zip_bytes=target.stat().st_size,
-                   zip_sha256=digest, members=len(files),
-                   installer_sha256=container[installer_name]["sha256"],
-                   installer_bytes=container[installer_name]["bytes"],
-                   recovery_sha256=container[recovery_name]["sha256"],
+                   zip_sha256=digest, members=len(members),
+                   card_image=dict(name=card_package.CARD_IMAGE,
+                                   bytes=len(installer_raw),
+                                   sha256=hashlib.sha256(installer_raw).hexdigest()),
+                   recovery_image=dict(name=card_package.RECOVERY_IMAGE,
+                                      bytes=len(recovery_raw),
+                                      sha256=hashlib.sha256(recovery_raw).hexdigest()),
+                   source_containers={name: container[name]["sha256"]
+                                      for name in (installer_name, recovery_name)},
                    card_files=sorted(card_report["files"]),
                    ui=ui, installable=False, camera_ready=False, physical_camera_test=False)
     (out / "package.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

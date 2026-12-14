@@ -26,7 +26,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import stock_identity, audit_ui_memory
+from tools import card_package, stock_identity, audit_ui_memory
 
 MAIN = ROOT / "data/ep5-decoded/00_0100_402c0020.decoded.bin"
 UI_BASE, UI_LIMIT = 0x7E120080, 0x7E128000
@@ -59,6 +59,13 @@ def main():
                         help="W16 route-B model probe report "
                              "(tools/validate_surface_probe.py output); when given, the "
                              "fail-closed gates for the caller buffer are enforced")
+    parser.add_argument("--package", type=Path, default=None,
+                        help="delivery directory or ZIP to gate with tools/card_package.py: "
+                             "DCOLYMP/RECOVERY must be raw 44,826,624 B images, no PK shell, "
+                             "SHA256SUMS must match every card file, the card documents must "
+                             "carry the W18 menu order")
+    parser.add_argument("--package-expect", type=Path, default=None,
+                        help="JSON {member: sha256} the package must match (build-bound)")
     args = parser.parse_args()
     build = args.build
     stage1 = json.loads((build / "stage1/manifest.json").read_text(encoding="utf-8"))
@@ -322,6 +329,15 @@ def main():
                              dependencies_sha256=probe.get("dependencies_sha256"),
                              not_tested=probe.get("not_tested"), measured=True)
 
+    # W19 deployment gate: the delivery must be a card, not a zip shell.
+    package = None
+    if args.package is not None:
+        expected = (json.loads(Path(args.package_expect).read_text(encoding="utf-8"))
+                    if args.package_expect else None)
+        package = card_package.gate(card_package.read_members(args.package), expected)
+        for name, detail in package["checks"].items():
+            checks["card_package_" + name] = detail
+
     report = dict(
         scope="W11 final UI candidate: static UI region, Stage1 overlay, CORE.BIN slot, arena",
         identity=identity, stock_sha256=stock_identity.STOCK_HASH,
@@ -366,6 +382,8 @@ def main():
         checks=checks, ok=True,
         installable=False, camera_ready=False, physical_camera_test=False,
     )
+    if package is not None:
+        report["card_package"] = package
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps({"ok": True, "checks": len(checks), "ui": report["ui"],
