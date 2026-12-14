@@ -53,7 +53,8 @@ class ArtRenderProbeTests(unittest.TestCase):
         result = self.report['result']
         self.assertTrue(result['stock_text_borrows_label_during_draw'])
         self.assertEqual(result['text_cases'], ['direct_label', 'direct_max', 'locale_zero',
-                         'locale_one', 'missing_resource', 'missing_font', 'alloc_failure', 'empty_label'])
+                         'locale_one', 'missing_resource', 'missing_font', 'alloc_failure', 'empty_label',
+                         'resource_card_label', 'art_row_label'])
         self.assertEqual(result['sd_display_cases'], ['first_card', 'replacement', 'bad_crc', 'closed'])
 
     def test_route_a_page_adapter_is_consumed_by_the_stock_assembly(self):
@@ -86,6 +87,10 @@ class ArtRenderProbeTests(unittest.TestCase):
         # stock by-id entry 0x7ea1b100 then lays out our own characters.
         self.assertIn('resource_card_label', result['text_cases'])
         self.assertTrue(result['stock_text_borrows_label_during_draw'])
+        # W17: the id is read from the stock ART page payload in update slot 58.
+        self.assertIn('art_row_label', result['text_cases'])
+        self.assertTrue(result['art_row_id_from_slot58'])
+        self.assertEqual(result['art_row_id'], 202)
 
     def test_stock_read_copies_existing_payload_and_preserves_tail(self):
         self.assertIn('read_contract_cases', self.report['result'])

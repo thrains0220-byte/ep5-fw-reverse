@@ -109,6 +109,7 @@ static int ui_page_zero_assembles, ui_page_pattern_diverges, ui_page_foreign_ids
 static unsigned ui_page_stock_cases, ui_page_stock_matches;
 static uint8_t ui_page_reads[EP5_UI_PAGE_ROWS * EP5_UI_PAGE_RECORD_BYTES];
 static uint32_t ui_record_base, ui_record_bytes;
+static uint16_t art_row_id, art_row_id_ready;
 
 static uint8_t *image, ram[RAM_SIZE];
 static uint8_t setting_ret[8] = {0xdf,0xa0,12}, service_ret[8] = {0xdf,0,4};
@@ -621,6 +622,8 @@ static int run(unsigned selection, uint16_t mask)
         }
         ++row;
     }
+    art_row_id=mem_rd(OBJ+216,2); /* the id the stock ART view reads from slot 58 */
+    art_row_id_ready=art_row_id!=0;
     if (getenv("EP5_TRACE")) {
         fprintf(stderr,"selection=%u page:",selection);
         for(unsigned i=0;i<32;i++) fprintf(stderr," %02x",mem_rd(OBJ+200+i,1));
@@ -678,7 +681,7 @@ static int run_contract(unsigned index, unsigned read)
 
 enum text_case { DIRECT_LABEL, DIRECT_MAX, LOCALE_ZERO, LOCALE_ONE,
                  MISSING_RESOURCE, MISSING_FONT, ALLOC_FAILURE, EMPTY_LABEL,
-                 RESOURCE_CARD_LABEL };
+                 RESOURCE_CARD_LABEL, ART_ROW_LABEL };
 
 static int run_text(enum text_case test, const uint16_t *card_label)
 {
@@ -692,13 +695,15 @@ static int run_text(enum text_case test, const uint16_t *card_label)
     struct ep5_lut_menu_line lines[EP5_LUT_MENU_LINE_COUNT];
     const uint16_t *label = test==DIRECT_MAX ? longest : custom;
     const unsigned resource = test==LOCALE_ZERO || test==LOCALE_ONE ||
-                              test==MISSING_RESOURCE || test==RESOURCE_CARD_LABEL;
+                              test==MISSING_RESOURCE || test==RESOURCE_CARD_LABEL ||
+                              test==ART_ROW_LABEL;
     const unsigned paint = test!=MISSING_RESOURCE && test!=MISSING_FONT &&
                            test!=ALLOC_FAILURE && test!=EMPTY_LABEL;
     /* W16: the stock ART record list names the row label with a resource id in
      * its +6 field. Resolve that id through the RAM text table and let the
      * stock by-id entry draw our own UTF-16 label instead of the stock one. */
-    const unsigned id = test==RESOURCE_CARD_LABEL ? mem_rd(RECORDS+6,2) : TEXT_RESOURCE_ID;
+    const unsigned id = test==RESOURCE_CARD_LABEL ? mem_rd(RECORDS+6,2) :
+                        test==ART_ROW_LABEL ? art_row_id : TEXT_RESOURCE_ID;
     setup();
     ep5_lut_menu_init(&menu);
     slots[0].configured=1;
@@ -713,12 +718,15 @@ static int run_text(enum text_case test, const uint16_t *card_label)
     text_locale=(uint8_t)(test==LOCALE_ONE);
     mem_wr(TEXT_BANKS,TEXT_BANK_0,4);
     mem_wr(TEXT_BANKS+4,TEXT_BANK_1,4);
-    mem_wr(TEXT_BANK_0+4*id,test==MISSING_RESOURCE?0:(test==RESOURCE_CARD_LABEL?UI_LABEL:TEXT_BORROW),4);
+    mem_wr(TEXT_BANK_0+4*id,test==MISSING_RESOURCE?0:
+           ((test==RESOURCE_CARD_LABEL||test==ART_ROW_LABEL)?UI_LABEL:TEXT_BORROW),4);
     mem_wr(TEXT_BANK_1+4*id,TEXT_ALT,4);
-    text_address=test==LOCALE_ONE?TEXT_ALT:(test==RESOURCE_CARD_LABEL?UI_LABEL:TEXT_BORROW);
+    text_address=test==LOCALE_ONE?TEXT_ALT:
+        ((test==RESOURCE_CARD_LABEL||test==ART_ROW_LABEL)?UI_LABEL:TEXT_BORROW);
     memset(expected_text,0,sizeof expected_text);
     if(test!=EMPTY_LABEL) {
-        label=resource?(test==LOCALE_ONE?stock1:(test==RESOURCE_CARD_LABEL?card_label:stock0))
+        label=resource?(test==LOCALE_ONE?stock1:
+                ((test==RESOURCE_CARD_LABEL||test==ART_ROW_LABEL)?card_label:stock0))
                        :(card_label?card_label:lines[1].text);
         for(unsigned i=0;i<EP5_LUT_MENU_LABEL_UNITS && label[i];i++) expected_text[i]=label[i];
     }
@@ -1062,6 +1070,12 @@ int main(int argc,char **argv)
         if(!run_text(test,test==RESOURCE_CARD_LABEL?ours:NULL))
             { fprintf(stderr,"text case %u failed\n",test); return 1; }
     }
+    /* W17: the id is the one the stock ART view reads out of update slot 58. */
+    {
+        static const uint16_t ours[] = {'L','U','T',' ',0x8272,0x8c03,0};
+        if(!run_text(ART_ROW_LABEL,ours))
+            { fprintf(stderr,"art row label failed (id=%u)\n",art_row_id); return 1; }
+    }
     if(!run_card_change(argv+2)) { fprintf(stderr,"SD menu refresh failed\n"); return 1; }
     if(!run_ui_page()) { fprintf(stderr,"route A page adapter failed\n"); return 1; }
     printf("{\"ui_page\":{\"cases\":%u,\"rows\":%u,\"published\":%u,\"labels_laid_out\":%u,"
@@ -1084,6 +1098,8 @@ int main(int argc,char **argv)
            ui_page_pattern_diverges?"true":"false",
            ui_page_foreign_ids_diverge?"true":"false",
            ui_page_stock_cases,ui_page_stock_matches,EP5_UI_PAGE_UPDATE_ID);
+    printf("\"art_row_id\":%u,\"art_row_id_from_slot58\":%s,",
+           (unsigned)art_row_id,art_row_id_ready?"true":"false");
     printf("\"stock_page_assembly_executed\":true,\"resource_rows_and_paging_verified\":true,"
            "\"modeled_services\":true,\"updates_per_case\":3,\"stack_and_callee_saved_preserved\":true,"
            "\"stock_gui_transfer_executed\":true,\"copied_payloads_verified\":true,\"stock_listener_bits_verified\":true,"
@@ -1093,7 +1109,7 @@ int main(int argc,char **argv)
            "\"stock_observer_lifecycle_verified\":true,\"stock_target_prune_verified\":true,"
            "\"text_cases\":[\"direct_label\",\"direct_max\",\"locale_zero\",\"locale_one\","
            "\"missing_resource\",\"missing_font\",\"alloc_failure\",\"empty_label\","
-           "\"resource_card_label\"],"
+           "\"resource_card_label\",\"art_row_label\"],"
            "\"stock_text_borrows_label_during_draw\":true,"
            "\"sd_display_cases\":[\"first_card\",\"replacement\",\"bad_crc\",\"closed\"],"
            "\"notification_code\":6400,\"service_contract_cases\":[");

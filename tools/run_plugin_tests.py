@@ -327,7 +327,10 @@ def steps_for(tier, work):
                        "tests.test_surface_route_b", "-v"]),
             dict(name="ui-surface-route-b-model",
                  argv=[python, "-X", "utf8", "-m", "unittest",
-                       "tests.test_surface_probe", "-v"])]
+                       "tests.test_surface_probe", "-v"]),
+            dict(name="ui-art-row-text-edge",
+                 argv=[python, "-X", "utf8", "-m", "unittest",
+                       "tests.test_art_row_text_edge", "-v"])]
 
 
 def run(tiers, out, allow_blocked, git_head=None, git_branch=None, force=False):
