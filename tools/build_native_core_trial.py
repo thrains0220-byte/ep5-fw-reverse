@@ -150,7 +150,7 @@ def build(stock_path,build_path,out,source_archive=None):
                 static_in_image=True,active=True,
                 activation='W12: the packaged core publishes EP5_CORE_CAMERA_UI and Stage1 starts the static entry on the file task',
                 visible=False,
-                visible_blocker='W13 binds both stock hook sites, but no proven OSD fill/text surface provider exists yet (W8 unproven); the delivered image draws nothing and keys keep their stock meaning'),
+                visible_blocker='W18 wires the ART-row bridge into the delivered image (publish slot 58 + repoint the runtime bank entry). Whether an on-screen ART view re-reads slot 58 after that publish is not proven, so the pack cannot claim the rows are drawn until a camera test; every precondition failure keeps the stock ART page and stock keys'),
             'core_sha256':full['core']['sha256'],'changed_blocks':['MAIN'],'unchanged_blocks':[1,2,3],
             'decoded_main_matches_cpu_test':True,'archives':[trial,recovery]}
     (out/'manifest.json').write_text(json.dumps(result,indent=2)+'\n')
