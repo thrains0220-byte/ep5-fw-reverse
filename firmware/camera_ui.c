@@ -1,7 +1,25 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "camera_ui.h"
+#include "camera_ui_art.h"
 #include "lut_menu_adapter.h"
 #include "object_bytes.h"
+
+/* W18: the ART-row bridge owns the stock slot-58 page and the RAM bank entries,
+ * both of which are camera globals, so exactly one instance can exist. */
+static struct ep5_art_bridge art_bridge;
+
+static void art_sync(struct ep5_camera_ui *ui)
+{
+    struct ep5_camera_ui_page page;
+    if (!ui || !ui->open || !ep5_camera_ui_page(ui, ui->mount, &page) ||
+        !ep5_art_bridge_show(&art_bridge, &page))
+        ep5_art_bridge_hide(&art_bridge);
+}
+
+static void art_off(void)
+{
+    ep5_art_bridge_hide(&art_bridge);
+}
 
 static void put16(uint8_t *p, uint16_t v) { p[0]=(uint8_t)v; p[1]=(uint8_t)(v>>8); }
 static void put32(uint8_t *p, uint32_t v)
@@ -270,6 +288,7 @@ int ep5_camera_ui_open(struct ep5_camera_ui *ui, uint32_t mount)
     if (!ui->foreground)
         ++ui->foreground;
     start_load(ui);
+    art_sync(ui);
     return ui->page;
 }
 
@@ -280,6 +299,7 @@ void ep5_camera_ui_close(struct ep5_camera_ui *ui, uint32_t mount)
     ep5_camera_menu_release(&ui->lut, mount, ui->lut.foreground, EP5_CAMERA_FOCUS_LOST);
     ui->open=0;
     ui->page=EP5_UI_CLOSED;
+    art_off();
 }
 
 uint32_t ep5_camera_ui_foreground(const struct ep5_camera_ui *ui, uint32_t mount)
@@ -361,7 +381,7 @@ static int enter_lut(struct ep5_camera_ui *ui)
     return EP5_CAMERA_SHOW_GROUPS;
 }
 
-int ep5_camera_ui_key(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foreground, uint16_t key)
+static int key_apply(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foreground, uint16_t key)
 {
     if (!ui || !ui->open || !mount || mount!=ui->mount || foreground!=ui->foreground)
         return 0;
@@ -430,6 +450,16 @@ int ep5_camera_ui_key(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foregro
     return 0;
 }
 
+int ep5_camera_ui_key(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foreground, uint16_t key)
+{
+    int result = key_apply(ui, mount, foreground, key);
+    /* Every accepted key re-publishes the page, so the stock ART list follows
+     * the cursor and the page switch. A rejected key changes nothing. */
+    if (result > 0)
+        art_sync(ui);
+    return result;
+}
+
 int ep5_camera_ui_dial(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foreground,
                        enum ep5_camera_dial dial, int16_t detents)
 {
@@ -469,6 +499,7 @@ void ep5_camera_ui_release(struct ep5_camera_ui *ui, uint32_t mount, uint32_t fo
     ep5_camera_menu_release(&ui->lut, mount, ui->lut.foreground, reason);
     ui->open=0;
     ui->page=EP5_UI_CLOSED;
+    art_off();
     if (ui->dirty)
         queue_save(ui); /* completes on the file owner's step, never here */
 }

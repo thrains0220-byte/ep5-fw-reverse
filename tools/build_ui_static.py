@@ -38,15 +38,15 @@ sys.path.insert(0, str(ROOT))
 from tools.build_plugin import tool  # noqa: E402
 
 # Same closure as tools/build_camera_ui.py (the W7 host vertical slice).
-MODULES = ("camera_ui", "camera_ui_gui", "lut_camera_menu", "lut_bank", "lut_job",
-           "lut_menu", "lut_menu_index", "look_store", "lut_menu_adapter",
-           "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
+MODULES = ("camera_ui", "camera_ui_gui", "camera_ui_art", "ui_page", "lut_camera_menu",
+           "lut_bank", "lut_job", "lut_menu", "lut_menu_index", "look_store",
+           "lut_menu_adapter", "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
 UI_BASE = 0x7E120080
 UI_LIMIT = 0x7E128000
-# Audited W9 module (tests/fixtures/ui_memory_manifest.json): initialized 25,964 B
-# (text 23,088 + rodata 2,872 + data 4) and BSS 4,080 B.
-MODULE_INITIALIZED = 25964
-MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 23088, 2872, 4, 4080
+# Audited W18 module (build_camera_ui.py manifest): initialized 27,144 B
+# (text 24,268 + rodata 2,872 + data 4) and BSS 4,896 B (the ART bridge state).
+MODULE_INITIALIZED = 27144
+MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 24268, 2872, 4, 4896
 MODULE_MEMORY = MODULE_INITIALIZED + MODULE_BSS
 # The static build adds the entry stub and its 4-byte `.data` guard word.
 STUB_ALLOWANCE = 256

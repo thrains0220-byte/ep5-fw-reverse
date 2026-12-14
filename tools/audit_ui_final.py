@@ -37,7 +37,7 @@ ISLAND = (0x7E128000, 0x7E128010)
 CORE_SLOT_BYTES = CORE_SLOT[1] - CORE_SLOT[0]
 ARENA_BYTES = ARENA[1] - ARENA[0]
 UI_BYTES = UI_LIMIT - UI_BASE
-MODULE_MEMORY = 30044
+MODULE_MEMORY = 32040
 
 
 def constant(header, name):
@@ -102,9 +102,9 @@ def main():
           (ui["memory_bytes"], ui["initialized_bytes"], ui["bss_bytes"], UI_BYTES))
     check("ui_entry_at_base", ui["symbols"]["entry"] == UI_BASE,
           "entry %#x == EP5_UI_BASE, no relocation" % ui["symbols"]["entry"])
-    check("ui_bss_cleared", ui["bss_bytes"] == 4080 and
-          ui["symbols"]["memory_end"] - ui["symbols"]["bss_start"] == 4080,
-          "BSS 4,080 B cleared by ep5_ui_static_clear()")
+    check("ui_bss_cleared", ui["bss_bytes"] == 4896 and
+          ui["symbols"]["memory_end"] - ui["symbols"]["bss_start"] == 4896,
+          "BSS 4,896 B (W18 ART bridge state included) cleared by ep5_ui_static_clear()")
 
     # CORE.BIN slot and arena.
     core_bin = (build / "core/CORE.BIN").read_bytes()
@@ -164,6 +164,17 @@ def main():
           "0x7e34e5ee -> render veneer: owner draw decision, stock prefix replayed, "
           "stock body continues")
     labels = {entry["label"] for entry in stage1["edits"]}
+    # W18: the delivered UI image must actually carry the ART bridge call sites.
+    import struct as _struct
+    constants = {"slot_read": 0x7EA13B47, "slot_publish": 0x7EA13B5F,
+                 "bank_select": 0x602B7730, "bank_table": 0x602BE06C,
+                 "stock_records": 0x7EDF7908}
+    missing = [name for name, value in constants.items()
+               if _struct.pack("<I", value) not in ui_bin]
+    check("ui_art_bridge_constants_in_image", not missing,
+          "the delivered static UI image carries %s as 32-bit constants"
+          % ", ".join("%s=%#x" % (name, value) for name, value in constants.items()
+                      if name not in missing))
     check("ui_hook_sites_patched",
           {"_ep5_key_entry", "_ep5_render_entry"} <= labels,
           "both W13 sites are declared stock edits (labels: %s)" % ", ".join(sorted(labels)))
@@ -243,11 +254,30 @@ def main():
     check("ui_page_no_io_or_delay", not page_forbidden,
           "adapter has no file/delay entry point")
     check("ui_page_fail_closed",
-          "goto reject;" in page_text and "memset(out, 0, sizeof *out);" in page_text,
+          "goto reject;" in page_text and "ep5_zero_bytes(out, sizeof *out);" in page_text,
           "every rejected shape zeroes the table so callers keep the stock screen")
     module_list = (ROOT / "tools/build_camera_ui.py").read_text(encoding="utf-8")
-    check("ui_page_not_linked_yet", '"ui_page"' not in module_list,
-          "adapter is model-proven only; the delivered module closure does not include it")
+    static_list = (ROOT / "tools/build_ui_static.py").read_text(encoding="utf-8")
+    check("ui_page_linked", '"ui_page"' in module_list and '"ui_page"' in static_list,
+          "the page adapter is in the delivered module and static-UI closures (W18)")
+    bridge_header = (ROOT / "firmware/camera_ui_art.h").read_text(encoding="utf-8")
+    bridge_source = (ROOT / "firmware/camera_ui_art.c").read_text(encoding="utf-8")
+    check("ui_art_bridge_linked",
+          '"camera_ui_art"' in module_list and '"camera_ui_art"' in static_list,
+          "the ART-row bridge is in both delivered closures")
+    bridge_forbidden = [token for token in ("ep5_look_io", "fopen", "fread", "fwrite",
+                                            "ep5_native_delay", "ep5_core_file_tick")
+                        if token in bridge_source]
+    check("ui_art_bridge_no_io_or_delay", not bridge_forbidden,
+          "the bridge never opens a file or delays; it only calls the proven slot services")
+    check("ui_art_bridge_fail_closed",
+          "EP5_CAMERA_UI_ART_ENABLE 1" in bridge_header
+          and "#ifndef EP5_CAMERA_UI_ART_ENABLE" in bridge_header
+          and "if (!stock_read(previous))\n        return 0;" in bridge_source
+          and "restore(bridge);" in bridge_source
+          and "EP5_ART_BRIDGE_ID_LIMIT" in bridge_source,
+          "wired on by default, buildable off; snapshots the stock payload before "
+          "publishing, restores banks and payload on any failed step")
 
     # W16 route B: the op-35 flag that the default display handler sets has no
     # reader in any decoded image, and the model probe must still measure zero

@@ -31,6 +31,8 @@ SOURCES = [
     "plugins/ui/plugin.c",
     "firmware/camera_ui.c",
     "firmware/camera_ui_gui.c",
+    "firmware/camera_ui_art.c",
+    "firmware/ui_page.c",
     "firmware/lut_camera_menu.c",
     "firmware/lut_bank.c",
     "firmware/lut_job.c",
@@ -151,7 +153,7 @@ class UiActivationContractTests(unittest.TestCase):
 
     def test_the_service_context_is_pinned_to_the_static_image(self):
         native = self.header("native_api.h")
-        self.assertIn("#define EP5_UI_CTX_OFFSET 26080u", native)
+        self.assertIn("#define EP5_UI_CTX_OFFSET 27264u", native)
         self.assertIn("#define EP5_UI_CTX ((void *)(uintptr_t)(EP5_UI_BASE+EP5_UI_CTX_OFFSET))",
                       native)
 

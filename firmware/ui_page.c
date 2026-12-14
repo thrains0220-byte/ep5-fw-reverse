@@ -2,9 +2,9 @@
  * Route A page adapter. See ui_page.h for the proven fields and their bounds.
  */
 #include "ui_page.h"
+#include "object_bytes.h"
 
 #include <stddef.h>
-#include <string.h>
 
 /* Compile-time shape checks against the stock layout. */
 typedef char ep5_ui_page_record_is_44[sizeof(struct ep5_ui_page_record) ==
@@ -37,7 +37,7 @@ int ep5_ui_page_build(const struct ep5_camera_ui_page *page,
     if (page->cursor >= page->count && page->count)
         goto reject;
 
-    memset(out, 0, sizeof *out);
+    ep5_zero_bytes(out, sizeof *out);
     out->records = records_address;
     out->setting_id = EP5_UI_PAGE_SETTING_ID;
     out->count = page->count;
@@ -52,10 +52,10 @@ int ep5_ui_page_build(const struct ep5_camera_ui_page *page,
 
     /* Stock records verbatim: no field of the 44-byte record is invented,
      * reordered or overridden. See ui_page.h for the disproved alternatives. */
-    memcpy(out->records_data, stock_records,
-           (size_t)page->count * EP5_UI_PAGE_RECORD_BYTES);
+    ep5_copy_bytes(out->records_data, stock_records,
+                   (size_t)page->count * EP5_UI_PAGE_RECORD_BYTES);
     for (unsigned row = page->count; row < EP5_UI_PAGE_ROWS; row++)
-        memset(&out->records_data[row], 0, EP5_UI_PAGE_RECORD_BYTES);
+        ep5_zero_bytes(&out->records_data[row], EP5_UI_PAGE_RECORD_BYTES);
 
     const unsigned rank = cursor; /* all published rows are available */
     const unsigned first = (rank / EP5_UI_PAGE_VISIBLE_ROWS) * EP5_UI_PAGE_VISIBLE_ROWS;
@@ -79,7 +79,7 @@ int ep5_ui_page_build(const struct ep5_camera_ui_page *page,
 
 reject:
     if (out)
-        memset(out, 0, sizeof *out);
+        ep5_zero_bytes(out, sizeof *out);
     return 0;
 }
 

@@ -14,9 +14,9 @@ from pathlib import Path
 from tools.build_plugin import ROOT, build_plugin
 
 # Same dependency closure as the W7 host vertical slice (tests/test_camera_ui.py).
-MODULES = ("camera_ui", "camera_ui_gui", "lut_camera_menu", "lut_bank", "lut_job",
-           "lut_menu", "lut_menu_index", "look_store", "lut_menu_adapter",
-           "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
+MODULES = ("camera_ui", "camera_ui_gui", "camera_ui_art", "ui_page", "lut_camera_menu",
+           "lut_bank", "lut_job", "lut_menu", "lut_menu_index", "look_store",
+           "lut_menu_adapter", "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
 
 
 def build_camera_ui(out_dir):

@@ -16,9 +16,9 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 CARD = ROOT / "looks/EP5-Caduceus29-OneCard-FX.zip"
-MODULES = ("camera_ui", "camera_ui_gui", "lut_camera_menu", "lut_bank", "lut_job", "lut_menu",
-           "lut_menu_index", "look_store", "lut_menu_adapter", "lut_wheel",
-           "lut_wheel_view", "lut_wheel_draw")
+MODULES = ("camera_ui", "camera_ui_gui", "camera_ui_art", "ui_page", "lut_camera_menu",
+           "lut_bank", "lut_job", "lut_menu", "lut_menu_index", "look_store",
+           "lut_menu_adapter", "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
 
 
 @unittest.skipUnless(shutil.which("cc") and CARD.exists(), "requires cc and a generated 29-look card")
@@ -30,6 +30,7 @@ class CameraUiTest(unittest.TestCase):
         cls.dir = Path(tmp.name)
         cls.binary = cls.dir / "ui"
         subprocess.run(["cc", "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
+                        "-DEP5_CAMERA_UI_ART_ENABLE=0",
                         "-I", ROOT / "firmware", ROOT / "tests/test_camera_ui.c",
                         *(ROOT / "firmware" / f"{m}.c" for m in MODULES),
                         "-o", cls.binary], check=True)
