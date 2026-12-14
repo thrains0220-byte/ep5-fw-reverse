@@ -218,6 +218,33 @@ def main():
           "%d patch sites + %d static regions, no undeclared byte" %
           (len(stage1["edits"]), len(stage1["regions"])))
 
+    # W14 Route A adapter: source-level gate. The adapter is NOT part of the
+    # delivered module closure yet (see docs/EP5_UI_PAGE_ROUTE_A.md), so the audit
+    # pins its stock-shaped sizes and forbids IO/delay entry points inside it.
+    page_header = ROOT / "firmware/ui_page.h"
+    page_source = ROOT / "firmware/ui_page.c"
+    page_constants = {name: constant(page_header, name) for name in
+                      ("EP5_UI_PAGE_RECORD_BYTES", "EP5_UI_PAGE_PAYLOAD_BYTES",
+                       "EP5_UI_PAGE_VISIBLE_ROWS", "EP5_UI_PAGE_SETTING_ID",
+                       "EP5_UI_PAGE_UPDATE_ID")}
+    check("ui_page_stock_shape",
+          page_constants == {"EP5_UI_PAGE_RECORD_BYTES": 44, "EP5_UI_PAGE_PAYLOAD_BYTES": 188,
+                             "EP5_UI_PAGE_VISIBLE_ROWS": 4, "EP5_UI_PAGE_SETTING_ID": 0x119,
+                             "EP5_UI_PAGE_UPDATE_ID": 58},
+          json.dumps({k: hex(v) for k, v in page_constants.items()}))
+    page_text = page_source.read_text(encoding="utf-8")
+    page_forbidden = [token for token in ("ep5_look_io", "fopen", "fread", "fwrite",
+                                          "ep5_native_delay", "ep5_core_file_tick")
+                      if token in page_text]
+    check("ui_page_no_io_or_delay", not page_forbidden,
+          "adapter has no file/delay entry point")
+    check("ui_page_fail_closed",
+          "goto reject;" in page_text and "memset(out, 0, sizeof *out);" in page_text,
+          "every rejected shape zeroes the table so callers keep the stock screen")
+    module_list = (ROOT / "tools/build_camera_ui.py").read_text(encoding="utf-8")
+    check("ui_page_not_linked_yet", '"ui_page"' not in module_list,
+          "adapter is model-proven only; the delivered module closure does not include it")
+
     report = dict(
         scope="W11 final UI candidate: static UI region, Stage1 overlay, CORE.BIN slot, arena",
         identity=identity, stock_sha256=stock_identity.STOCK_HASH,
@@ -235,6 +262,11 @@ def main():
         arena=dict(base=hex(ARENA[0]), limit=hex(ARENA[1]), bytes=ARENA_BYTES,
                    per_module_caps=[1024, 3072], changed=False),
         hooks=dict(binding=binding),
+        route_a=dict(adapter=["firmware/ui_page.h", "firmware/ui_page.c"],
+                     stock_shape={k: hex(v) for k, v in page_constants.items()},
+                     linked_into_delivery=False,
+                     evidence="model-verified in tools/ep5_art_render_probe.c; row record contract "
+                              "only partially proven (see docs/EP5_UI_PAGE_ROUTE_A.md)"),
         activation=dict(camera_ui_service=service, startup_scratch_bytes=core["startup_scratch_bytes"],
                         stage1_glue=glue, service_context=ui["service_context"],
                         ui_service_state_hex=hex(service["ui_service_state"]) if service.get("ui_service_state") else None,

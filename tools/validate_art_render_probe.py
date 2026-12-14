@@ -21,7 +21,8 @@ def run_probe():
         raise ValueError('decoded E-P5 MAIN SHA-256 mismatch')
     gui = extract(data)['gui_service']
     menu_sources = [ROOT / 'firmware' / name for name in
-                    ('lut_menu.c', 'lut_menu_adapter.c', 'lut_menu_index.c', 'lut_job.c')]
+                    ('lut_menu.c', 'lut_menu_adapter.c', 'lut_menu_index.c', 'lut_job.c',
+                     'ui_page.c')]
     with tempfile.TemporaryDirectory(prefix='ep5-art-render-') as directory:
         binary = build_probe(ROOT / 'tools/ep5_art_render_probe.c', Path(directory), menu_sources)
         cards = []
@@ -57,7 +58,9 @@ def run_probe():
                                                  ROOT / 'tools/inspect_art_object.py',
                                                  ROOT / 'tools/native_probe.py', *menu_sources,
                                                  ROOT / 'firmware/lut_menu.h',
-                                                 ROOT / 'firmware/lut_menu_adapter.h')}}
+                                                 ROOT / 'firmware/lut_menu_adapter.h',
+                                                 ROOT / 'firmware/ui_page.h',
+                                                 ROOT / 'firmware/camera_ui.h')}}
 
 
 if __name__ == '__main__':

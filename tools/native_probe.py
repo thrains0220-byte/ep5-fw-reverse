@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,6 +12,16 @@ ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "external/em10-fw"
 REVISION = "6adb3bef36239859ae3fcd94b0dbb7db6de6ffa1"
 MAIN_SHA256 = "dfe255e4d5a43329712c1fdfd6861ee1f3ef54a268b6096628bf045d8cc590df"
+
+
+def host_cc():
+    """Host C compiler for the bounded probes.
+
+    ``cc`` stays the default so the WSL tiers are unchanged. On Windows without
+    WSL a MinGW ``cc``/``gcc`` can be named through ``CC``; the probes themselves
+    are portable C and run unchanged.
+    """
+    return os.environ.get("CC") or "cc"
 
 
 def build_probe(source, build, extra_sources=(), *, optimization="-O1"):
@@ -29,7 +40,7 @@ def build_probe(source, build, extra_sources=(), *, optimization="-O1"):
     cpu_source = build / "cpu.c"
     cpu_source.write_bytes((UPSTREAM / "emu/cpu.c").read_bytes())
     binary = build / source.stem.replace("_", "-")
-    subprocess.run(["cc", "-std=gnu99", optimization, "-I", str(UPSTREAM / "emu"),
+    subprocess.run([host_cc(), "-std=gnu99", optimization, "-I", str(UPSTREAM / "emu"),
                     "-I", str(build), str(source),
                     str(cpu_source), *(str(path) for path in extra_sources),
                     "-lm", "-o", str(binary)],

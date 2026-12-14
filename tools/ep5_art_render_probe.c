@@ -6,6 +6,7 @@
 #include "emu.h"
 #include "../firmware/lut_menu_adapter.h"
 #include "../firmware/lut_menu_index.h"
+#include "../firmware/ui_page.h"
 
 #define BASE 0x7e101020u
 #define SIZE 15728576u
@@ -93,6 +94,20 @@
 #define TEXT_BANK_0 (RAM + 0x8000u)
 #define TEXT_BANK_1 (RAM + 0x8a00u)
 #define TEXT_RESOURCE_ID 597u
+#define UI_TABLE 0x7e124000u /* the real UI window: 0x7e120080-0x7e128000 */
+#define UI_RECORDS (UI_TABLE + offsetof(struct ep5_ui_page_table,records_data))
+#define UI_AVAILABLE (UI_TABLE + offsetof(struct ep5_ui_page_table,available))
+
+/* Route A: the rows the adapter presents as one stock ART page. */
+static const uint16_t ui_root_labels[5][EP5_UI_LABEL_UNITS] = {
+    {'L','U','T',0}, {'F','I','L','M',0}, {'P','l','u','g','i','n','s',0},
+    {'O','f','f',0}, {'S','t','a','t','u','s',0}};
+static unsigned ui_page_cases, ui_page_rows, ui_page_publishes, ui_page_labels;
+static int ui_page_unproven_reads, ui_publishing;
+static int ui_page_zero_assembles, ui_page_pattern_diverges, ui_page_foreign_ids_diverge;
+static unsigned ui_page_stock_cases, ui_page_stock_matches;
+static uint8_t ui_page_reads[EP5_UI_PAGE_ROWS * EP5_UI_PAGE_RECORD_BYTES];
+static uint32_t ui_record_base, ui_record_bytes;
 
 static uint8_t *image, ram[RAM_SIZE];
 static uint8_t setting_ret[8] = {0xdf,0xa0,12}, service_ret[8] = {0xdf,0,4};
@@ -158,6 +173,9 @@ uint8_t *mem_host(uint32_t a, uint32_t n)
 uint32_t mem_rd(uint32_t a, int n)
 {
     uint8_t *p=mem_host(a,n); uint32_t v=0;
+    if (ui_record_base && a >= ui_record_base &&
+        (uint64_t)a+(uint64_t)n <= (uint64_t)ui_record_base+ui_record_bytes)
+        for (int i=0;i<n;i++) ui_page_reads[a-ui_record_base+i]=1;
     if (!p) emu_abort(PC,"unmapped read %08x",a);
     for(int i=0;i<n;i++) v|=(uint32_t)p[i]<<(8*i);
     return v;
@@ -170,7 +188,7 @@ void mem_wr(uint32_t a,uint32_t v,int n)
     allowed|=gui_refreshing && (within(a,n,GUI_SNAPSHOT,21) || within(a,n,GUI_LIST+16,4));
     allowed|=gui_observer_lifecycle && (within(a,n,MANAGER+16,8) ||
         within(a,n,NODE,12) || within(a,n,OBSERVER,24) || within(a,n,GUI_SNAPSHOT,21));
-    allowed|=gui_locked && (within(a,n,GUI_RING,gui_pruning ? 64 : 32) || within(a,n,GUI_INDEX,4));
+    allowed|=gui_locked && (within(a,n,GUI_RING,(gui_pruning||ui_publishing) ? 64 : 32) || within(a,n,GUI_INDEX,4));
     allowed|=text_active && (within(a,n,TEXT_CONTEXT+24,16) ||
         within(a,n,TEXT_CONTEXT+640,4) || within(a,n,TEXT_CONTEXT+652,8) ||
         (text_allocs==1 && !text_frees && within(a,n,TEXT_HEAP,24)));
@@ -744,6 +762,203 @@ static int run_text(enum text_case test, const uint16_t *card_label)
     return 1;
 }
 
+/* Page structure probe. `stock_rows` selects which record set the adapter is
+ * given: zero records exercise the descriptor/availability/cursor path, stock
+ * records report whether the proven ROM rows survive a smaller count. */
+static int ui_page_case(unsigned count, unsigned cursor, unsigned stock_rows)
+{
+    struct ep5_camera_ui_page page;
+    struct ep5_ui_page_table table;
+    static uint8_t zero_records[EP5_UI_PAGE_ROWS*EP5_UI_PAGE_RECORD_BYTES];
+    const uint8_t *stock=mem_host(RECORDS,EP5_UI_PAGE_ROWS*EP5_UI_PAGE_RECORD_BYTES);
+    const uint8_t *records=stock_rows?stock:zero_records;
+    if(!stock) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    memset(&page,0,sizeof page);
+    page.page=EP5_UI_ROOT;
+    page.count=(uint8_t)count;
+    page.cursor=(uint8_t)cursor;
+    for(unsigned row=0;row<count;row++) {
+        memcpy(page.rows[row].label,ui_root_labels[row],sizeof ui_root_labels[row]);
+        page.rows[row].kind=EP5_UI_ROW_NAV;
+    }
+    page.rows[cursor].focused=1;
+    if(!ep5_ui_page_build(&page,records,&table,UI_RECORDS)) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    if(table.count!=count || ep5_ui_page_selection(&table)!=cursor+1 ||
+       table.records!=UI_RECORDS ||
+       ep5_ui_page_descriptor_address(&table)!=(uint32_t)(uintptr_t)&table ||
+       ep5_ui_page_available_address(&table)!=(uint32_t)(uintptr_t)table.available)
+        {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    for(unsigned row=0;row<EP5_UI_PAGE_ROWS;row++) {
+        if(table.available[row]!=(row<count?1u:0u)) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+        /* Records are copied verbatim; rows past the page are zero. */
+        const uint8_t *expect=row<count?records+row*EP5_UI_PAGE_RECORD_BYTES:0;
+        const uint8_t *record=(const uint8_t *)&table.records_data[row];
+        for(unsigned off=0;off<EP5_UI_PAGE_RECORD_BYTES;off++)
+            if(record[off]!=(expect?expect[off]:0))
+                {fprintf(stderr,"uifail %d row=%u off=%u\n",__LINE__,row,off);return 0;}
+    }
+    setup();
+    memcpy(mem_host(UI_TABLE,sizeof table),&table,sizeof table);
+    mem_wr(OBJ+412,UI_TABLE,4);
+    mem_wr(OBJ+416,cursor,2);
+    mem_wr(OBJ+420,UI_AVAILABLE,4);
+    mem_wr(SERVICE,VTABLE,4); mem_wr(VTABLE+20,METHOD,4);
+    mem_wr(METHOD,0xf0,1); mem_wr(METHOD+1,0xfc,1);
+    ui_record_base=UI_RECORDS;
+    ui_record_bytes=count*EP5_UI_PAGE_RECORD_BYTES;
+    memset(ui_page_reads,0,sizeof ui_page_reads);
+    cpus[0].regs[REG_A0]=OBJ;
+    int executed=execute(DRAW,0xf0,84);
+    ui_record_base=0;
+    const int matched=executed && init_calls==3 && updates==3 && copies==6 &&
+        marks==3 && notifications==3 &&
+        !strcmp(order,"LCULCULCULCBUNLCBUNLCBUN") &&
+        !memcmp(mem_host(OBJ+200,EP5_UI_PAGE_PAYLOAD_BYTES),table.payload,
+                EP5_UI_PAGE_PAYLOAD_BYTES);
+    if(stock_rows) {
+        /* Reported, not required: does a stock record set survive a page that is
+         * shorter than the stock 13-row list? */
+        ++ui_page_stock_cases;
+        if(matched) ++ui_page_stock_matches;
+        return 1;
+    }
+    if(!matched) {
+        fprintf(stderr,"ui page exec=%d init=%u updates=%u copies=%u marks=%u notif=%u order=%s\n",
+                executed,init_calls,updates,copies,marks,notifications,order);
+        return 0;
+    }
+#if 0
+    {
+        const uint8_t *assembled=mem_host(OBJ+200,EP5_UI_PAGE_PAYLOAD_BYTES);
+        fprintf(stderr,"page rows differ: count=%u cursor=%u\n",count,cursor);
+        for(unsigned i=0;i<32;i++) fprintf(stderr,"%02x",assembled[i]);
+        fprintf(stderr,"\n");
+        for(unsigned i=0;i<32;i++) fprintf(stderr,"%02x",table.payload[i]);
+        fprintf(stderr,"\n");
+    }
+#endif
+    ++ui_page_cases; ui_page_rows+=count;
+    if(!consume_notification(0)) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    /* Publish the identical payload through the proven stock update service. */
+    memcpy(mem_host(SOURCE,EP5_UI_PAGE_PAYLOAD_BYTES),table.payload,EP5_UI_PAGE_PAYLOAD_BYTES);
+    stopped=emu_stop=0;
+    cpus[0].regs[REG_D0]=EP5_UI_PAGE_UPDATE_ID;
+    cpus[0].regs[REG_D0+1]=EP5_UI_PAGE_PAYLOAD_BYTES;
+    cpus[0].regs[REG_A0]=SOURCE;
+    cpus[0].regs[REG_A0+1]=1;
+    ui_publishing=1;
+    /* The queue slot this notification lands in is not the one the observer
+     * refresh case drains; the payload copy is what this step asserts. */
+    const int published=execute(UPDATE,0xa0,16);
+    ui_publishing=0;
+    if(!published || last_id!=EP5_UI_PAGE_UPDATE_ID ||
+       copies!=8 || memcmp(mem_host(slot_buffers[2],EP5_UI_PAGE_PAYLOAD_BYTES),
+                           table.payload,EP5_UI_PAGE_PAYLOAD_BYTES)) {
+        fprintf(stderr,"ui page publish last=%u copies=%u order=%s\n",last_id,copies,order);
+        return 0;
+    }
+    ++ui_page_publishes;
+    /* The row label is rendered by the stock direct UTF-16 text entry. */
+    if(!run_text(DIRECT_LABEL,ep5_ui_page_label(&page,cursor))) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    ++ui_page_labels;
+    return 1;
+}
+
+/* Record-contract experiments. Each one answers a yes/no question about the
+ * stock page assembly; the answers are reported, not hidden. */
+static int ui_page_exec_draw(void)
+{
+    stopped=emu_stop=0;
+    cpus[0].regs[REG_A0]=OBJ;
+    return execute(DRAW,0xf0,84);
+}
+
+static int ui_page_disprove(void)
+{
+    struct ep5_camera_ui_page page;
+    struct ep5_ui_page_table table;
+    const uint8_t *stock=mem_host(RECORDS,EP5_UI_PAGE_ROWS*EP5_UI_PAGE_RECORD_BYTES);
+    if(!stock) return 0;
+    memset(&page,0,sizeof page);
+    page.page=EP5_UI_ROOT; page.count=1; page.cursor=0;
+    page.rows[0].kind=EP5_UI_ROW_NAV;
+    memcpy(page.rows[0].label,ui_root_labels[0],sizeof ui_root_labels[0]);
+    page.rows[0].focused=1;
+    static const uint8_t zero_records[EP5_UI_PAGE_ROWS*EP5_UI_PAGE_RECORD_BYTES];
+    if(!ep5_ui_page_build(&page,zero_records,&table,UI_RECORDS)) return 0;
+
+    /* (a) A completely fabricated zero record still assembles this page. */
+    setup();
+    memcpy(mem_host(UI_TABLE,sizeof table),&table,sizeof table);
+    memset(mem_host(UI_RECORDS,EP5_UI_PAGE_RECORD_BYTES),0,EP5_UI_PAGE_RECORD_BYTES);
+    mem_wr(OBJ+412,UI_TABLE,4); mem_wr(OBJ+416,0,2); mem_wr(OBJ+420,UI_AVAILABLE,4);
+    mem_wr(SERVICE,VTABLE,4); mem_wr(VTABLE+20,METHOD,4);
+    mem_wr(METHOD,0xf0,1); mem_wr(METHOD+1,0xfc,1);
+    const int zero_assembles=ui_page_exec_draw() &&
+        !memcmp(mem_host(OBJ+200,EP5_UI_PAGE_PAYLOAD_BYTES),table.payload,EP5_UI_PAGE_PAYLOAD_BYTES);
+
+    /* (b) The same record with 0xa5 in the unexplained bytes changes control
+     *     flow, so those bytes are not ignorable. */
+    setup();
+    memcpy(mem_host(UI_TABLE,sizeof table),&table,sizeof table);
+    uint8_t *record=mem_host(UI_RECORDS,EP5_UI_PAGE_RECORD_BYTES);
+    memset(record,0,EP5_UI_PAGE_RECORD_BYTES);
+    for(unsigned off=0;off<EP5_UI_PAGE_RECORD_BYTES;off++)
+        if(off<4 || off==10 || off>=12) record[off]=0xa5;
+    mem_wr(OBJ+412,UI_TABLE,4); mem_wr(OBJ+416,0,2); mem_wr(OBJ+420,UI_AVAILABLE,4);
+    mem_wr(SERVICE,VTABLE,4); mem_wr(VTABLE+20,METHOD,4);
+    mem_wr(METHOD,0xf0,1); mem_wr(METHOD+1,0xfc,1);
+    const int pattern_diverges=!ui_page_exec_draw();
+
+    /* (c) A stock record whose two resource ids are replaced also diverges, so
+     *     the row label cannot be substituted through the record either. */
+    setup();
+    memcpy(mem_host(UI_TABLE,sizeof table),&table,sizeof table);
+    record=mem_host(UI_RECORDS,EP5_UI_PAGE_RECORD_BYTES);
+    memcpy(record,stock,EP5_UI_PAGE_RECORD_BYTES);
+    record[6]=record[7]=record[8]=record[9]=0;
+    mem_wr(OBJ+412,UI_TABLE,4); mem_wr(OBJ+416,0,2); mem_wr(OBJ+420,UI_AVAILABLE,4);
+    mem_wr(SERVICE,VTABLE,4); mem_wr(VTABLE+20,METHOD,4);
+    mem_wr(METHOD,0xf0,1); mem_wr(METHOD+1,0xfc,1);
+    const int foreign_ids_diverge=!ui_page_exec_draw();
+
+    ui_page_zero_assembles=zero_assembles;
+    ui_page_pattern_diverges=pattern_diverges;
+    ui_page_foreign_ids_diverge=foreign_ids_diverge;
+    return 1;
+}
+
+static int run_ui_page(void)
+{
+    struct ep5_camera_ui_page bad;
+    struct ep5_ui_page_table table;
+    const uint8_t *template=mem_host(RECORDS,EP5_UI_PAGE_RECORD_BYTES);
+    memset(&bad,0,sizeof bad);
+    bad.page=EP5_UI_ROOT; bad.count=(uint8_t)(EP5_UI_PAGE_ROWS+1u);
+    if(ep5_ui_page_build(&bad,template,&table,UI_RECORDS) || table.count) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    bad.count=EP5_UI_ROOT_ROWS; bad.cursor=EP5_UI_ROOT_ROWS;
+    if(ep5_ui_page_build(&bad,template,&table,UI_RECORDS)) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    bad.count=EP5_UI_ROOT_ROWS; bad.cursor=0;
+    if(ep5_ui_page_build(&bad,template,&table,0) || table.count) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    if(ep5_ui_page_build(&bad,(const uint8_t *)0,&table,UI_RECORDS) || table.count) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    bad.page=EP5_UI_CLOSED;
+    if(ep5_ui_page_build(&bad,template,&table,UI_RECORDS)) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    bad.page=EP5_UI_ROOT; bad.count=0;
+    if(!ep5_ui_page_build(&bad,template,&table,UI_RECORDS) || table.count ||
+       ep5_ui_page_selection(&table) || ep5_ui_page_label(&bad,0)) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    for(unsigned count=1;count<=EP5_UI_ROOT_ROWS;count++)
+        for(unsigned cursor=0;cursor<count;cursor++) {
+            if(!ui_page_case(count,cursor,0)) {fprintf(stderr,"ui case %u/%u\n",count,cursor); return 0;}
+            unsigned read_offsets=0;
+            for(unsigned off=0;off<EP5_UI_PAGE_RECORD_BYTES;off++) read_offsets+=ui_page_reads[off];
+            if(read_offsets>3) ui_page_unproven_reads=1;
+        }
+    if(!ui_page_disprove()) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    for(unsigned row=0;row<EP5_UI_ROOT_ROWS;row++)
+        if(!run_text(DIRECT_LABEL,ui_root_labels[row])) {fprintf(stderr,"uifail %d\n",__LINE__);return 0;}
+    return 1;
+}
+
 static void *open_index(void *path, const char *name)
 {
     return strcmp(name,"EP5LUT/INDEX.EP5") ? NULL : fopen(path,"rb");
@@ -837,7 +1052,28 @@ int main(int argc,char **argv)
     for(enum text_case test=DIRECT_LABEL;test<=EMPTY_LABEL;test++)
         if(!run_text(test,NULL)) { fprintf(stderr,"text case %u failed\n",test); return 1; }
     if(!run_card_change(argv+2)) { fprintf(stderr,"SD menu refresh failed\n"); return 1; }
-    printf("{\"cases\":19,\"stock_page_assembly_executed\":true,\"resource_rows_and_paging_verified\":true,"
+    if(!run_ui_page()) { fprintf(stderr,"route A page adapter failed\n"); return 1; }
+    printf("{\"ui_page\":{\"cases\":%u,\"rows\":%u,\"published\":%u,\"labels_laid_out\":%u,"
+           "\"record_read_offsets\":\"",
+           ui_page_cases,ui_page_rows,ui_page_publishes,ui_page_labels);
+    {
+        int first=1;
+        for(unsigned off=0;off<EP5_UI_PAGE_RECORD_BYTES;off++) if(ui_page_reads[off]) {
+            printf("%s%u",first?"":",",off); first=0;
+        }
+    }
+    printf("\",\"rejected_shapes\":[\"too_many_rows\",\"cursor_out_of_range\",\"no_records_address\","
+           "\"closed_page\"],\"empty_page_payload_zeroed\":true,"
+           "\"records_copied_from_stock_template\":true,\"stock_payload_byte_identical\":true,"
+           "\"zero_record_assembles\":%s,\"unexplained_bytes_change_control_flow\":%s,"
+           "\"stock_record_with_foreign_ids_diverges\":%s,"
+           "\"stock_rows\":{\"cases\":%u,\"matched\":%u},"
+           "\"published_slot\":%u},\"cases\":19,",
+           ui_page_zero_assembles?"true":"false",
+           ui_page_pattern_diverges?"true":"false",
+           ui_page_foreign_ids_diverge?"true":"false",
+           ui_page_stock_cases,ui_page_stock_matches,EP5_UI_PAGE_UPDATE_ID);
+    printf("\"stock_page_assembly_executed\":true,\"resource_rows_and_paging_verified\":true,"
            "\"modeled_services\":true,\"updates_per_case\":3,\"stack_and_callee_saved_preserved\":true,"
            "\"stock_gui_transfer_executed\":true,\"copied_payloads_verified\":true,\"stock_listener_bits_verified\":true,"
            "\"lock_copy_notify_order_verified\":true,\"stock_notification_queue_verified\":true,"

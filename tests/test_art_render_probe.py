@@ -1,4 +1,5 @@
 """Bounded execution of the stock E-P5 ART page assembly."""
+import os
 import shutil
 import unittest
 from pathlib import Path
@@ -9,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGE = ROOT / 'data/ep5-decoded/00_0100_402c0020.decoded.bin'
 
 
-@unittest.skipUnless(IMAGE.exists() and shutil.which('cc') and shutil.which('git'),
+@unittest.skipUnless(IMAGE.exists() and (os.environ.get('CC') or shutil.which('cc'))
+                     and shutil.which('git'),
                      'decoded firmware and native C toolchain required')
 class ArtRenderProbeTests(unittest.TestCase):
     @classmethod
@@ -53,6 +55,28 @@ class ArtRenderProbeTests(unittest.TestCase):
         self.assertEqual(result['text_cases'], ['direct_label', 'direct_max', 'locale_zero',
                          'locale_one', 'missing_resource', 'missing_font', 'alloc_failure', 'empty_label'])
         self.assertEqual(result['sd_display_cases'], ['first_card', 'replacement', 'bad_crc', 'closed'])
+
+    def test_route_a_page_adapter_is_consumed_by_the_stock_assembly(self):
+        page = self.report['result']['ui_page']
+        self.assertEqual(page['cases'], 15)
+        self.assertEqual(page['rows'], 55)
+        self.assertEqual(page['published'], 15)
+        self.assertEqual(page['labels_laid_out'], 15)
+        self.assertTrue(page['empty_page_payload_zeroed'])
+        self.assertTrue(page['records_copied_from_stock_template'])
+        self.assertTrue(page['stock_payload_byte_identical'])
+        self.assertEqual(page['published_slot'], 58)
+        self.assertEqual(page['rejected_shapes'], ['too_many_rows', 'cursor_out_of_range',
+                                                    'no_records_address', 'closed_page'])
+
+    def test_route_a_record_contract_is_only_partially_proven(self):
+        page = self.report['result']['ui_page']
+        # A fabricated zero row record still assembles the predicted page...
+        self.assertTrue(page['zero_record_assembles'])
+        # ...but the rest of the record is consumed: both experiments diverge.
+        self.assertTrue(page['unexplained_bytes_change_control_flow'])
+        self.assertTrue(page['stock_record_with_foreign_ids_diverges'])
+        self.assertTrue(page['record_read_offsets'])
 
     def test_stock_read_copies_existing_payload_and_preserves_tail(self):
         self.assertIn('read_contract_cases', self.report['result'])
