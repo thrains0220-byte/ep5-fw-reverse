@@ -93,7 +93,12 @@ def main():
                        ("verification/card.json", card / "manifest.json")):
         files[name] = read(path)
     head = (
-        "E-P5 1.8 相机 UI 最终候选（W13）· EXPERIMENTAL，未上机验证\n\n"
+        "E-P5 1.8 相机 UI 最终候选（W14）· EXPERIMENTAL，未上机验证\n\n"
+        "W14 结论：原厂 ART 页面机制可复用（模型里我们组装的页面表被原厂组装器消费、\n"
+        "page buffer 逐字节一致、经原厂服务发布），但 44 字节行记录的契约只证明了\n"
+        "+4/+6/+8，其余字节会影响控制流；行文本走资源 ID 也需要 ROM 资源库新增条目。\n"
+        "因此本包固件字节与 W13 完全相同（本轮 WSL 不可用、未重编 MN103），\n"
+        "Route A 适配器未进入交付闭包，菜单仍然不可见、按键仍按设计保持原厂。\n\n"
         "本包把 W9 相机 UI 模块以固定基址静态写入 MAIN 覆盖镜像：W12 让核心发布\n"
         "EP5_CORE_CAMERA_UI 并由 Stage1 在文件任务里激活它，W13 再把原厂按键分发点\n"
         "0x7eab7b61 与 Disp_LayerCustom 0x7e34e5ee 接到 UI owner。包内四部分：\n"
@@ -115,7 +120,9 @@ def main():
         "文件 I/O；UI 只在拿到 RUNNING vtable 且菜单前台时消费按键。\n"
         "绘制：Disp_LayerCustom 入口改为先问 UI 再原样执行原厂函数体，绘制失败或后\n"
         "台时原厂画面完全不变。仍缺原厂 OSD 字体/缓冲 surface 提供者（W8 未证明），\n"
-        "交付镜像没有 surface，因此真机当前还看不到菜单、按键也按设计保持原厂语义。\n\n"
+        "交付镜像没有 surface，因此真机当前还看不到菜单、按键也按设计保持原厂语义。\n"
+        "W14 的 Route A 证据见 docs/EP5_UI_PAGE_ROUTE_A.md 与\n"
+        "reports/ep5-w14-ui-visible.md：结构已证，行记录与标签仍未证，保持 fail-closed。\n\n"
         "安装器 SHA-256：%s\n恢复包 SHA-256：%s\n"
         "每个成员的哈希见 SHA256SUMS；容器尺寸 %s 字节。\n"
         "所有报告 installable=false、camera_ready=false、physical_camera_test=false。\n"
