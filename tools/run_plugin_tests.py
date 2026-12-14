@@ -330,7 +330,10 @@ def steps_for(tier, work):
                        "tests.test_surface_probe", "-v"]),
             dict(name="ui-art-row-text-edge",
                  argv=[python, "-X", "utf8", "-m", "unittest",
-                       "tests.test_art_row_text_edge", "-v"])]
+                       "tests.test_art_row_text_edge", "-v"]),
+            dict(name="ui-art-row-runtime",
+                 argv=[python, "-X", "utf8", "-m", "unittest",
+                       "tests.test_art_row_runtime", "-v"])]
 
 
 def run(tiers, out, allow_blocked, git_head=None, git_branch=None, force=False):
