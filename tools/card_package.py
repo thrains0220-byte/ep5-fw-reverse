@@ -38,9 +38,9 @@ CORE_CARD_FILES = ("EP5MODS/CORE.BIN", "EP5MODS/LUT.E5P",
 # reappear in the delivered documents: one package must not hold two stories.
 STALE_DOC_MARKERS = ("真机目前看不到这个菜单", "没有 surface", "2026-12-08",
                      "本版本未在机身安装或拍摄")
-READ_ME_REQUIRED = ("44,826,624", "4F 45 10 80", "按 OK", "ART 设置页", "常亮",
+READ_ME_REQUIRED = ("44,826,624", "4F 45 10 80", "LUT风格", "ART 设置页", "常亮",
                     "不可", "恢复卡", "卡根")
-READ_SD_REQUIRED = ("44,826,624", "DCOLYMP", "按 OK", "ART 设置页", "常亮",
+READ_SD_REQUIRED = ("44,826,624", "DCOLYMP", "LUT风格", "ART", "常亮",
                     "恢复", "不可")
 
 
@@ -189,11 +189,11 @@ def gate(members, expected=None):
     missing = [token for token in READ_ME_REQUIRED if token not in read_me]
     check("read_me_w18_steps", not missing,
           "READ-ME.txt carries the raw size/magic, both hashes, the card-root layout, "
-          "the W18 OK-then-ART order and the solid-lamp warning"
+          "the W19 ART row rename (no menu step) and the solid-lamp warning"
           if not missing else "READ-ME.txt missing: " + ", ".join(missing))
     missing = [token for token in READ_SD_REQUIRED if token not in read_sd]
     check("read_sd_update_w18_steps", not missing,
-          "READ-SD-UPDATE.txt carries the same W18 order and the solid-lamp warning"
+          "READ-SD-UPDATE.txt carries the W19 ART rename step and the solid-lamp warning"
           if not missing else "READ-SD-UPDATE.txt missing: " + ", ".join(missing))
 
     if expected:
