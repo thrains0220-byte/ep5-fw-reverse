@@ -71,6 +71,7 @@ class UiServiceHostTests(unittest.TestCase):
         cls.exe = exe
         result = subprocess.run([*cls.prefix, "cc", "-std=c99", "-O1", "-Wall", "-Wextra",
                                  "-Werror", "-DEP5_UI_HOST_TEST", "-DEP5_UI_HOST_SMOKE",
+                                 "-DEP5_CAMERA_UI_ART_ENABLE=0",
                                  "-I", "firmware", "-I", "firmware/core", *SOURCES,
                                  "-o", cls.exe],
                                 cwd=ROOT, capture_output=True, timeout=300)

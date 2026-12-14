@@ -170,9 +170,13 @@ def verify(out):
               "two bases; the owner drives the published ABI v2 ops vtable through navigation, LUT "
               "enumeration, Film/plugin gating, config persistence across reload, dispatcher "
               "exit->enter, v1 rejection and malformed-config negatives.",
+        art_bridge="the model maps the stock language-bank window zero-filled; the bridge must "
+                   "decline before any slot-58 access, so a run that completes proves the ART page "
+                   "and slot 58 are untouched while the bank table is not ready",
         not_tested=["production arena placement (frozen 4096 B region; awaiting W10 decision)",
                     "native E-P5 boot/SD executable residency", "instruction/data cache synchronization",
-                    "real key/render/JPEG hook execution on camera", "physical stack high-water"],
+                    "real key/render/JPEG hook execution on camera", "physical stack high-water",
+                    "the ART bridge against a filled language bank (needs the camera)"],
         dependencies_sha256={str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
                              for p in paths})
     (out / "verification.json").write_text(json.dumps(report, indent=2) + "\n")

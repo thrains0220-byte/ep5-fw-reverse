@@ -15,8 +15,14 @@
 #define CONFIG 0x2f000000u
 #define RESULT 0x2f000100u
 #define SCRATCH 0x2f000200u
+/* W18: the ART bridge reads the language-bank selector and table before it
+ * touches slot 58, so the model maps that stock RAM window zero-filled. A zero
+ * table is exactly the "resource loader has not run" state the bridge must
+ * decline, which is what this harness now measures. */
+#define STOCK_GLOBALS 0x602b7000u
+#define STOCK_GLOBALS_BYTES 0x8000u
 static uint8_t core[CORE_BYTES], stack[STACK_BYTES], ui_file[0x10000];
-static uint8_t card[CARD_BYTES], arenas[0x40000];
+static uint8_t card[CARD_BYTES], arenas[0x40000], stock_globals[STOCK_GLOBALS_BYTES];
 static uint8_t config[64], result[128], scratch[64];
 static uint32_t arena_base;
 static unsigned stopped, code_bytes, ui_bytes, card_bytes;
@@ -36,6 +42,8 @@ uint8_t *mem_host(uint32_t a, uint32_t n)
     if (within(a, n, CONFIG, sizeof config)) return config + a - CONFIG;
     if (within(a, n, RESULT, sizeof result)) return result + a - RESULT;
     if (within(a, n, SCRATCH, sizeof scratch)) return scratch + a - SCRATCH;
+    if (within(a, n, STOCK_GLOBALS, STOCK_GLOBALS_BYTES))
+        return stock_globals + a - STOCK_GLOBALS;
     return NULL;
 }
 uint32_t mem_rd(uint32_t a, int n)
