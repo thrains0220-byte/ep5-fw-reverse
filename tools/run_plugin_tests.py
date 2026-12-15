@@ -55,13 +55,15 @@ CPU_REVISION = "6adb3bef36239859ae3fcd94b0dbb7db6de6ffa1"
 HOST_TESTS = ["tests.test_native_card_bridge", "tests.test_native_core_card",
               "tests.test_studio_preview", "tests.test_studio_cube",
               "tests.test_studio_app", "tests.test_evidence_package",
-              "tests.test_stock_identity", "tests.test_card_package_gate"]
+              "tests.test_stock_identity", "tests.test_card_package_gate",
+              "tests.test_rename_art_entries", "tests.test_art_lut_asset"]
 C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
                 "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager",
                 "tests.test_boot_policy", "tests.test_boot_status", "tests.test_dma_guard",
                 "tests.test_lut_plugin_contract", "tests.test_plugin_contract",
                 "tests.test_lut_camera_menu", "tests.test_camera_ui", "tests.test_ui_plugin",
-                "tests.test_ui_static", "tests.test_ui_service"]
+                "tests.test_ui_static", "tests.test_ui_service",
+                "tests.test_art_lut_map", "tests.test_lut_slot_select"]
 GUI_TESTS = ["tests.test_studio_gui"]
 
 GUI_PROBE = ("import tkinter\n"
@@ -79,15 +81,21 @@ TIER_SPECS = {
         "tests/test_studio_preview.py", "tests/test_evidence_package.py",
         "tools/stock_identity.py", "tools/verify_recovery_card.py",
         "tests/test_stock_identity.py", "tools/card_package.py", "tools/card_docs.py",
-        "tests/test_card_package_gate.py"]},
+        "tests/test_card_package_gate.py", "tools/rename_art_entries.py",
+        "tests/test_rename_art_entries.py", "tools/art_lut_asset.py",
+        "tests/test_art_lut_asset.py"]},
     "1": {"needs": "cc", "sources": [
         "firmware/core/plugin_config.h", "firmware/core/plugin_api.h",
-        "firmware/core/photo_core.c", "firmware/core/startup.c", "firmware/film.c",
+        "firmware/core/photo_core.c", "firmware/core/photo_core.h",
+        "firmware/core/art_lut_map.c", "firmware/core/art_lut_map.h",
+        "firmware/core/startup.c", "firmware/film.c",
         "firmware/lut.c", "firmware/film_fx.c", "plugins/lut/plugin.c",
         "tests/test_plugin_config.py", "tests/test_photo_core_contract.py",
         "tests/test_film_fx.py", "tests/test_core_startup.py",
         "tests/test_module_manager.py", "tests/test_lut_plugin_contract.py",
         "tests/test_plugin_contract.py", "tests/fixtures/plugin_abi_target.c",
+        "tests/test_art_lut_map.py", "tests/test_lut_slot_select.py",
+        "tools/art_lut_asset.py",
         "firmware/core/boot_policy.c", "firmware/core/boot_policy.h",
         "firmware/core/dma_guard.c", "firmware/core/dma_guard.h",
         "tests/test_boot_policy.py", "tests/test_boot_status.py", "tests/test_dma_guard.py",
@@ -135,7 +143,9 @@ TIER_SPECS = {
         "firmware/lut_wheel_draw.c"]},
     "3": {"needs": "mn103", "sources": [
         "firmware/core/stage1.c", "firmware/core/bootstrap.c", "firmware/core/native_runtime.c",
-        "firmware/core/startup.c", "firmware/core/photo_core.c", "firmware/core/ep5_rec.c",
+        "firmware/core/startup.c", "firmware/core/photo_core.c", "firmware/core/photo_core.h",
+        "firmware/core/art_lut_map.c", "firmware/core/art_lut_map.h",
+        "firmware/core/ep5_rec.c",
         "firmware/core/boot_policy.c", "firmware/core/dma_guard.c",
         "firmware/core/photo_mode.h", "firmware/core/native_api.h",
         "firmware/core/ui_static.c", "firmware/core/ui_static.h",
@@ -155,7 +165,9 @@ TIER_SPECS = {
         "tests/test_surface_probe.py",
         # W19: the delivery layout gate and the tier-3 negative control.
         "tools/card_package.py", "tools/card_docs.py", "tools/verify_card_package.py",
-        "tools/build_native_core_trial.py", "tools/film_update.py", "tools/inspect_ep5.py"]},
+        "tools/build_native_core_trial.py", "tools/film_update.py", "tools/inspect_ep5.py",
+        "tools/art_lut_asset.py", "tools/rename_art_entries.py",
+        "tests/test_rename_art_entries.py"]},
     "gui": {"needs": "gui", "sources": [
         "ep5studio/app.py", "ep5studio/app_v2.py", "ep5studio/card_zip.py",
         "ep5studio/library.py", "ep5studio/native_card.py", "ep5studio/wire.py",

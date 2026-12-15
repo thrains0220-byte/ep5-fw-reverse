@@ -11,6 +11,10 @@ struct ep5_photo_core {
     struct ep5_photo_slot slots[EP5_PHOTO_MAX_EFFECTS];
     uint32_t count, generation, token, width, height, armed, phase;
     uint32_t issued_owner, owners[EP5_PHOTO_MAX_EFFECTS];
+    /* W20: product LUT slot 1..3 selected from the current ART entry/mode
+     * before capture begin; 0 keeps the legacy default.  Appended after the
+     * existing fields so every v1-facing layout and probe offset is unchanged. */
+    uint32_t art_lut_slot;
 };
 struct ep5_frame_backend {
     void *context;

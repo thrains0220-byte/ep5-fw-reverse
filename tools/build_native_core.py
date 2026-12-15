@@ -410,7 +410,7 @@ def build_runtime(out):
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
     sources=[ROOT/'firmware'/name for name in ('core/native_runtime.c','core/ep5_rec.c',
         'core/startup.c','core/module_manager.c','core/photo_core.c','core/plugin_loader.c',
-        'core/boot_policy.c','core/dma_guard.c','core/runtime.c','film.c',
+        'core/boot_policy.c','core/dma_guard.c','core/art_lut_map.c','core/runtime.c','film.c',
         'core/camera_ui_service.c')]
     flags=['-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
            '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',

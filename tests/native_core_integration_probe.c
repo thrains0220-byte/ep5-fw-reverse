@@ -211,7 +211,10 @@ int main(int argc,char **argv)
     /* The stock default power-on factor. Without it the production probe reports
      * an unproven entry and correctly holds STOCK, so nothing would load. */
     mem_wr(FACTOR,0x01000001u,4);
-    for(unsigned i=0;i<(asset_n>30000?600u:200u);++i)tick();
+    /* Missing/broken core scenarios must stay in the fixed 200-tick window:
+     * otherwise a larger card asset (W20 33-grid container) would let Stage1
+     * retry the missing CORE.BIN open after the first failure. */
+    for(unsigned i=0;i<((asset_n>30000&&scenario!=1&&scenario!=2)?600u:200u);++i)tick();
     if(scenario==1||scenario==2) {
         REQUIRE(!mem_rd(bootstrap+24,4)); /* 24-byte MN103 platform, then ops */
         printf("{\"scenario\":%d,\"bootstrap_rejected\":true,\"opens\":%u,\"closes\":%u}\n",scenario,opens,closes);return 0;
@@ -269,7 +272,17 @@ int main(int argc,char **argv)
         if(scenario==0) {
             memcpy(reference,colors,sizeof reference);codec_phase=0;
             struct ep5_image host_image={reference,sizeof reference,4,2,8};
-            REQUIRE(ep5_film_apply(&host_image,(const uint16_t *)(lut_asset+24),(asset_n-24)/2,
+            /* W20: packet mode 73 selects product LUT slot 1.  A 33-grid
+             * multi-table asset ("E5M1") stores three 17-grid tables after the
+             * two-word marker; ordinary assets keep the old (table,n) pair. */
+            const uint16_t *expected_table=(const uint16_t *)(lut_asset+24);
+            size_t expected_values=(asset_n-24)/2;
+            if(expected_values==EP5_LUT33_VALUES&&expected_table[0]==0x3545u&&
+               expected_table[1]==0x314du) {
+                expected_table+=2u+(1u-1u)*EP5_LUT_VALUES;
+                expected_values=EP5_LUT_VALUES;
+            }
+            REQUIRE(ep5_film_apply(&host_image,expected_table,expected_values,
                                   EP5_BT601_FULL_YUYV,256,0,0)==0);
             if(with_mono)for(unsigned i=1;i<16;i+=2)reference[i]=128;
             REQUIRE(memcmp(colors,reference,sizeof reference));

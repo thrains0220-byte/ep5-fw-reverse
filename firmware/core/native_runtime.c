@@ -8,6 +8,7 @@
 #include "ep5_rec.h"
 #include "boot_policy.h"
 #include "photo_mode.h"
+#include "art_lut_map.h"
 #include "dma_guard.h"
 #include "camera_ui_service.h"
 #include "../../plugins/lut/lut_plugin.h"
@@ -257,13 +258,14 @@ static void file_tick(void)
 
 static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[16],const uint8_t *frame)
 {
+    uint8_t slot;
     if(!cpu0()||!packet||!context||!request||!frame||state.rec.phase!=EP5_REC_IDLE||
        (uintptr_t)packet!=EP5_REC_PACKET||(uintptr_t)request!=(uintptr_t)frame+4u||
        (uintptr_t)context!=(uintptr_t)frame+60u||
        word(frame+44)!=0x7e3f242fu||half(frame+44+104)!=0x1001u||
        half(frame+44+166)!=0||half(frame+44+128)!=1||
        half(packet)!=1||half(packet+2)!=3||half(packet+4)||
-       ep5_photo_carrier_for(half(packet+6))!=EP5_CARRIER_ART_PINHOLE_I||
+       (slot=ep5_art_lut_slot_for_mode(half(packet+6)))==0||
        word(packet+76)||packet[96]!=1||packet[157])return;
     const uint8_t *settings=(const uint8_t *)(uintptr_t)word(context+84);
     if(!settings||half(settings+17442))return;
@@ -272,6 +274,7 @@ static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[1
     if(core&&!state.reader)state.reader=core;else core=0;
     boot->unlock(psw);
     if(!core)return;
+    core->art_lut_slot=slot;
     if(ep5_rec_begin(&state.rec,core,(uintptr_t)context,request,16,4608,3456)!=EP5_CORE_OK) {
         leave_reader();return;
     }

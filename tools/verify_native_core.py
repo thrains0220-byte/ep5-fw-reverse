@@ -13,8 +13,7 @@ from tools.build_plugin import build_plugin
 from tools.check_mn103_lut import X,checked
 from tools.native_probe import build_probe,MAIN_SHA256,REVISION
 from tools.stock_identity import verify_file as verify_stock_identity
-from tools.compile_lut import warm_negative
-from ep5studio.wire import pack_lut
+from tools.art_lut_asset import build_asset
 from tools.prepare_native_core_card import prepare
 
 
@@ -66,8 +65,8 @@ def verify(out,full=False,reuse=False):
               ROOT/'plugins/lut/plugin.c',ROOT/'plugins/lut/lut_plugin.h',ROOT/'plugins/mono/plugin.c',ROOT/'tools/build_plugin.py']
         (out/'plugin-builds.json').write_text(json.dumps(dict(plugins=[lut_build,mono_build],
             source_sha256={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in deps}),indent=2)+'\n')
-    table=warm_negative()
-    asset=out/'L0000001.LUT';asset.write_bytes(pack_lut(1,table))
+    asset_data,asset_report=build_asset()
+    asset=out/'L0000001.LUT';asset.write_bytes(asset_data)
     mode='lut' if full else 'lut-mono'
     card=out/('card-'+mode)
     if not card.exists():prepare(out/'core/CORE.BIN',lut,mono,card,mode=mode,asset=asset)
@@ -113,7 +112,9 @@ def verify(out,full=False,reuse=False):
                 'B3 delivery; original B3 routing/queue is verified separately','JPEG codec and pool allocation'],
         not_proven=['physical RAM residency and coherency','full-size ISP pixel packing, range and CPU ownership','hardware recovery'],
         host_probe_optimization='-O3',source_sha256={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in
-            [ROOT/'tests/native_core_integration_probe.c',ROOT/'tools/native_probe.py',Path(__file__)]})
+            [ROOT/'tests/native_core_integration_probe.c',ROOT/'tools/native_probe.py',Path(__file__),
+             ROOT/'tools/art_lut_asset.py',ROOT/'firmware/core/art_lut_map.c',
+             ROOT/'firmware/core/art_lut_map.h']},asset=asset_report)
     (out/('verification-full.json' if full else 'verification.json')).write_text(json.dumps(report,indent=2)+'\n')
     return report
 
