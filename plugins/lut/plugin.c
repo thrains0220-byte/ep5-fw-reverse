@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "lut_plugin.h"
+#include "../../firmware/core/photo_core.h"
+#include "../../firmware/core/art_lut_map.h"
 #define EP5_LUT_REQUIRED_CAPS (EP5_CORE_PHOTO | EP5_CAP_FRAME_CONTRACT_V1)
 static struct {
     struct ep5_lut_plugin_config config;
@@ -20,7 +22,19 @@ static int process(void *context,const struct ep5_photo_pass *pass)
 {
     (void)context;
     if(!pass||pass->bytes!=sizeof *pass||!state.token||pass->token!=state.token) return EP5_CORE_INVALID;
-    int result=ep5_film_apply(&pass->image,state.config.table,state.config.values,
+    const uint16_t *table=state.config.table;
+    uint32_t values=state.config.values;
+    /* W20: a 33-grid EP5LUT01 asset may carry up to three 17-grid tables
+     * verbatim after the "E5M1" marker; the current ART entry's product slot
+     * picks one of them.  Ordinary 17/33-grid assets are untouched. */
+    if(values==EP5_LUT33_VALUES&&table&&table[0]==0x3545u&&table[1]==0x314du) {
+        const struct ep5_photo_core *core=state.env.core;
+        uint32_t slot=core ? core->art_lut_slot : 0u;
+        if(slot<1u||slot>EP5_ART_LUT_SLOTS) return EP5_CORE_INVALID;
+        table+=2u+(slot-1u)*EP5_LUT_VALUES;
+        values=EP5_LUT_VALUES;
+    }
+    int result=ep5_film_apply(&pass->image,table,values,
                              pass->encoding,state.config.amount,0,0);
     if(result==EP5_FILM_CANCELLED) return EP5_CORE_CANCELLED;
     if(result==EP5_FILM_DISCARD) return EP5_CORE_DISCARDED;

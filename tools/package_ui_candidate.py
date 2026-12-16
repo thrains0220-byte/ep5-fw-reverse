@@ -32,7 +32,7 @@ from tools import card_docs, card_package
 from tools.inspect_ep5 import STOCK_SHA256
 
 # W19 regression counts, refreshed from build/evidence/w19-*.json before a pack.
-TIER_COUNTS = (71, 5, 118)
+TIER_COUNTS = (68, 5, 118)
 FLAGS = ("installable", "camera_ready", "physical_camera_test")
 
 
@@ -107,52 +107,49 @@ def main():
                        ("verification/card.json", card / "manifest.json")):
         verification[name] = read(path)
     head = (
-        "E-P5 1.8 相机 UI 交付包（W19 · Stage1 语言 bank 重指版）· EXPERIMENTAL，未上机验证\n\n"
-        "这一包只改了一件事：开机后原厂 ART 列表前 5 行的行 id 所对应的语言 bank 表项被\n"
-        "Stage1 指到我们的 5 条 UTF-16 标签（LUT风格 / Film胶片 / 插件 / Off / 状态）。\n"
-        "不发布 slot 58、不改 descriptor、不依赖 CORE.BIN 载入或 UI 服务启动，也不需要先按 OK\n"
-        "开菜单；原厂行渲染器每画一行都用该行 id 去语言 bank 取文字（W17），所以下一帧就会\n"
-        "画出我们的标签。半按快门/失焦/回放/关机与拍摄期间表项还原成原厂，下一个文件 tick\n"
-        "再改回。\n\n"
-        "本包与 W18 相比只多了这一条路径（及它的失败回退与审计门）；W18 的菜单打开时发布\n"
-        "slot 58 的桥仍在固件里，但本轮不依赖它。卡上路径只放 %s 字节原始镜像：\n"
-        "DCOLYMP/E1089999.BIN 与 RECOVERY/E1089999.BIN.recovery 都是 %s B、头 4F 45 10 80；\n"
-        "ZIP 里没有 15,490,568 B 的 installer 外壳，也没有第二个同名的 E1089999.BIN。\n\n"
-        "第一步动了哪几个 id（都从原厂 44 B 记录表 0x7edf7908 读，未猜地址）：\n"
-        "  行 0: 0x00a3(未选) / 0x00a4(选中) → LUT风格\n"
-        "  行 1: 0x00ba / 0x00a5                 → Film胶片\n"
-        "  行 2: 0x00bc / 0x00bb                 → 插件\n"
-        "  行 3: 0x00be / 0x00bd                 → Off\n"
-        "  行 4: 0x00c0 / 0x00bf                 → 状态\n"
-        "改的是 bank = *(u8*)0x602b7730、base = *(u32*)(0x602be06c + 4*bank) 之后\n"
-        "base + 4*id 的 4 字节表项。快照就是改写前读出的这 10 个旧值，存在 Stage1 的\n"
-        ".bss；还原时逐条写回。fail-closed：选择字节 > 7、基址为 0 或未 4 字节对齐、\n"
-        "id 为 0 或 >= 0x4000、或两行同名 id → 一个字节都不改。\n\n"
-        "上机检查清单：\n"
-        "  1. 先核对 DCOLYMP/E1089999.BIN 是 %s 字节原始镜像（见 READ-ME.txt 的哈希）。\n"
-        "  2. 装机后直接进原厂 ART 列表（不用按 OK）：期望前 5 行显示 LUT风格 / Film胶片 /\n"
-        "     插件 / Off / 状态，第 6 行起仍是原厂条目。\n"
-        "  3. 半按快门或回放再进 ART 列表：短暂应为原厂文字，下一个文件 tick 后又变回我们的。\n"
-        "  4. 若前 5 行仍是原厂文字：说明 Stage1 没跑到 FILEFGND tick、bank 未就绪、或该列表\n"
-        "     不是从 0x7edf7908 这些 id 取文字；下一包会带卡根 C:\EP5UI.STAT 启动链水表来\n"
-        "     分辨是哪一段（本包尚未包含该水表）。\n\n"
-        "本次重跑（W19 第一步）：审计门 ok=true；tier0 %d 例 / gui %d 例 / tier1 %d 例、\n"
-        "tier2 与 tier3、五个 W8 validator、surface probe、art render probe 全 rc=0、0 skip。\n"
+        "E-P5 1.8 ART 改名 + LUT 选择实验包（W20）· EXPERIMENTAL，未上机验证\n\n"
+        "一句话回答：刷完开机，进原厂 ART 列表，应当直接看到 Pin Hole / Soft Focus /\n"
+        "Dramatic Tone 三个条目显示为 LUT1 / LUT2 / LUT3；不需要按 OK 开菜单，不需要发布\n"
+        "页面，也不需要进入 ART 设置页之外的设置项。名字来自语言字符串表的等长 UTF-16 替换\n"
+        "（条目数仍 2317、指针与图标前缀不变），原厂列表自己会画出新名字。选中这三个条目时\n"
+        "CORE 按当前 ART 模式选择对应 LUT 槽，LUT 插件复用卡上 L0000001.LUT 容器内的三张现有\n"
+        "17³ 表：LUT1=Reala（原 Pin Hole）、LUT2=Astia（原 Soft Focus）、LUT3=Gold（原\n"
+        "Dramatic Tone）；其它 ART 条目保持原厂行为。旧的 W18“先按 OK 开菜单、发布 slot 58”\n"
+        "路径不再是本包的显示主张。\n\n"
+        "本包只发原始卡镜像：DCOLYMP/E1089999.BIN 与 RECOVERY/E1089999.BIN.recovery 都是\n"
+        "44,826,624 B、头 4F 45 10 80 的镜像；ZIP 里没有 15,490,568 B 的 installer 外壳，\n"
+        "也没有第二个同名的 E1089999.BIN。卡根文档只有一套：READ-ME.txt、\n"
+        "READ-SD-UPDATE.txt 与本文件同源生成。\n\n"
+        "改名明细（简体/繁体中文语言表都做，带图标项保留原厂 @Axxx@ 前缀）：\n"
+        "  条目 id 69 / 602（Pin Hole，普通/带图标）      -> LUT1\n"
+        "  条目 id 68 / 598（Soft Focus，普通/带图标）    -> LUT2\n"
+        "  条目 id 62 / 583（Dramatic Tone，普通/带图标） -> LUT3\n"
+        "对应现有 LUT 表：LUT1=Reala（L0000006.LUT）、LUT2=Astia（L0000002.LUT）、\n"
+        "LUT3=Gold（L0000012.LUT）；三张表原样放入 33³ 规格的 L0000001.LUT 容器。\n"
+        "断言：两行仍各 2317 项、目标指针不变、其余条目字节不变、目标区间外逐字节相同。\n\n"
+        "包内布局（解压即得卡内容）：\n"
+        "  DCOLYMP/E1089999.BIN            %s B 原始镜像（安装 Stage1 + 静态 UI 区域 + 语言表改名）\n"
+        "  EP5MODS/                        每次开机读取的卡上目录（CORE.BIN、插件、色表、LIST.TXT）\n"
+        "  RECOVERY/E1089999.BIN.recovery  %s B 官方 1.8 原样镜像，恢复卡单独使用\n"
+        "  READ-ME.txt / READ-SD-UPDATE.txt / SHA256SUMS / 先读.txt   卡根说明与逐文件哈希\n"
+        "  verification/                   本包每条结论对应的模型与字节证据\n\n"
+        "等级：model-verified。installable=false、camera_ready=false、\n"
+        "physical_camera_test=false；没有真机启动、成片、缓存或恢复实测。\n"
+        "首次安装仍有无法启动的风险；官方恢复只在机身还能进入原厂 SD 更新入口时有效。\n"
         "部署：把 DCOLYMP/、EP5MODS/、READ-ME.txt、READ-SD-UPDATE.txt、SHA256SUMS、先读.txt\n"
         "原样放到卡根 X:\\；RECOVERY/ 可以留在卡上（相机不读）。恢复用另一张空白卡，只放\n"
-        "改名成 DCOLYMP/E1089999.BIN 的 RECOVERY/E1089999.BIN.recovery。\n\n"
+        "改名成 DCOLYMP/E1089999.BIN 的 RECOVERY/E1089999.BIN.recovery。安装走原厂 SD 更新\n"
+        "入口（按住 OK 打开电源）；灯常亮期间不可断电。看名字直接进原厂 ART 设置页即可，\n"
+        "不要按旧说明先按 OK 开菜单。回退：用官方 1.8 恢复卡恢复；只移走 EP5MODS 只停业务\n"
+        "插件，镜像里的改名会保留。\n\n"
         "UI 放置：0x7e120080-0x7e128000（32,640 B 区域），镜像内写入 %d B 静态镜像，\n"
         "其余 %d B BSS 由模块入口清零；未与 4 KiB 插件 arena 合并，ABI v1 未改。\n"
-        "Stage1 在 0x7e128010 起，7,164 B memory / 8,176 B 窗口（余 1,012 B）。\n"
-        "CORE.BIN 未改（20,404/20,480 B，余 76 B）。\n\n"
         "卡镜像 SHA-256：%s\n恢复镜像 SHA-256：%s\n"
         "每个卡文件的哈希见 SHA256SUMS；ZIP 只含两个 44,826,624 B 原始镜像，\n"
         "没有任何 PK 开头的成员。\n"
         "所有报告 installable=false、camera_ready=false、physical_camera_test=false。\n"
         "不推送、不连相机；本包只用于持卡人自行决定是否试用。\n"
     ) % (format(card_package.RAW_BYTES, ","), format(card_package.RAW_BYTES, ","),
-         format(card_package.RAW_BYTES, ","),
-         TIER_COUNTS[0], TIER_COUNTS[1], TIER_COUNTS[2],
          ui["initialized_bytes"], ui["bss_bytes"],
          hashlib.sha256(installer_raw).hexdigest(),
          hashlib.sha256(recovery_raw).hexdigest())

@@ -10,7 +10,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.film_update import build_update,_check_helper
 from tools.inspect_ep5 import CPU_BASE,STOCK_SHA256,check_stock
-from tools import card_docs, stock_identity
+from tools import card_docs, rename_art_entries, stock_identity
 
 CARD_FILE='DCOLYMP/E1089999.BIN'
 ADDRESSES={address for address,_,_ in stock_identity.PATCH_SITES}
@@ -91,9 +91,15 @@ def build(stock_path,build_path,out,source_archive=None):
     if (int(profile['ui']['base'],16)!=UI_BASE or int(profile['ui']['limit'],16)!=UI_LIMIT or
         profile['ui']['memory_bytes']>UI_LIMIT-UI_BASE):raise ValueError('changed UI region contract')
     edits=compose(main,overlay,stage1,ui_bytes,profile)
-    candidate=build_update(stock,edits)
+    # W20: equal-length ART menu renames live in block 1 (the language block),
+    # never in MAIN.  The tool proves count/pointers/target spans; only block 1
+    # may differ beyond the declared MAIN overlay.
+    language_edits, rename_report=rename_art_entries.default_language_edits(bytes(blocks[1].payload))
+    expected_language=rename_art_entries.apply_language_edits(bytes(blocks[1].payload),language_edits)
+    candidate=build_update(stock,edits,language_edits=language_edits)
     parsed=oly_container.parse(candidate)
-    if (bytes(parsed[0].payload)!=overlay or parsed[1:]!=blocks[1:] or
+    if (bytes(parsed[0].payload)!=overlay or bytes(parsed[1].payload)!=expected_language or
+            parsed[2:]!=blocks[2:] or
             oly_container.reconstruct(parsed)!=candidate or len(candidate)!=44826624):
         raise ValueError('independent container roundtrip/block isolation failed')
     card=build_path/'card-lut/EP5MODS'
@@ -126,7 +132,8 @@ def build(stock_path,build_path,out,source_archive=None):
                 visible=False,
                 visible_blocker='W18 wires the ART-row bridge into the delivered image (publish slot 58 + repoint the runtime bank entry). Whether an on-screen ART view re-reads slot 58 after that publish is not proven, so the pack cannot claim the rows are drawn until a camera test; every precondition failure keeps the stock ART page and stock keys'),
             'core_sha256':full['core']['sha256'],'changed_blocks':['MAIN'],'unchanged_blocks':[1,2,3],
-            'decoded_main_matches_cpu_test':True,'archives':[trial,recovery]}
+            'decoded_main_matches_cpu_test':True,'art_renames':rename_report,
+            'language_block_changed':True,'archives':[trial,recovery]}
     (out/'manifest.json').write_text(json.dumps(result,indent=2)+'\n')
     for record in (trial,recovery):(out/(record['name']+'.sha256')).write_text(record['sha256']+'  '+record['name']+'\n',encoding='ascii')
     return result
