@@ -103,6 +103,10 @@ const struct ep5_camera_ui_ops *ep5_camera_ui_ops(void);
 
 int ep5_camera_ui_init(struct ep5_camera_ui *ui, const struct ep5_look_io *io,
                        uint32_t mount, unsigned plugin_count);
+/* W19: offer the five-row ROOT page to the stock ART list once, when the service
+ * starts and before any menu is opened. Uses the bridge's proven slot-58 publish
+ * and bank-entry patch; returns 1 only when the page is published and patched. */
+int ep5_camera_ui_boot(struct ep5_camera_ui *ui);
 int ep5_camera_ui_attach_store(struct ep5_camera_ui *ui, const struct ep5_camera_ui_store *store);
 int ep5_camera_ui_open(struct ep5_camera_ui *ui, uint32_t mount);
 void ep5_camera_ui_close(struct ep5_camera_ui *ui, uint32_t mount);

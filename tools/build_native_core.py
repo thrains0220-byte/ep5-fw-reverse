@@ -308,7 +308,7 @@ def build_stage1(out, stock, ui_static=None):
         raise ValueError('UI initialized image is larger than the safe region')
     sources=[ROOT/'firmware'/name for name in ('core/native_veneers.S','core/stage1.c',
         'core/bootstrap.c','core/boot_policy.c','core/boot_status.c','core/ep5_rec_io.S',
-        'ep5_art_finish.S','core/runtime.c','core/ui_owner.c','core/ui_art_bank.c')]
+        'ep5_art_finish.S','core/runtime.c','core/ui_owner.c','core/ui_art_bank.c','core/ui_stat.c')]
     flags=['-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
            '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
            '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']

@@ -6,6 +6,7 @@
 #include "boot_status.h"
 #include "ui_owner.h"
 #include "ui_art_bank.h"
+#include "ui_stat.h"
 extern void *ep5_file_open(const char *,const char *);
 extern int32_t ep5_file_read(void *,uint32_t,uint32_t,void *);
 /* W12: the W8-proven write veneer 0x7e29159b, same frame/argument shape as the
@@ -105,6 +106,9 @@ void ep5_core_file_tick(void)
                 ep5_core_boot_record.reset);
         if(!ep5_boot_policy_addons(&ep5_core_boot_record))return;
     }
+    /* W19: boot-chain meter, card I/O on this file task only and only after the
+     * policy gate; it writes nothing until the core is in or stopped. */
+    ep5_ui_stat_tick(&bootstrap,probed);
     if(!initialized) {
         const struct ep5_bootstrap_platform p={&ep5_boot_platform,
             (uint8_t *)(uintptr_t)(EP5_RUNTIME_BASE+0x40000000u),EP5_RUNTIME_LIMIT-EP5_RUNTIME_BASE,

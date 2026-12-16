@@ -108,6 +108,12 @@ static void host_finish(void) {}
  * while a capture owns the frame. On the host the bank is not mapped (the
  * target reads 0x7edf7908/0x602b7730), so the fixture stubs the restore. */
 void ep5_core_art_bank_restore(void) {}
+/* W19: the boot-chain meter is a Stage1 file-task module; the host stub drops
+ * the activation observation (the real meter writes C:\EP5UI.STAT). */
+void ep5_ui_stat_activation(unsigned flags, unsigned mount, unsigned plugins)
+{
+    (void)flags; (void)mount; (void)plugins;
+}
 
 /* ui_owner.c owns this name on target; the fixture supplies the platform. */
 const struct ep5_boot_api ep5_boot_platform = {

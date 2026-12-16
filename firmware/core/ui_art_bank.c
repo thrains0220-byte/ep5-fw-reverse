@@ -74,10 +74,7 @@ int ep5_art_bank_apply(struct ep5_art_bank *bank)
     for (unsigned j = 0; j < used; ++j) {
         const uint32_t label = (uint32_t)(uintptr_t)labels[j / 2u];
         ((volatile uint32_t *)(uintptr_t)base)[bank->id[j]] = label;
-        note.id[j] = bank->id[j];
     }
-    while (used < EP5_ART_BANK_ENTRIES)
-        note.id[used++] = 0;
     note.used = bank->used;
     note.flags = 1u | 2u;
     return 1;
@@ -85,8 +82,6 @@ int ep5_art_bank_apply(struct ep5_art_bank *bank)
 reject:
     /* Nothing has been written yet: the loop only reads until it is done. */
     bank->used = 0;
-    while (used < EP5_ART_BANK_ENTRIES)
-        note.id[used++] = 0;
     note.used = 0;
     return 0;
 }

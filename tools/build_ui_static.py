@@ -45,8 +45,8 @@ UI_BASE = 0x7E120080
 UI_LIMIT = 0x7E128000
 # Audited W18 module (build_camera_ui.py manifest): initialized 27,144 B
 # (text 24,268 + rodata 2,872 + data 4) and BSS 4,896 B (the ART bridge state).
-MODULE_INITIALIZED = 27144
-MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 24268, 2872, 4, 4896
+MODULE_INITIALIZED = 27428
+MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 24552, 2872, 4, 4896
 MODULE_MEMORY = MODULE_INITIALIZED + MODULE_BSS
 # The static build adds the entry stub and its 4-byte `.data` guard word.
 STUB_ALLOWANCE = 256

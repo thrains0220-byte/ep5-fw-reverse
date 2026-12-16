@@ -25,10 +25,21 @@ extern int32_t ep5_core_wait(const uint8_t *context, uint8_t *reply);
 
 /* Platform stubs for the Stage1 loader. A NULL open is a card without CORE.BIN. */
 static uint32_t opens, reads, closes, seeks, syncs;
+/* W19: the boot-chain meter opens C:\EP5UI.STAT after the loader has stopped.
+ * That is a meter open, not a loader open, so the scenario counts keep proving
+ * the loader's own open attempts. */
+static int meter_path(const char *path)
+{
+    static const char name[] = "C:\\EP5UI.STAT";
+    if (!path) return 0;
+    for (unsigned i = 0; name[i]; ++i)
+        if (path[i] != name[i]) return 0;
+    return 1;
+}
 void *ep5_file_open(const char *path, const char *mode)
 {
-    (void)path;
     (void)mode;
+    if (meter_path(path)) return 0;
     ++opens;
     return 0;
 }

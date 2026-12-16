@@ -54,8 +54,12 @@ int ep5_plugin_start(const struct ep5_plugin_env *env, const void *configuration
     state.env = *env;
     state.mount = config->mount;
     int result = api->camera_ui_register(env, ep5_camera_ui_ops());
-    if (result == EP5_CORE_OK)
+    if (result == EP5_CORE_OK) {
         state.registered = 1;
+        /* W19: after the service is up, publish our own five-row page to slot 58
+         * once so a later entry into the stock ART list already reads it. */
+        (void)ep5_camera_ui_boot(&state.ui);
+    }
     else
         clear();
     return result;

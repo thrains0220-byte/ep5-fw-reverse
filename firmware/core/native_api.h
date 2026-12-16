@@ -28,7 +28,7 @@
  * and that span is pinned at 26,080 B here; a UI image that moves fails the
  * build instead of handing the core a stale context.
  * `enum ep5_ui_service_phase` is never placed here: the core owns the state. */
-#define EP5_UI_CTX_OFFSET 27264u
+#define EP5_UI_CTX_OFFSET 27544u
 #define EP5_UI_CTX ((void *)(uintptr_t)(EP5_UI_BASE+EP5_UI_CTX_OFFSET))
 #define EP5_CORE_IMAGE_MAGIC 0x31433545u /* E5C1 */
 struct ep5_ui_activation;

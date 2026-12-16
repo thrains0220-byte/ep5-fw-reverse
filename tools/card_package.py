@@ -38,7 +38,7 @@ CORE_CARD_FILES = ("EP5MODS/CORE.BIN", "EP5MODS/LUT.E5P",
 # reappear in the delivered documents: one package must not hold two stories.
 STALE_DOC_MARKERS = ("真机目前看不到这个菜单", "没有 surface", "2026-12-08",
                      "本版本未在机身安装或拍摄")
-READ_ME_REQUIRED = ("44,826,624", "4F 45 10 80", "LUT风格", "ART 设置页", "常亮",
+READ_ME_REQUIRED = ("44,826,624", "4F 45 10 80", "LUT风格", "ART 设置页", "EP5UI.STAT", "常亮",
                     "不可", "恢复卡", "卡根")
 READ_SD_REQUIRED = ("44,826,624", "DCOLYMP", "LUT风格", "ART", "常亮",
                     "恢复", "不可")

@@ -5,6 +5,7 @@
  */
 #include "ui_owner.h"
 #include "stage1.h"
+#include "ui_stat.h"
 #include "../camera_ui.h"
 #include "../../plugins/ui/ui_plugin.h"
 
@@ -236,6 +237,7 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
         owner.armed = 0;
         return;
     }
+    ep5_ui_stat_activation(activation.flags, activation.mount, activation.plugins);
     if (!(activation.flags & EP5_UI_STATUS_RUNNING) || !activation.ops || !activation.ctx) {
         /* A capture in flight, its drain, a terminal callback or a rejected
          * start: the module keeps its vtable but may not consume a key or draw

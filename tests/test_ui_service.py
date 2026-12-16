@@ -154,7 +154,7 @@ class UiActivationContractTests(unittest.TestCase):
 
     def test_the_service_context_is_pinned_to_the_static_image(self):
         native = self.header("native_api.h")
-        self.assertIn("#define EP5_UI_CTX_OFFSET 27264u", native)
+        self.assertIn("#define EP5_UI_CTX_OFFSET 27544u", native)
         self.assertIn("#define EP5_UI_CTX ((void *)(uintptr_t)(EP5_UI_BASE+EP5_UI_CTX_OFFSET))",
                       native)
 

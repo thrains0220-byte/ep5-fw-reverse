@@ -37,7 +37,7 @@ ISLAND = (0x7E128000, 0x7E128010)
 CORE_SLOT_BYTES = CORE_SLOT[1] - CORE_SLOT[0]
 ARENA_BYTES = ARENA[1] - ARENA[0]
 UI_BYTES = UI_LIMIT - UI_BASE
-MODULE_MEMORY = 32040
+MODULE_MEMORY = 32324
 
 
 def constant(header, name):
@@ -335,7 +335,9 @@ def main():
     bank_source = (ROOT / "firmware/core/ui_art_bank.c").read_text(encoding="utf-8")
     bank_header = (ROOT / "firmware/core/ui_art_bank.h").read_text(encoding="utf-8")
     stage1_raw = (build / "stage1/stage1.bin").read_bytes()
-    bank_constants = {"stock_records": 0x7EDF7908, "bank_select": 0x602B7730,
+    # The compiler folds the record base into the first field it reads (+6), so
+    # the immediate in the image is 0x7edf790e, not 0x7edf7908.
+    bank_constants = {"stock_records+6": 0x7EDF790E, "bank_select": 0x602B7730,
                       "bank_table": 0x602BE06C}
     bank_missing = [name for name, value in bank_constants.items()
                     if struct.pack("<I", value) not in stage1_raw]
@@ -346,7 +348,7 @@ def main():
           and "_ep5_art_bank_restore" in glue_symbols
           and glue["file_tick_calls"][:1] == ["_ep5_art_bank_apply"]
           and stage1["ui_hook_binding"].get("no_file_io_on_hook_path") is True,
-          "Stage1 carries 0x7edf7908/0x602b7730/0x602be06c, applies the repoint as the "
+          "Stage1 carries 0x7edf790e (records+6)/0x602b7730/0x602be06c, applies the repoint as the "
           "first call of the FILEFGND tick and restores from the release hook")
     check("ui_art_bank_fail_closed",
           "EP5_ART_BANK_ROWS 5u" in bank_header
@@ -357,6 +359,22 @@ def main():
           and "bank->saved[used]" in bank_source,
           "select <= 7, base non-zero and aligned, id in range, duplicate rejected; "
           "nothing is written before every entry is validated, and the old values are saved")
+
+    # W19 boot-chain meter: Stage1 writes C:\EP5UI.STAT from the FILEFGND tick
+    # only, with fixed line count and the proven write entry; the key/render
+    # hook path stays free of file calls (ui_hook_key_binding above).
+    stat_source = (ROOT / "firmware/core/ui_stat.c").read_text(encoding="utf-8")
+    stat_header = (ROOT / "firmware/core/ui_stat.h").read_text(encoding="utf-8")
+    check("ui_stat_in_image",
+          "_ep5_ui_stat_tick" in glue_symbols and "_ep5_ui_stat_activation" in glue_symbols
+          and 'core/ui_stat.c' in (ROOT / "tools/build_native_core.py").read_text(encoding="utf-8")
+          and 'EP5_UI_STAT_LINES 3u' in stat_header and 'EP5_UI_STAT_LINE 48u' in stat_header
+          and 'C:\\\\EP5UI.STAT' in stat_header
+          and "ep5_boot_platform.write(" in stat_source
+          and "ep5_boot_platform.open(stat_path, stat_wb)" in stat_source
+          and (stage1.get("ui_hook_binding") or {}).get("no_file_io_on_hook_path") is True,
+          "Stage1 carries the meter, writes C:\\EP5UI.STAT (3 fixed 48-byte lines) through the "
+          "boot platform in the file tick only, and the hook path performs no file I/O")
 
     # W19 deployment gate: the delivery must be a card, not a zip shell.
     package = None

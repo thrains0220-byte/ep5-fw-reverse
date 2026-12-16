@@ -44,11 +44,10 @@ void ep5_art_bank_restore(struct ep5_art_bank *bank);
 
 int ep5_art_bank_active(const struct ep5_art_bank *bank);
 
-/* Observation of the last apply/restore, for the on-card record. */
+/* Observation of the last apply/restore, for the on-card record:
+ * flags bit0 = base accepted, bit1 = applied, bit2 = restored. */
 struct ep5_art_bank_note {
-    uint16_t id[EP5_ART_BANK_ENTRIES];
-    uint8_t bank, used, flags; /* flags: 1 = base ok, 2 = applied, 4 = restored */
-    uint8_t pad;
+    uint8_t bank, used, flags;
 };
 void ep5_art_bank_note(struct ep5_art_bank_note *out);
 #endif

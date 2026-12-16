@@ -551,20 +551,23 @@ static void ascii(uint16_t *dst, const char *src)
 }
 static unsigned pct(uint16_t q8) { return ((uint32_t)q8*100u+128u)/256u; }
 
-int ep5_camera_ui_page(const struct ep5_camera_ui *ui, uint32_t mount, struct ep5_camera_ui_page *out)
+/* W19: the page model is built for any (page, cursor) pair so the service can
+ * offer its ROOT page before the menu is opened. */
+static int build_page(const struct ep5_camera_ui *ui, unsigned vpage, unsigned vcur,
+                      struct ep5_camera_ui_page *out)
 {
-    if (!ui || !out || !mount || mount!=ui->mount || !ui->open)
+    if (!ui || !out)
         return 0;
     ep5_zero_bytes(out, sizeof *out);
-    out->page=ui->page;
-    out->cursor=ui->cursor;
+    out->page=(uint8_t)vpage;
+    out->cursor=(uint8_t)vcur;
     out->cfg_state=ui->cfg_state;
     out->master_off=ui->cfg.master_off;
     out->film_on=ui->cfg.film_on;
     out->plugin_mask=ui->cfg.plugin_mask;
     out->plugin_count=ui->plugin_count;
     out->film_amount_q8=ui->cfg.film_amount_q8;
-    if (ui->page==EP5_UI_ROOT) {
+    if (vpage==EP5_UI_ROOT) {
         static const uint16_t labels[EP5_UI_ROOT_ROWS][8]={
             {'L','U','T',0x98ce,0x683c,0}, {'F','i','l','m',0x80f6,0x7247,0},
             {0x63d2,0x4ef6,0}, {'O','f','f',0}, {0x72b6,0x6001,0}};
@@ -572,28 +575,28 @@ int ep5_camera_ui_page(const struct ep5_camera_ui *ui, uint32_t mount, struct ep
         for (unsigned i=0;i<EP5_UI_ROOT_ROWS;++i) {
             struct ep5_ui_row *r=&out->rows[i];
             set_label(r->label, labels[i]);
-            r->focused=ui->cursor==i;
+            r->focused=vcur==i;
             r->kind=EP5_UI_ROW_NAV;
             if (i==EP5_UI_ROW_OFF) { r->kind=EP5_UI_ROW_TOGGLE; r->confirmed=ui->cfg.master_off; }
             if (i==EP5_UI_ROW_FILM) { r->confirmed=ui->cfg.film_on; r->percent=(uint8_t)pct(ui->cfg.film_amount_q8); }
         }
-    } else if (ui->page==EP5_UI_FILM) {
+    } else if (vpage==EP5_UI_FILM) {
         out->count=2;
         ascii(out->rows[0].label, "Film");
         out->rows[0].label[4]=0x5f00; out->rows[0].label[5]=0x5173; out->rows[0].label[6]=0;
         out->rows[0].kind=EP5_UI_ROW_TOGGLE; out->rows[0].confirmed=ui->cfg.film_on; out->rows[0].focused=1;
         out->rows[1].label[0]=0x5f3a; out->rows[1].label[1]=0x5ea6; out->rows[1].label[2]=0;
         out->rows[1].kind=EP5_UI_ROW_VALUE; out->rows[1].percent=(uint8_t)pct(ui->cfg.film_amount_q8);
-    } else if (ui->page==EP5_UI_PLUGINS) {
+    } else if (vpage==EP5_UI_PLUGINS) {
         out->count=ui->plugin_count;
         for (unsigned i=0;i<ui->plugin_count && i<EP5_UI_PAGE_ROWS;++i) {
             struct ep5_ui_row *r=&out->rows[i];
             r->label[0]='P'; r->label[1]=(uint16_t)('1'+i); r->label[2]=0;
             r->kind=EP5_UI_ROW_TOGGLE;
             r->confirmed=(ui->cfg.plugin_mask>>i)&1u;
-            r->focused=ui->cursor==i;
+            r->focused=vcur==i;
         }
-    } else if (ui->page==EP5_UI_STATUS) {
+    } else if (vpage==EP5_UI_STATUS) {
         out->count=5;
         ascii(out->rows[0].label, "ART I: OK");
         ascii(out->rows[1].label, "JPEG: W8");
@@ -603,7 +606,7 @@ int ep5_camera_ui_page(const struct ep5_camera_ui *ui, uint32_t mount, struct ep
         ascii(out->rows[4].label, ui->cfg_state==EP5_UI_CFG_SAVED?"CFG: saved":
               ui->cfg_state==EP5_UI_CFG_FAILED?"CFG: fail":"CFG: ...");
         for (unsigned i=0;i<out->count;++i) out->rows[i].kind=EP5_UI_ROW_INFO;
-    } else if (ui->page==EP5_UI_LUT) {
+    } else if (vpage==EP5_UI_LUT) {
         struct ep5_look_page page;
         ep5_lut_menu_page(&ui->lut.looks, &page);
         out->count=page.count;
@@ -618,6 +621,26 @@ int ep5_camera_ui_page(const struct ep5_camera_ui *ui, uint32_t mount, struct ep
         }
     }
     return 1;
+}
+
+int ep5_camera_ui_page(const struct ep5_camera_ui *ui, uint32_t mount, struct ep5_camera_ui_page *out)
+{
+    if (!ui || !out || !mount || mount!=ui->mount || !ui->open)
+        return 0;
+    return build_page(ui, ui->page, ui->cursor, out);
+}
+
+/* W19: offer our five-row ROOT page to the stock ART list as soon as the
+ * service starts, before the menu is opened. Uses the proven slot-58 publish
+ * and the bank entry patch already in the bridge; nothing new is invented. */
+int ep5_camera_ui_boot(struct ep5_camera_ui *ui)
+{
+    struct ep5_camera_ui_page page;
+    if (!ui || !ui->mount || ui->open)
+        return 0;
+    if (!build_page(ui, EP5_UI_ROOT, 0, &page))
+        return 0;
+    return ep5_art_bridge_show(&art_bridge, &page);
 }
 
 /* ---- rendering ---- */

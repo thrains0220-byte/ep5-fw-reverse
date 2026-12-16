@@ -124,6 +124,10 @@ int hle_check(cpu_t *cpu)
     if(pc==0x7e295329){REQUIRE(b==1&&r[1]==16);++polls;r[0]=(uint32_t)-2;return 0;}
     if(pc==0x7e2914f1){r[0]=1;return 0;}
     if(pc==0x7e2960db) {
+        /* W19: the boot-chain meter opens C:\EP5UI.STAT for write after the core
+         * is up. This model card is read-only, so the open fails and the meter
+         * takes its own fail-closed path (no write, nothing else changes). */
+        if(equals(a,"C:\\EP5UI.STAT")){r[REG_A0]=0;return 0;}
         REQUIRE(!live&&equals(b,"rb"));++opens;
         /* W12: the core publishes the v2 service when it is entered, and the
          * first card operation it performs is the second open of the boot (the
