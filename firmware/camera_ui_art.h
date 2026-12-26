@@ -31,9 +31,14 @@
 #include "ui_page.h"
 
 /* Build-time switch. 1 = the wired bridge, 0 = the module is linked but the ART
- * page is never touched (a pure-stock build for A/B camera trials). */
+ * page is never touched (a pure-stock build for A/B camera trials).
+ *
+ * W20 sync (2026-12-27): the bridge is off by default. The 12-27 main path owns
+ * the menu and reads the card configuration in the background through its own
+ * independent service, so the default build must not publish slot 58 or rewrite
+ * the stock language bank. Set to 1 only for an explicit ART-row experiment. */
 #ifndef EP5_CAMERA_UI_ART_ENABLE
-#define EP5_CAMERA_UI_ART_ENABLE 1
+#define EP5_CAMERA_UI_ART_ENABLE 0
 #endif
 
 #define EP5_ART_BRIDGE_ROWS EP5_UI_PAGE_VISIBLE_ROWS

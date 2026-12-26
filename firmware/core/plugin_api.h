@@ -15,6 +15,9 @@
 #define EP5_PHOTO_MAX_EFFECTS 8u
 #define EP5_PHOTO_PACKED422 1u
 #define EP5_EFFECT_READ_ONLY 1u
+/* Both parties must opt in before passing a LUT-specific extension. */
+#define EP5_CAP_LUT_AMOUNT (1u << 6)
+#define EP5_EFFECT_LUT_AMOUNT (1u << 2)
 
 enum ep5_core_result {
     EP5_CORE_OK=0, EP5_CORE_STYLED=1, EP5_CORE_IGNORED=2,
@@ -30,6 +33,11 @@ struct ep5_photo_pass {
     uint32_t bytes, token;
     struct ep5_image image;
     uint32_t encoding;
+};
+struct ep5_lut_pass {
+    struct ep5_photo_pass base;
+    uint32_t amount_q8;
+    const uint16_t *table17; /* optional validated table, pinned until end */
 };
 struct ep5_photo_effect {
     uint32_t bytes, formats, flags;

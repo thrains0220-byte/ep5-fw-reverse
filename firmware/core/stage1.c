@@ -23,7 +23,9 @@ extern void ep5_instruction_sync(void),ep5_data_sync(void),ep5_art_neutral_finis
 extern int32_t ep5_rec_receive(uint8_t [16]);
 extern int32_t ep5_rec_yield(void);
 static struct ep5_bootstrap bootstrap;
+#if EP5_UI_ART_BANK_ENABLE
 static struct ep5_art_bank art_bank;
+#endif
 static uint32_t initialized,retry_ticks,noticed,probed;
 /* Zero until the boot probe reports the entry and reset cause: an unreported boot
  * holds STOCK and never reads the card. */
@@ -65,10 +67,12 @@ void ep5_core_boot_probe(void)
     ep5_core_boot_notice(ep5_boot_status_entry(),ep5_boot_status_reset(),
         EP5_BOOT_ABORT_LIMIT_DEFAULT);
 }
+#if EP5_UI_ART_BANK_ENABLE
 void ep5_core_art_bank_restore(void)
 {
     ep5_art_bank_restore(&art_bank);
 }
+#endif
 /* Map the observed loader progress onto the policy state machine. Forward steps
  * only; a rejected step records EP5_REASON_ILLEGAL_STEP and returns to STOCK. */
 static void advance(uint32_t target)
@@ -91,7 +95,9 @@ void ep5_core_file_tick(void)
      * filled the bank the apply is a few reads and declines; a succeeded patch
      * stays applied and `ep5_core_art_bank_restore()` re-arms it.
      */
+#if EP5_UI_ART_BANK_ENABLE
     if(!art_bank.state)(void)ep5_art_bank_apply(&art_bank);
+#endif
     /* Official SD/USB update entries, a watchdog reset, an unknown reset cause or
      * an open abort breaker never reach this point: the card stays untouched and
      * every hook keeps the original firmware path. */

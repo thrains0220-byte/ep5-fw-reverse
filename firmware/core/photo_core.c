@@ -17,7 +17,8 @@ static int environment(const struct ep5_plugin_env *env)
 static int register_effect(const struct ep5_plugin_env *env, const struct ep5_photo_effect *effect)
 {
     if (!environment(env) || !effect || effect->bytes != sizeof *effect ||
-        effect->formats != EP5_PHOTO_PACKED422 || (effect->flags & ~EP5_EFFECT_READ_ONLY) ||
+        effect->formats != EP5_PHOTO_PACKED422 ||
+        (effect->flags && effect->flags!=EP5_EFFECT_READ_ONLY && effect->flags!=EP5_EFFECT_LUT_AMOUNT) ||
         !effect->process) return EP5_CORE_INVALID;
     struct ep5_photo_core *core = env->core;
     if (core->phase != EP5_PHOTO_IDLE) return EP5_CORE_BUSY;
@@ -46,7 +47,7 @@ static int unregister_owner(const struct ep5_plugin_env *env)
 const struct ep5_core_api_v2 ep5_core_api_v2 = {
     {sizeof(struct ep5_core_api), EP5_CORE_ABI, EP5_PROFILE_E108_18,
      EP5_CORE_PHOTO | EP5_CAP_CONFIG_CFG01 | EP5_CAP_PLATFORM_SCRATCH |
-     EP5_CAP_TOKEN_SEED | EP5_CAP_FRAME_CONTRACT_V1 | EP5_CAP_CAMERA_UI_V2,
+     EP5_CAP_TOKEN_SEED | EP5_CAP_FRAME_CONTRACT_V1 | EP5_CAP_CAMERA_UI_V2 | EP5_CAP_LUT_AMOUNT,
      register_effect, unregister_owner},
     sizeof(struct ep5_core_api_v2),
     ep5_core_camera_ui_register, ep5_core_camera_ui_unregister, ep5_core_camera_ui_query
@@ -116,6 +117,7 @@ uint32_t ep5_core_photo_begin(struct ep5_photo_core *core, uint32_t width, uint3
     core->armed=0; core->phase=EP5_PHOTO_BEGINNING;
     for (uint32_t i=0; i<core->count; ++i) {
         const struct ep5_photo_effect *effect=&core->slots[i].effect;
+        if (core->bypass_mask & (1u<<i)) continue;
         int result=effect->begin ? effect->begin(effect->context,core->token) : 1;
         if (result < 0 || result > 1) { finish(core,EP5_CORE_FAILED); return 0; }
         if (result) core->armed |= 1u<<i;
@@ -173,8 +175,14 @@ int ep5_core_photo_ready(struct ep5_photo_core *core, uint32_t token, const stru
     if (result==EP5_CORE_OK && ep5_film_layout(encoding)) {
         for (uint32_t i=0; i<core->count; ++i) if (core->armed & (1u<<i)) {
             const struct ep5_photo_effect *effect=&core->slots[i].effect;
-            struct ep5_photo_pass isolated=pass;
-            int changed=effect->process(effect->context,&isolated);
+            struct ep5_lut_pass isolated;
+            isolated.base=pass;
+            if ((core->lut_mask & (1u<<i)) && (effect->flags & EP5_EFFECT_LUT_AMOUNT)) {
+                isolated.base.bytes=sizeof isolated;
+                isolated.amount_q8=core->lut_amount_q8;
+                isolated.table17=core->lut_table17;
+            }
+            int changed=effect->process(effect->context,&isolated.base);
             if (changed!=EP5_CORE_OK && changed!=EP5_CORE_STYLED) { result=EP5_CORE_DISCARDED; break; }
             if (changed==EP5_CORE_STYLED && (effect->flags & EP5_EFFECT_READ_ONLY)) {
                 result=EP5_CORE_DISCARDED; break;

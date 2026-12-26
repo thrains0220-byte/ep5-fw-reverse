@@ -24,6 +24,13 @@
 #define EP5_CORE_UI_ART_BANK_H
 #include <stdint.h>
 
+/* Build-time switch. 0 (default, W20 sync) keeps the stock language bank
+ * untouched: the 12-27 main path owns the menu and the row labels stay stock.
+ * 1 enables the five-row bank repoint for an explicit ART-row experiment. */
+#ifndef EP5_UI_ART_BANK_ENABLE
+#define EP5_UI_ART_BANK_ENABLE 0
+#endif
+
 #define EP5_ART_BANK_ROWS 5u                    /* the visible stock rows we rename */
 #define EP5_ART_BANK_ENTRIES (EP5_ART_BANK_ROWS * 2u) /* unselected + selected id */
 

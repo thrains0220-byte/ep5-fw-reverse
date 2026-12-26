@@ -262,7 +262,7 @@ def v2_api_words(raw,symbols,label):
     pointers=words[7:10]
     if not all(photo):
         raise ValueError('published api lost the v1 photo entries')
-    expected_caps=0x1|0x2|0x4|0x8|0x10|0x20  # PHOTO, CFG01, SCRATCH, SEED, FRAME_V1, CAMERA_UI_V2
+    expected_caps=0x1|0x2|0x4|0x8|0x10|0x20|0x40  # PHOTO, CFG01, SCRATCH, SEED, FRAME_V1, CAMERA_UI_V2, LUT_AMOUNT
     if v1_bytes!=24 or v1_abi!=1 or v1_profile!=0x45108180 or v2_bytes!=40:
         raise ValueError('published camera-UI api object is malformed: %r' % (words,))
     if (v1_caps&expected_caps)!=expected_caps:
@@ -436,11 +436,10 @@ def build_runtime(out):
     payload=header+raw;(out/'CORE.BIN').write_bytes(payload)
     # W11 size gate: the runtime must still fit the reserved 20,480 B slot and
     # the 4 KiB plugin arena is untouched (no UI bytes are linked into the core).
-    # W12: the 896 B the UI service needs are taken from the startup scratch
-    # buffer, so the scratch size is part of the delivered contract.
+    # Boot-owned module staging allocation, outside the core image.
     scratch=int(re.search(r'#define\s+EP5_CORE_STARTUP_SCRATCH\s+(\d+)u',
                           (ROOT/'firmware/core/native_runtime.c').read_text()).group(1))
-    if scratch!=3200:raise ValueError('startup scratch is %d B, the W10 split plan fixes 3,200 B' % scratch)
+    if scratch!=4096:raise ValueError('startup staging must equal the 4096 B read chunk')
     if memory>CORE_SLOT_BYTES:raise ValueError('runtime memory %d B exceeds the %d B slot' % (memory,CORE_SLOT_BYTES))
     if len(payload)>CORE_SLOT_BYTES:raise ValueError('CORE.BIN %d B exceeds the %d B slot' % (len(payload),CORE_SLOT_BYTES))
     if ARENA_LIMIT-ARENA_BASE!=4096:raise ValueError('the plugin arena is no longer 4 KiB')

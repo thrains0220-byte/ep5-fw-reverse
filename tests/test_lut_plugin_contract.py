@@ -83,7 +83,9 @@ class LutPluginContractTests(unittest.TestCase):
         @REGISTER
         def register(env, effect):
             cls.register_calls += 1
-            cls.effect = effect.contents
+            # The registration argument is local to ep5_plugin_start.
+            # Mirror the registry and retain the descriptor by value.
+            cls.effect = Effect.from_buffer_copy(effect.contents)
             return cls.register_result
 
         @UNREGISTER
@@ -193,6 +195,30 @@ class LutPluginContractTests(unittest.TestCase):
         self.assertEqual(self.unregister_calls, 0)
         type(self).register_result = 0
         self.assertEqual(self.start(), 0)
+
+    def test_compiled_cube_rgb8_stride_and_capacity(self):
+        from ep5studio.cube import compile_rgb17, parse_cube
+
+        render = self.lib.ep5_lut_rgb8
+        render.argtypes = [U8, C.c_size_t, C.c_uint32, C.c_uint32, C.c_size_t, U16, C.c_size_t]
+        render.restype = C.c_int
+        for order in ((0, 1, 2), (2, 0, 1)):
+            rows = [" ".join(str((i >> bit) & 1) for bit in order) for i in range(8)]
+            raw = compile_rgb17(parse_cube("LUT_3D_SIZE 2\n" + "\n".join(rows)))
+            table = (C.c_uint16 * (len(raw) // 2)).from_buffer_copy(raw)
+            source = bytes((i * 53 + 7) % 256 for i in range(3 * 256))
+            buf = (C.c_uint8 * len(source)).from_buffer_copy(source)
+            # 64 rows, three RGB pixels and three sentinel bytes per row.
+            self.assertEqual(render(buf, len(buf)-4, 3, 64, 12, table, len(table)), -1)
+            self.assertEqual(render(buf, len(buf), 3, 64, 8, table, len(table)), -1)
+            self.assertEqual(bytes(buf), source)
+            self.assertEqual(render(buf, len(buf)-3, 3, 64, 12, table, len(table)), 0)
+            expected = bytearray(source)
+            for row in range(64):
+                for x in range(3):
+                    start = row * 12 + x * 3
+                    expected[start:start+3] = bytes(source[start+c] for c in order)
+            self.assertEqual(bytes(buf), expected)
 
     def test_bypass_lifecycle_wrong_pass_and_stop_ownership(self):
         self.assertEqual(self.start(), 0)

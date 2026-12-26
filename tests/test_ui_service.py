@@ -18,7 +18,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-WINDOWS = os.name == "nt"
+ZIG = os.environ.get("EP5_HOST_ZIG")
+WINDOWS = os.name == "nt" and not ZIG
 
 SOURCES = [
     "tests/fixtures/ui_service_host.c",
@@ -53,7 +54,7 @@ CASES = ("service_published_v2", "start_requires_idle_core", "failure_falls_back
          "render_binding_draws_the_page", "render_binding_falls_back_to_stock")
 
 
-@unittest.skipUnless((WINDOWS and shutil.which("wsl.exe")) or
+@unittest.skipUnless(ZIG or (WINDOWS and shutil.which("wsl.exe")) or
                      (sys.platform.startswith("linux") and shutil.which("cc")),
                      "requires Linux cc or WSL with cc")
 class UiServiceHostTests(unittest.TestCase):
@@ -62,14 +63,15 @@ class UiServiceHostTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temp.cleanup)
         cls.temp = Path(temp.name)
-        cls.exe = str(cls.temp / "ui-service")
+        cls.exe = str(cls.temp / ("ui-service.exe" if os.name == "nt" and ZIG else "ui-service"))
         cls.prefix = ["wsl.exe", "--cd", str(ROOT), "-e"] if WINDOWS else []
         exe = cls.exe
         if WINDOWS:
             exe = subprocess.run([*cls.prefix, "wslpath", "-a", cls.exe], capture_output=True,
                                  check=True, timeout=30).stdout.decode().strip()
         cls.exe = exe
-        result = subprocess.run([*cls.prefix, "cc", "-std=c99", "-O1", "-Wall", "-Wextra",
+        compiler = [ZIG, "cc", "-UNDEBUG"] if ZIG else [*cls.prefix, "cc"]
+        result = subprocess.run([*compiler, "-std=c99", "-O1", "-Wall", "-Wextra",
                                  "-Werror", "-DEP5_UI_HOST_TEST", "-DEP5_UI_HOST_SMOKE",
                                  "-DEP5_CAMERA_UI_ART_ENABLE=0",
                                  "-I", "firmware", "-I", "firmware/core", *SOURCES,
@@ -133,6 +135,93 @@ class UiServiceHostTests(unittest.TestCase):
     def test_the_render_binding_draws_the_foreground_page(self):
         self.run_case("render_binding_draws_the_page", self.card("render_binding_draws_the_page"))
 
+    def test_priority_between_ticks(self):
+        self.run_case("priority_between_ticks", self.card())
+
+    def test_surface_between_ticks(self):
+        self.run_case("surface_between_ticks", self.card())
+
+    def test_phase_visibility_boundary(self):
+        self.run_case("phase_visibility_boundary", self.card())
+
+    def test_surface_page_requirements(self):
+        self.run_case("surface_page_requirements", self.card("surface_page_requirements"))
+
+    def test_key_aliases_and_dials(self):
+        self.run_case("key_aliases_and_dials", self.card("key_aliases_and_dials"))
+
+    def test_root_pixels(self):
+        card = self.card("pixels")
+        result = subprocess.run([*self.prefix, self.exe, "root_pixels", card,
+                                 card + "/frames.rgb", card + "/labels.txt"],
+                                cwd=ROOT, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        folder = self.temp / "pixels"
+        data = (folder / "frames.rgb").read_bytes()
+        width, height = 400, 288
+        pitch = width * 3 + 17
+        size = 31 + height * pitch + 31
+        stock = b"\x27" * size
+        self.assertEqual(len(data), size * 4)
+        self.assertTrue(data[:size] == data[-size:] == stock)
+        # Two opened frames: cursor on the LUT row, then after DOWN on the FILM row.
+        for frame, highlight in ((1, 48), (2, 72)):
+            opened = data[frame * size:(frame + 1) * size]
+            self.assertEqual(opened[:31] + opened[-31:], stock[:62])
+            for y in range(height):
+                start = 31 + y * pitch
+                color = ("1c2b36" if y < 48 else "28506a" if highlight <= y < highlight + 24
+                         else "101418")
+                expected = bytes.fromhex(color) * width + stock[:17]
+                self.assertEqual(opened[start:start + pitch], expected,
+                                 f"frame {frame} RGB row {y} + padding")
+
+        lines = (folder / "labels.txt").read_text("ascii").splitlines()
+        labels = []
+        for line in lines:
+            x, y, rgb, *units = line.split()
+            labels.append((int(x), int(y), rgb, "".join(chr(int(u, 16)) for u in units)))
+        hint = (1, 11, "9fb3c8", "\u4e0a\u4e0b\u9009\u62e9  OK\u786e\u8ba4")
+        self.assertEqual(labels, [
+            (1, 0, "ffffff", "EP5"), (1, 2, "ffffff", "LUT\u98ce\u683c"),
+            (1, 3, "d8dee6", "Film\u80f6\u7247"), (1, 4, "d8dee6", "\u63d2\u4ef6"),
+            (1, 5, "d8dee6", "Off"), (36, 5, "d8dee6", "OFF"),
+            (1, 6, "d8dee6", "\u72b6\u6001"), hint,
+            # Same frame after DOWN: the highlight bar and white text move to Film.
+            (1, 0, "ffffff", "EP5"), (1, 2, "d8dee6", "LUT\u98ce\u683c"),
+            (1, 3, "ffffff", "Film\u80f6\u7247"), (1, 4, "d8dee6", "\u63d2\u4ef6"),
+            (1, 5, "d8dee6", "Off"), (36, 5, "d8dee6", "OFF"),
+            (1, 6, "d8dee6", "\u72b6\u6001"), hint,
+        ])
+
+        # The optional host font affects only the report, never the RGB oracle.
+        output = os.getenv("EP5_UI_REPORT")
+        if output:
+            from PIL import Image, ImageDraw, ImageFont
+
+            font = ImageFont.truetype(os.getenv("EP5_UI_FONT", "msyh.ttc"), 16)
+            sheet = Image.new("RGB", (4 * (width + 16) + 16, height + 88), "#101418")
+            caption = ImageDraw.Draw(sheet)
+            caption.text((16, 8), "E-P5   /   W13     HOST RGB     400 x 288     |     1217 bytes per row",
+                         font=font, fill="#9fb3c8")
+            for index, title in enumerate(("01   Closed", "02   OK   /   Root",
+                                           "03   DOWN   /   Film row", "04   BACK   /   Exit")):
+                offset = index * size + 31
+                frame = Image.frombytes("RGB", (width, height), data[offset:offset + height * pitch],
+                                        "raw", "RGB", pitch, 1)
+                if index in (1, 2):
+                    draw = ImageDraw.Draw(frame)
+                    for x, y, rgb, label in labels[(index-1)*8:index*8]:
+                        for char in label:
+                            cells = 1 if ord(char) < 128 else 2
+                            draw.text((x * 10 + cells * 5, y * 24 + 12), char, font=font, anchor="mm",
+                                      fill="#" + rgb)
+                            x += cells
+                left = 16 + index * (width + 16)
+                caption.text((left, 40), title, font=font, fill="white")
+                sheet.paste(frame, (left, 72))
+            sheet.save(output)
+
     def test_a_refused_render_falls_back_to_stock(self):
         self.run_case("render_binding_falls_back_to_stock", self.card("render_binding_falls_back_to_stock"))
 
@@ -154,7 +243,7 @@ class UiActivationContractTests(unittest.TestCase):
 
     def test_the_service_context_is_pinned_to_the_static_image(self):
         native = self.header("native_api.h")
-        self.assertIn("#define EP5_UI_CTX_OFFSET 27544u", native)
+        self.assertIn("#define EP5_UI_CTX_OFFSET 26640u", native)
         self.assertIn("#define EP5_UI_CTX ((void *)(uintptr_t)(EP5_UI_BASE+EP5_UI_CTX_OFFSET))",
                       native)
 
@@ -166,10 +255,10 @@ class UiActivationContractTests(unittest.TestCase):
         self.assertIn("ep5_ui_assert_v1_first[(offsetof(struct ep5_core_api_v2, v1) == 0u)",
                       api)
 
-    def test_the_scratch_buffer_is_the_w10_split(self):
+    def test_the_scratch_buffer_is_the_boot_staging(self):
         runtime = self.header("native_runtime.c")
-        self.assertIn("#define EP5_CORE_STARTUP_SCRATCH 3200u", runtime)
-        self.assertIn("ep5_assert_scratch_freed[(EP5_CORE_STARTUP_SCRATCH<4096u)?1:-1]",
+        self.assertIn("#define EP5_CORE_STARTUP_SCRATCH 4096u", runtime)
+        self.assertIn("ep5_assert_chunk_covers_scratch[(EP5_STARTUP_CHUNK>=EP5_CORE_STARTUP_SCRATCH)?1:-1]",
                       runtime)
 
     def test_the_ui_region_and_arena_are_unchanged(self):

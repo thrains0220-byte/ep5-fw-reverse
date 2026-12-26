@@ -10,6 +10,7 @@
  * owner must keep the arena resident from start until stop returns OK. */
 #include "ui_plugin.h"
 #include "../../firmware/core/camera_ui_api.h"
+#include "../../firmware/camera_ui_art.h"
 
 static struct {
     struct ep5_camera_ui ui;
@@ -56,9 +57,12 @@ int ep5_plugin_start(const struct ep5_plugin_env *env, const void *configuration
     int result = api->camera_ui_register(env, ep5_camera_ui_ops());
     if (result == EP5_CORE_OK) {
         state.registered = 1;
+#if EP5_CAMERA_UI_ART_ENABLE
         /* W19: after the service is up, publish our own five-row page to slot 58
-         * once so a later entry into the stock ART list already reads it. */
+         * once so a later entry into the stock ART list already reads it.
+         * Off by default (W20 sync): the 12-27 main path owns the menu. */
         (void)ep5_camera_ui_boot(&state.ui);
+#endif
     }
     else
         clear();
@@ -80,7 +84,8 @@ int ep5_plugin_stop(const struct ep5_plugin_env *env)
     /* The owner closes the menu and drains the config worker first; a pending
      * file job or an open page means the module is still in use. */
     if (state.ui.open || state.ui.cfg_inflight || state.ui.lut.pending ||
-        state.ui.lut.wheel_inflight)
+        state.ui.lut.wheel_inflight || state.ui.preload.file ||
+        state.ui.preload.status==EP5_LUT_JOB_BUSY)
         return EP5_CORE_BUSY;
     const struct ep5_core_api_v2 *api = (const struct ep5_core_api_v2 *)env->api;
     int result = api->camera_ui_unregister(env);

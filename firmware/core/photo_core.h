@@ -11,6 +11,10 @@ struct ep5_photo_core {
     struct ep5_photo_slot slots[EP5_PHOTO_MAX_EFFECTS];
     uint32_t count, generation, token, width, height, armed, phase;
     uint32_t issued_owner, owners[EP5_PHOTO_MAX_EFFECTS];
+    /* Written only while idle and unclaimed. Zero preserves legacy behavior. */
+    uint8_t bypass_mask, lut_mask;
+    uint16_t lut_amount_q8;
+    const uint16_t *lut_table17;
 };
 struct ep5_frame_backend {
     void *context;

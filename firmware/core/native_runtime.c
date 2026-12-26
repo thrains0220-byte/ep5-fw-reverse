@@ -10,16 +10,12 @@
 #include "photo_mode.h"
 #include "dma_guard.h"
 #include "camera_ui_service.h"
+#include "../camera_ui.h"
 #include "../../plugins/lut/lut_plugin.h"
 
-/* W12 memory: the W10 split plan takes the 896 B the camera-UI service needs out
- * of this startup scratch buffer (4,096 -> 3,200 B) instead of growing the core
- * slot or the 4 KiB arena. The buffer only stages the largest module file a
- * card may carry; LUT.E5P is 3,076 B, so 3,200 B keeps 124 B of margin and a
- * file that no longer fits fails the module load instead of overrunning state. */
-#define EP5_CORE_STARTUP_SCRATCH 3200u
-typedef char ep5_assert_scratch_fits_lut[(EP5_CORE_STARTUP_SCRATCH>=3200u)?1:-1];
-typedef char ep5_assert_scratch_freed[(EP5_CORE_STARTUP_SCRATCH<4096u)?1:-1];
+/* One boot-lifetime module staging allocation, separate from the fixed
+ * core slot and the plugin execution arena. No allocation during capture. */
+#define EP5_CORE_STARTUP_SCRATCH 4096u
 typedef char ep5_assert_chunk_covers_scratch[(EP5_STARTUP_CHUNK>=EP5_CORE_STARTUP_SCRATCH)?1:-1];
 
 static const struct ep5_boot_api *boot;
@@ -29,10 +25,9 @@ static struct {
     struct ep5_photo_core *published,*reader;
     struct ep5_boot_policy policy;
     struct ep5_buf_guard guard;
-    uint32_t medium,arena_used,retry;
+    uint32_t medium,arena_used,retry,ui_busy;
     uintptr_t frame;
     uint32_t geometry;
-    uint8_t scratch[EP5_CORE_STARTUP_SCRATCH];
     struct {void *handle;uint32_t size,position,medium;} file;
     struct {
         struct ep5_startup_space space;
@@ -63,10 +58,13 @@ static int asset_is_config(const char *name)
     unsigned n=0;while(name[n])++n;
     return n>=4 && name[n-4]=='.' && name[n-3]=='C' && name[n-2]=='F' && name[n-1]=='G';
 }
-static int scratch_conflicts(unsigned slot,void *scratch,size_t bytes)
+/* Includes every live plugin asset, both mapped arena views, and the
+ * boot/module scratch regions. Reject wrapped ranges before cache operations. */
+static int storage_conflicts(uintptr_t p,size_t bytes)
 {
-    uintptr_t p=(uintptr_t)scratch;
-    if(ep5_region_overlap(p,bytes,(uintptr_t)&state,sizeof state))return 1;
+    if(!p || !bytes || bytes-1u>UINTPTR_MAX-p)return 1;
+    if(ep5_region_overlap(p,bytes,(uintptr_t)&state,sizeof state) ||
+       ep5_region_overlap(p,bytes,(uintptr_t)state.startup.scratch,state.startup.scratch_bytes))return 1;
     for(unsigned i=0;i<EP5_STARTUP_LIMIT;++i)if(state.slots[i].live) {
         const struct ep5_startup_space *space=&state.slots[i].space;
         if(ep5_region_overlap(p,bytes,(uintptr_t)space->arena,space->arena_bytes) ||
@@ -74,7 +72,7 @@ static int scratch_conflicts(unsigned slot,void *scratch,size_t bytes)
            ep5_region_overlap(p,bytes,(uintptr_t)space->asset,space->asset_bytes) ||
            ep5_region_overlap(p,bytes,(uintptr_t)space->scratch,space->scratch_bytes))return 1;
     }
-    (void)slot;return 0;
+    return 0;
 }
 static int cpu0(void){return *(volatile const uint32_t *)(uintptr_t)0x8050u==0;}
 static void status_context(uint32_t status)
@@ -180,12 +178,15 @@ static int bind(void *ctx,unsigned slot,const struct ep5_startup_entry *entry,
         void *scratch=0;
         if(header.scratch_bytes) {
             if(boot->allocate(header.scratch_bytes,&scratch)||!scratch)return EP5_CORE_NO_MEMORY;
-            if(((uintptr_t)scratch&7u) || scratch_conflicts(slot,scratch,header.scratch_bytes)) {
+            if(((uintptr_t)scratch&7u) || storage_conflicts((uintptr_t)scratch,header.scratch_bytes)) {
                 boot->release(scratch);return 0;
             }
             for(uint32_t i=0;i<header.scratch_bytes;++i)((uint8_t *)scratch)[i]=0;
         }
         space->scratch=scratch;space->scratch_bytes=header.scratch_bytes;
+        /* reserve() only copied the pre-bind space. Keep the guard and
+         * release registry in sync with the allocation made here. */
+        state.slots[slot].space=*space;
         for(unsigned i=0;i<EP5_CFG01_FILM_PAYLOAD_BYTES;++i)state.slots[slot].film_payload[i]=payload[i];
         state.slots[slot].film.header.bytes=sizeof state.slots[slot].film;
         state.slots[slot].film.header.kind=EP5_CONFIG_KIND_FILM_FX;
@@ -205,7 +206,10 @@ static int bind(void *ctx,unsigned slot,const struct ep5_startup_entry *entry,
 }
 static void publish(void *ctx,struct ep5_photo_core *core,uint32_t medium)
 {
-    (void)ctx;uint32_t psw=boot->lock();state.published=core;state.medium=medium;boot->unlock(psw);
+    (void)ctx;uint32_t psw=boot->lock();
+    /* Never arm a frame before the menu has read its configuration. */
+    if(core) core->bypass_mask=0xffu;
+    state.published=core;state.medium=medium;boot->unlock(psw);
 }
 static int quiescent(void *ctx,const struct ep5_photo_core *core)
 {
@@ -218,6 +222,70 @@ static void report_failure(void)
 {
     ep5_boot_policy_fail(&state.policy,ep5_boot_reason_for((uint32_t)state.startup.error));
 }
+/* FILEFGND snapshots the completed UI step. Match by manifest
+ * owner, never by effect registration order. Only resident, verified LUTs
+ * participate. A reader freezes this decision through the terminal callback. */
+static void sync_photo_menu(const struct ep5_ui_activation *a)
+{
+    struct ep5_photo_core *core=&state.startup.core;
+    const struct ep5_camera_ui *ui=a->ctx;
+    struct ep5_camera_choice choice;
+    uint8_t bypass=0xffu, lut=0;
+    uint16_t amount=0;
+    const uint16_t *table=0;
+    if(ui && a->ops && a->ops->effect_allowed && a->ops->capture &&
+       a->mount && a->mount==ui->mount && ui->cfg_seq &&
+       ui->cfg_state!=EP5_UI_CFG_LOADING && ui->cfg_state!=EP5_UI_CFG_FAILED) {
+        int chosen=a->ops->capture(a->ctx,a->mount,&choice);
+        int enabled_lut=0,disabled_lut=0;
+        if(chosen && choice.mount==a->mount && choice.bank && choice.bank<=EP5_LUT_BANK_COUNT &&
+           choice.look.number && choice.look.number<=16 && choice.look.amount_q8<=256)
+            amount=choice.look.amount_q8;
+        for(unsigned i=0;i<state.startup.count;++i) {
+            const struct ep5_startup_slot *slot=&state.startup.slots[i];
+            const struct ep5_startup_asset *asset=&slot->asset;
+            if(!a->ops->effect_allowed(a->ctx,i)) {
+                if(asset->kind==EP5_ASSET_LUT)disabled_lut=1;
+                continue;
+            }
+            if(asset->kind==EP5_ASSET_LUT)enabled_lut=1;
+            for(unsigned k=0;k<core->count;++k) {
+                if(core->slots[k].owner!=slot->module.env.owner)continue;
+                if(asset->kind==EP5_ASSET_LUT) {
+                    if(lut || !amount) continue;
+                    int dynamic=core->slots[k].effect.flags&EP5_EFFECT_LUT_AMOUNT;
+                    if(dynamic && ui->cache.active) {
+                        const struct ep5_lut_job *j=&ui->preload;
+                        if(j->status!=EP5_LUT_JOB_APPLY || ui->preload_bank!=choice.bank ||
+                           j->picture_mode!=choice.look.picture_mode || j->variant!=choice.look.variant ||
+                           j->result.number!=choice.look.number || j->result.look_crc!=choice.look.look_crc ||
+                           j->result.values!=EP5_LUT_VALUES || j->result.table!=ui->cache.active)
+                            continue;
+                        table=j->result.table;
+                    } else if(asset->number!=choice.look.number || asset->crc!=choice.look.look_crc ||
+                              (amount!=256 && !dynamic)) continue;
+                    lut=(uint8_t)(1u<<k);
+                }
+                bypass&=(uint8_t)~(1u<<k);
+            }
+        }
+        /* A missing, pending or rejected selection must not arm a different
+         * effect and thereby replace the stock ART request. Explicitly
+         * disabling the LUT plugin still permits independent effects. */
+        if((chosen || ui->cfg.lut_slot) && !lut && (enabled_lut || !disabled_lut))
+            bypass=0xffu;
+    }
+    uint32_t psw=boot->lock();
+    if(state.published==core && !state.reader && core->phase==EP5_PHOTO_IDLE &&
+       state.medium==a->mount) {
+        core->bypass_mask=bypass;
+        core->lut_mask=lut;
+        core->lut_amount_q8=amount;
+        core->lut_table17=table;
+    }
+    boot->unlock(psw);
+}
+
 /* W12 Stage1 call point (ep5_native_ops.ui_tick). The service is published when
  * this core is entered, so it is live before the first card operation; the UI
  * starts only once the startup registry is active and no capture is in flight,
@@ -226,12 +294,42 @@ static uint32_t ui_tick(struct ep5_ui_activation *activation)
 {
     if(!cpu0()||!ep5_boot_policy_addons(&state.policy))return 0;
     if(state.startup.phase!=EP5_BOOT_ACTIVE)return ep5_ui_service_state.published?EP5_UI_STATUS_PUBLISHED:0;
-    return ep5_camera_ui_service_tick(&state.startup.core,state.medium,
-                                     state.startup.core.count,activation);
+    uint32_t psw=boot->lock();
+    if(state.reader || state.ui_busy) { boot->unlock(psw); return 0; }
+    state.ui_busy=1;
+    boot->unlock(psw);
+    uint32_t flags=ep5_camera_ui_service_tick(&state.startup.core,state.medium,
+                                              state.startup.count,activation);
+    if(activation && activation->ops && activation->ctx && activation->mount==ep5_ui_service_state.mount) {
+        struct ep5_camera_ui *ui=activation->ctx;
+        /* A 17-grid startup file leaves room for two disjoint tables inside
+         * the existing 33-grid allocation. Never overwrite the pinned asset. */
+        for(unsigned i=0;!ui->cache.active && i<state.startup.count;++i) {
+            struct ep5_startup_slot *slot=&state.startup.slots[i];
+            if(slot->asset.kind!=EP5_ASSET_LUT || slot->asset.values!=EP5_LUT_VALUES ||
+               slot->space.asset_bytes<24u+6u*EP5_LUT_VALUES) continue;
+            ui->cache.active=(uint16_t *)(slot->space.asset+24)+EP5_LUT_VALUES;
+            ui->cache.staging=ui->cache.active+EP5_LUT_VALUES;
+            ui->cache.capacity_bytes=2u*EP5_LUT_VALUES;
+        }
+    } else if(activation) activation->ops=0;
+    return flags;
 }
 static void file_tick(void)
 {
     if(!cpu0())return;
+    /* Stage1 calls file_tick immediately after the UI owner step. Publish
+     * the result before releasing the file task lease to the frame producer. */
+    if(state.ui_busy) {
+        struct ep5_ui_activation a={0};
+        a.mount=ep5_ui_service_state.mount;
+        a.ops=ep5_camera_ui_service_ops();
+        a.ctx=ep5_camera_ui_service_context();
+        sync_photo_menu(&a);
+        uint32_t psw=boot->lock();
+        state.ui_busy=0;
+        boot->unlock(psw);
+    }
     /* A stock hold (bad card, open breaker) performs no file I/O at all and keeps
      * every hook on the original firmware path. Note that the entry/reset gate
      * above only acts once the platform calls ep5_core_boot_notice(); the shipped
@@ -255,6 +353,35 @@ static void file_tick(void)
     if(state.startup.phase==EP5_BOOT_ACTIVE)ep5_boot_policy_healthy(&state.policy);
 }
 
+/* Last reversible point: ep5_rec_begin changes the borrowed request on
+ * success, then before_send changes the factory packet. Do not attempt
+ * to reconstruct either after the producer has taken ownership. */
+static int reserve_photo(struct ep5_photo_core *core,uintptr_t context,uint8_t *request)
+{
+    if(state.guard.state!=EP5_BUF_FREE || !core->count || core->count>EP5_PHOTO_MAX_EFFECTS ||
+       !(~core->bypass_mask & ((1u<<core->count)-1u)))return 0;
+    if(core->lut_mask) {
+        if(!core->lut_amount_q8 || core->lut_amount_q8>256 ||
+           (core->lut_mask & (core->lut_mask-1u)) || (core->lut_mask & core->bypass_mask) ||
+           core->lut_mask>=(1u<<core->count))return 0;
+        if(core->lut_table17) {
+            /* The only legal dynamic tables are the two complete 17-grid
+             * buffers behind a live immutable seed. Never follow a stray pointer. */
+            unsigned i;
+            for(i=0;i<EP5_STARTUP_LIMIT;++i) {
+                const struct ep5_startup_space *s=&state.slots[i].space;
+                if(!state.slots[i].live || !s->asset || s->asset_bytes<24u+6u*EP5_LUT_VALUES ||
+                   state.startup.slots[i].asset.kind!=EP5_ASSET_LUT ||
+                   state.startup.slots[i].asset.values!=EP5_LUT_VALUES)continue;
+                const uint16_t *first=(const uint16_t *)(s->asset+24)+EP5_LUT_VALUES;
+                if(core->lut_table17==first || core->lut_table17==first+EP5_LUT_VALUES)break;
+            }
+            if(i==EP5_STARTUP_LIMIT)return 0;
+        }
+    }
+    return ep5_rec_begin(&state.rec,core,context,request,16,4608,3456)==EP5_CORE_OK;
+}
+
 static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[16],const uint8_t *frame)
 {
     if(!cpu0()||!packet||!context||!request||!frame||state.rec.phase!=EP5_REC_IDLE||
@@ -269,10 +396,10 @@ static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[1
     if(!settings||half(settings+17442))return;
     uint32_t psw=boot->lock();
     struct ep5_photo_core *core=state.published;
-    if(core&&!state.reader)state.reader=core;else core=0;
+    if(core&&!state.reader&&!state.ui_busy)state.reader=core;else core=0;
     boot->unlock(psw);
     if(!core)return;
-    if(ep5_rec_begin(&state.rec,core,(uintptr_t)context,request,16,4608,3456)!=EP5_CORE_OK) {
+    if(!reserve_photo(core,(uintptr_t)context,request)) {
         leave_reader();return;
     }
     packet[6]=packet[7]=0;
@@ -330,15 +457,12 @@ static int claim(void *ctx,uint32_t token,struct ep5_image *image,unsigned *enco
      * unsafe. A refused claim never reaches a plugin or an encoder, and it ends
      * that shot with EP5_REC_IO_ERROR (0x9a06): it does not silently fall back to
      * a stock submission (firmware/core/ep5_rec.c). */
-    if(!ep5_buf_dma_begin(&state.guard,&cache_ops,0,state.frame,(size_t)4608u*3456u*2u,9216u,
+    /* Refuse an overlap before DMA_WRITE. Calling cpu_done directly after
+     * dma_done would leave a rejected frame in READY, not FREE. */
+    const size_t capacity=(size_t)4608u*3456u*2u;
+    if(state.guard.state!=EP5_BUF_FREE || storage_conflicts(state.frame,capacity) ||
+       !ep5_buf_dma_begin(&state.guard,&cache_ops,0,state.frame,capacity,9216u,
                           4608u,3456u,EP5_CACHE_LINE_DEFAULT))return 0;
-    for(unsigned i=0;i<EP5_STARTUP_LIMIT;++i)if(state.slots[i].live &&
-        ep5_buf_overlaps(&state.guard,(uintptr_t)state.slots[i].space.scratch,
-                         state.slots[i].space.scratch_bytes)) {
-        (void)ep5_buf_dma_done(&state.guard);
-        (void)ep5_buf_cpu_done(&state.guard,0);
-        return 0;
-    }
     if(!ep5_buf_dma_done(&state.guard)||!ep5_buf_cpu_begin(&state.guard))return 0;
     image->data=(uint8_t *)state.frame;image->width=4608;image->height=3456;image->stride=9216;
     image->capacity=(size_t)4608*3456*2;*encoding=EP5_BT601_FULL_YUYV;
@@ -421,12 +545,16 @@ const struct ep5_native_ops *ep5_core_start(const struct ep5_boot_api *api)
         (ep5_ui_entry_fn)(uintptr_t)EP5_UI_BASE))return 0;
     const struct ep5_startup_platform p={0,file_open,file_read,file_close,reserve,release,bind,
                                         api->exec_sync,publish,quiescent};
-    if(ep5_startup_init(&state.startup,&p,state.scratch,sizeof state.scratch))return 0;
+    void *scratch=0;
+    if(api->allocate(EP5_CORE_STARTUP_SCRATCH,&scratch)||!scratch)return 0;
+    if(ep5_startup_init(&state.startup,&p,scratch,EP5_CORE_STARTUP_SCRATCH)) {
+        api->release(scratch);return 0;
+    }
     ep5_startup_policy(&state.startup,&state.policy);
     /* The core-level instance enforces the load/health/streak rules and the
      * one-shot test payload; Stage1 already enforced the update-entry and
      * watchdog holds before it loaded this core. */
-    if(!ep5_boot_policy_open(&state.policy,1,0))return 0;
+    if(!ep5_boot_policy_open(&state.policy,1,0)){api->release(scratch);return 0;}
     ep5_startup_media(&state.startup,1);
     return &ops;
 }

@@ -15,14 +15,14 @@
 #ifdef EP5_UI_HOST_TEST
 /* Host fixture (tests/fixtures/ui_static_host.c): same span, provided by the
  * fixture because the linker-script symbols only exist on the target. */
-#define EP5_UI_HOST_BSS_BYTES 4080u
+#define EP5_UI_HOST_BSS_BYTES 4284u
 extern uint8_t ep5_ui_host_bss[EP5_UI_HOST_BSS_BYTES];
 #endif
 
 /* 0 in the delivered image; EP5_UI_CLEARED_GUARD after the one BSS clear. */
 extern volatile uint32_t ep5_ui_boot_guard;
 
-/* BSS span of the static module, 4,080 B on the target build. */
+/* BSS span of the static module, 4,284 B on the target build. */
 uint32_t ep5_ui_static_bss_bytes(void);
 /* Zero the module BSS once per boot; a second call in one boot is a no-op. */
 void ep5_ui_static_clear(void);

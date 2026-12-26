@@ -5,7 +5,10 @@
 #include "object_bytes.h"
 
 /* W18: the ART-row bridge owns the stock slot-58 page and the RAM bank entries,
- * both of which are camera globals, so exactly one instance can exist. */
+ * both of which are camera globals, so exactly one instance can exist. W20 sync:
+ * compiled only when EP5_CAMERA_UI_ART_ENABLE is 1 (default 0), so the default
+ * image carries neither the bridge state nor its slot-58/bank writes. */
+#if EP5_CAMERA_UI_ART_ENABLE
 static struct ep5_art_bridge art_bridge;
 
 static void art_sync(struct ep5_camera_ui *ui)
@@ -20,6 +23,7 @@ static void art_off(void)
 {
     ep5_art_bridge_hide(&art_bridge);
 }
+#endif
 
 static void put16(uint8_t *p, uint16_t v) { p[0]=(uint8_t)v; p[1]=(uint8_t)(v>>8); }
 static void put32(uint8_t *p, uint32_t v)
@@ -150,6 +154,8 @@ static void queue_save(struct ep5_camera_ui *ui)
     uint8_t record[EP5_UI_CONFIG_BYTES];
     if (!ep5_ui_config_encode(&snapshot, record))
         return;
+    /* Later Off/mask saves may happen after leaving the LUT browser. */
+    ui->cfg=snapshot;
     if (ui->cfg_inflight && ui->cfg_dispatched) {
         ui->dirty=1; /* already handed to a worker: re-queue after it finishes */
         return;
@@ -250,6 +256,9 @@ int ep5_camera_ui_init(struct ep5_camera_ui *ui, const struct ep5_look_io *io,
     ep5_zero_bytes(&ui->cfg_job, sizeof ui->cfg_job);
     default_cfg(&ui->cfg);
     ep5_zero_bytes(&ui->restored, sizeof ui->restored);
+    ep5_zero_bytes(&ui->cache,sizeof ui->cache);
+    ep5_lut_job_init(&ui->preload);
+    ui->preload_bank=0;
     ui->mount=mount;
     ui->foreground=0;
     ui->cfg_seq=0;
@@ -287,8 +296,10 @@ int ep5_camera_ui_open(struct ep5_camera_ui *ui, uint32_t mount)
     ++ui->foreground;
     if (!ui->foreground)
         ++ui->foreground;
-    start_load(ui);
+    if (!ui->cfg_inflight) start_load(ui);
+#if EP5_CAMERA_UI_ART_ENABLE
     art_sync(ui);
+#endif
     return ui->page;
 }
 
@@ -299,7 +310,9 @@ void ep5_camera_ui_close(struct ep5_camera_ui *ui, uint32_t mount)
     ep5_camera_menu_release(&ui->lut, mount, ui->lut.foreground, EP5_CAMERA_FOCUS_LOST);
     ui->open=0;
     ui->page=EP5_UI_CLOSED;
+#if EP5_CAMERA_UI_ART_ENABLE
     art_off();
+#endif
 }
 
 uint32_t ep5_camera_ui_foreground(const struct ep5_camera_ui *ui, uint32_t mount)
@@ -381,7 +394,11 @@ static int enter_lut(struct ep5_camera_ui *ui)
     return EP5_CAMERA_SHOW_GROUPS;
 }
 
+#if EP5_CAMERA_UI_ART_ENABLE
 static int key_apply(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foreground, uint16_t key)
+#else
+int ep5_camera_ui_key(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foreground, uint16_t key)
+#endif
 {
     if (!ui || !ui->open || !mount || mount!=ui->mount || foreground!=ui->foreground)
         return 0;
@@ -450,6 +467,7 @@ static int key_apply(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foregrou
     return 0;
 }
 
+#if EP5_CAMERA_UI_ART_ENABLE
 int ep5_camera_ui_key(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foreground, uint16_t key)
 {
     int result = key_apply(ui, mount, foreground, key);
@@ -459,6 +477,7 @@ int ep5_camera_ui_key(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foregro
         art_sync(ui);
     return result;
 }
+#endif
 
 int ep5_camera_ui_dial(struct ep5_camera_ui *ui, uint32_t mount, uint32_t foreground,
                        enum ep5_camera_dial dial, int16_t detents)
@@ -499,7 +518,9 @@ void ep5_camera_ui_release(struct ep5_camera_ui *ui, uint32_t mount, uint32_t fo
     ep5_camera_menu_release(&ui->lut, mount, ui->lut.foreground, reason);
     ui->open=0;
     ui->page=EP5_UI_CLOSED;
+#if EP5_CAMERA_UI_ART_ENABLE
     art_off();
+#endif
     if (ui->dirty)
         queue_save(ui); /* completes on the file owner's step, never here */
 }
@@ -551,6 +572,7 @@ static void ascii(uint16_t *dst, const char *src)
 }
 static unsigned pct(uint16_t q8) { return ((uint32_t)q8*100u+128u)/256u; }
 
+#if EP5_CAMERA_UI_ART_ENABLE
 /* W19: the page model is built for any (page, cursor) pair so the service can
  * offer its ROOT page before the menu is opened. */
 static int build_page(const struct ep5_camera_ui *ui, unsigned vpage, unsigned vcur,
@@ -642,6 +664,76 @@ int ep5_camera_ui_boot(struct ep5_camera_ui *ui)
         return 0;
     return ep5_art_bridge_show(&art_bridge, &page);
 }
+#else
+int ep5_camera_ui_page(const struct ep5_camera_ui *ui, uint32_t mount, struct ep5_camera_ui_page *out)
+{
+    if (!ui || !out || !mount || mount!=ui->mount || !ui->open)
+        return 0;
+    ep5_zero_bytes(out, sizeof *out);
+    out->page=ui->page;
+    out->cursor=ui->cursor;
+    out->cfg_state=ui->cfg_state;
+    out->master_off=ui->cfg.master_off;
+    out->film_on=ui->cfg.film_on;
+    out->plugin_mask=ui->cfg.plugin_mask;
+    out->plugin_count=ui->plugin_count;
+    out->film_amount_q8=ui->cfg.film_amount_q8;
+    if (ui->page==EP5_UI_ROOT) {
+        static const uint16_t labels[EP5_UI_ROOT_ROWS][8]={
+            {'L','U','T',0x98ce,0x683c,0}, {'F','i','l','m',0x80f6,0x7247,0},
+            {0x63d2,0x4ef6,0}, {'O','f','f',0}, {0x72b6,0x6001,0}};
+        out->count=EP5_UI_ROOT_ROWS;
+        for (unsigned i=0;i<EP5_UI_ROOT_ROWS;++i) {
+            struct ep5_ui_row *r=&out->rows[i];
+            set_label(r->label, labels[i]);
+            r->focused=ui->cursor==i;
+            r->kind=EP5_UI_ROW_NAV;
+            if (i==EP5_UI_ROW_OFF) { r->kind=EP5_UI_ROW_TOGGLE; r->confirmed=ui->cfg.master_off; }
+            if (i==EP5_UI_ROW_FILM) { r->confirmed=ui->cfg.film_on; r->percent=(uint8_t)pct(ui->cfg.film_amount_q8); }
+        }
+    } else if (ui->page==EP5_UI_FILM) {
+        out->count=2;
+        ascii(out->rows[0].label, "Film");
+        out->rows[0].label[4]=0x5f00; out->rows[0].label[5]=0x5173; out->rows[0].label[6]=0;
+        out->rows[0].kind=EP5_UI_ROW_TOGGLE; out->rows[0].confirmed=ui->cfg.film_on; out->rows[0].focused=1;
+        out->rows[1].label[0]=0x5f3a; out->rows[1].label[1]=0x5ea6; out->rows[1].label[2]=0;
+        out->rows[1].kind=EP5_UI_ROW_VALUE; out->rows[1].percent=(uint8_t)pct(ui->cfg.film_amount_q8);
+    } else if (ui->page==EP5_UI_PLUGINS) {
+        out->count=ui->plugin_count;
+        for (unsigned i=0;i<ui->plugin_count && i<EP5_UI_PAGE_ROWS;++i) {
+            struct ep5_ui_row *r=&out->rows[i];
+            r->label[0]='P'; r->label[1]=(uint16_t)('1'+i); r->label[2]=0;
+            r->kind=EP5_UI_ROW_TOGGLE;
+            r->confirmed=(ui->cfg.plugin_mask>>i)&1u;
+            r->focused=ui->cursor==i;
+        }
+    } else if (ui->page==EP5_UI_STATUS) {
+        out->count=5;
+        ascii(out->rows[0].label, "ART I: OK");
+        ascii(out->rows[1].label, "JPEG: W8");
+        ascii(out->rows[2].label, ui->cfg.film_on?"Film: ON":"Film: OFF");
+        out->rows[3].label[0]='P'; out->rows[3].label[1]='L'; out->rows[3].label[2]=':';
+        out->rows[3].label[3]=(uint16_t)('0'+ui->plugin_count); out->rows[3].label[4]=0;
+        ascii(out->rows[4].label, ui->cfg_state==EP5_UI_CFG_SAVED?"CFG: saved":
+              ui->cfg_state==EP5_UI_CFG_FAILED?"CFG: fail":"CFG: ...");
+        for (unsigned i=0;i<out->count;++i) out->rows[i].kind=EP5_UI_ROW_INFO;
+    } else if (ui->page==EP5_UI_LUT) {
+        struct ep5_look_page page;
+        ep5_lut_menu_page(&ui->lut.looks, &page);
+        out->count=page.count;
+        out->cursor=ui->lut.looks.cursor;
+        for (unsigned i=0;i<page.count && i<EP5_UI_PAGE_ROWS;++i) {
+            struct ep5_ui_row *r=&out->rows[i];
+            for (unsigned k=0;k<EP5_UI_LABEL_UNITS;++k) r->label[k]=page.rows[i].name[k];
+            r->focused=page.rows[i].focused;
+            r->confirmed=page.rows[i].confirmed;
+            r->percent=page.rows[i].percent;
+            r->kind=EP5_UI_ROW_NAV;
+        }
+    }
+    return 1;
+}
+#endif
 
 /* ---- rendering ---- */
 static void draw_label(const struct ep5_wheel_surface *s, unsigned x, unsigned y,
@@ -715,7 +807,36 @@ static uint32_t op_foreground(void *ctx, uint32_t mount) { return ep5_camera_ui_
 static int op_key(void *ctx, uint32_t mount, uint32_t fg, uint16_t key) { return ep5_camera_ui_key(ctx, mount, fg, key); }
 static int op_dial(void *ctx, uint32_t mount, uint32_t fg, enum ep5_camera_dial d, int16_t n) { return ep5_camera_ui_dial(ctx, mount, fg, d, n); }
 static void op_release(void *ctx, uint32_t mount, uint32_t fg, enum ep5_camera_release r) { ep5_camera_ui_release(ctx, mount, fg, r); }
-static int op_step(void *ctx, uint32_t mount) { return ep5_camera_ui_step(ctx, mount); }
+/* FILEFGND only. The generation is local to this one serialized job. Drain
+ * cancellation (including close) before allowing reuse of its staging area. */
+static int op_step(void *ctx, uint32_t mount)
+{
+    struct ep5_camera_ui *ui=ctx;
+    if (!ui || !mount || mount!=ui->mount) return EP5_LUT_JOB_CANCELLED;
+    if (!ui->cfg_seq && store_ready(ui)) start_load(ui);
+    int status=ep5_camera_ui_step(ui,mount);
+    if (!ui->cache.active) return status;
+    struct ep5_lut_job *j=&ui->preload;
+    struct ep5_camera_choice c;
+    int want=!ui->cfg.master_off && ui->cfg_state!=EP5_UI_CFG_FAILED &&
+        ep5_camera_ui_capture(ui,mount,&c) && c.bank && c.bank<=EP5_LUT_BANK_COUNT &&
+        c.look.amount_q8 && c.look.number && c.look.number<=16;
+    int same=want && ui->preload_bank==c.bank && j->picture_mode==c.look.picture_mode &&
+        j->variant==c.look.variant && j->bound_number==c.look.number &&
+        j->bound_crc==c.look.look_crc;
+    if (j->file || j->status==EP5_LUT_JOB_BUSY)
+        return ep5_lut_job_step(j,same?1:0);
+    if (!want) { ui->preload_bank=0; return status; }
+    if (same && j->status!=EP5_LUT_JOB_CANCELLED) return j->status;
+    ui->preload_bank=c.bank;
+    if (!ep5_lut_job_request(j,&ui->lut.browser.views[c.bank-1],&ui->cache,
+                             c.look.picture_mode,c.look.variant,1) ||
+        !ep5_lut_job_bind(j,c.look.number,c.look.look_crc,c.look.amount_q8)) {
+        ep5_lut_job_init(j);
+        return EP5_LUT_JOB_ERROR;
+    }
+    return EP5_LUT_JOB_BUSY;
+}
 static int op_page(void *ctx, uint32_t mount, struct ep5_camera_ui_page *out) { return ep5_camera_ui_page(ctx, mount, out); }
 static int op_draw(void *ctx, uint32_t mount, const struct ep5_wheel_surface *s, const struct ep5_camera_look_status *st) { return ep5_camera_ui_draw(ctx, mount, s, st); }
 static int op_capture(void *ctx, uint32_t mount, struct ep5_camera_choice *out) { return ep5_camera_ui_capture(ctx, mount, out); }

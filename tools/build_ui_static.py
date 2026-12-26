@@ -1,23 +1,14 @@
 """Link the W9 camera-UI closure at the W10 safe region as a static image.
 
-This is placement, not a new module: exactly the objects that make `UI.ep5p`
-(plugins/ui/plugin.c plus the W7 service closure) plus the W11 static entry
-stub are linked once more with an absolute base (`EP5_UI_BASE`) and
-materialised as the initialized bytes that the delivered MAIN overlay carries at
-`0x7e120080`. Nothing is streamed from the card: the 26,584 B package is not
-loaded next to a 30,044 B destination (that would need 56,628 B, more than the
-32,640 B region).
-
-The image stops at the end of `.data`; the trailing `.bss` (4,080 B) stays
-erased in the image, because that is what the stock boot copy writes into the
-window, and `ep5_ui_static_clear()` clears it once per boot.
+Link the current UI plugin and the static entry stub at EP5_UI_BASE.
+The linker supplies the exact initialized span and the trailing BSS is
+cleared by ep5_ui_static_clear() before the plugin is started.
 
 Build assertions (fail closed, all raise):
   * entry trampoline sits exactly at EP5_UI_BASE;
-  * the whole memory footprint fits EP5_UI_LIMIT, and the audited module need
-    (25,964 + 4,080 = 30,044 B) does too;
+  * the whole memory footprint fits EP5_UI_LIMIT, and the module alone also fits;
   * `.rodata`/`.data`/`.bss` are the audited module sizes (only the 4 B guard and
-    the entry stub may be new), so this is the same module the W9 smokes proved;
+    the entry stub may be new);
   * no relocation is left unresolved (`--no-relax`, fully static link);
   * the disassembly is plain MN103 (`-m mn10300` == `-m am33-2`);
   * no absolute operand names the Stage1 window, the region above it or the
@@ -29,6 +20,7 @@ Evidence level: model-verified. `installable`, `camera_ready` and
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -38,15 +30,26 @@ sys.path.insert(0, str(ROOT))
 from tools.build_plugin import tool  # noqa: E402
 
 # Same closure as tools/build_camera_ui.py (the W7 host vertical slice).
-MODULES = ("camera_ui", "camera_ui_gui", "camera_ui_art", "ui_page", "lut_camera_menu",
-           "lut_bank", "lut_job", "lut_menu", "lut_menu_index", "look_store",
-           "lut_menu_adapter", "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
+# W20 sync: the local W18/W19 ART closure (camera_ui_art slot-58 bridge plus the
+# ui_page adapter it uses) is opt-in. The default build is the 12-27 main path
+# with EP5_CAMERA_UI_ART_ENABLE=0: no slot-58 publish, no bank rewrite.
+ART_ENABLED = os.environ.get("EP5_CAMERA_UI_ART_ENABLE", "0") == "1"
+MODULES = ("camera_ui", "camera_ui_gui", "lut_camera_menu", "lut_bank", "lut_job",
+           "lut_menu", "lut_menu_index", "look_store", "lut_menu_adapter",
+           "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
+if ART_ENABLED:
+    MODULES = ("camera_ui", "camera_ui_gui", "camera_ui_art", "ui_page", *MODULES[2:])
 UI_BASE = 0x7E120080
 UI_LIMIT = 0x7E128000
-# Audited W18 module (build_camera_ui.py manifest): initialized 27,144 B
-# (text 24,268 + rodata 2,872 + data 4) and BSS 4,896 B (the ART bridge state).
-MODULE_INITIALIZED = 27428
-MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 24552, 2872, 4, 4896
+if ART_ENABLED:
+    # Audited W18/W19 ART closure (opt-in): initialized 27,144 B
+    # (text 24,268 + rodata 2,872 + data 4) and BSS 4,896 B (the ART bridge state).
+    MODULE_INITIALIZED = 27428
+    MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 24552, 2872, 4, 4896
+else:
+    # Dynamic preload UI module, GCC 14.3.0 MN103 link (without static entry).
+    MODULE_INITIALIZED = 26524
+    MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 23648, 2872, 4, 4284
 MODULE_MEMORY = MODULE_INITIALIZED + MODULE_BSS
 # The static build adds the entry stub and its 4-byte `.data` guard word.
 STUB_ALLOWANCE = 256
@@ -114,6 +117,7 @@ def build_ui_static(out_dir):
          "-fno-pic", "-fno-common", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
          "-fno-tree-loop-distribute-patterns", "-Wall", "-Wextra", "-Werror", "-nostdlib",
          "-fno-jump-tables", "-Wl,--strip-debug",
+         "-DEP5_CAMERA_UI_ART_ENABLE=%d" % (1 if ART_ENABLED else 0),
          "-I", ROOT / "firmware", "-I", ROOT / "firmware/core", *sources, "-T", script,
          "-Wl,--no-relax,--no-undefined", "-lgcc", "-o", elf)
     plain = tool("objdump", "-d", "-m", "mn10300", elf).splitlines()[3:]
@@ -143,7 +147,7 @@ def build_ui_static(out_dir):
     raw = flat.read_bytes()
     if len(raw) != initialized:
         raise ValueError("objcopy span %d != linked initialized span %d" % (len(raw), initialized))
-    # Shape assertions: this must be the audited W9 module plus a tiny stub.
+    # Shape assertions: this must be the dynamic UI module plus a tiny stub.
     if rodata != MODULE_RODATA or bss != MODULE_BSS:
         raise ValueError("UI static layout is not the audited module: rodata %d/%d, bss %d/%d"
                          % (rodata, MODULE_RODATA, bss, MODULE_BSS))

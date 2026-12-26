@@ -123,19 +123,73 @@ const struct ep5_boot_api ep5_boot_platform = {
     host_receive, host_yield, host_finish
 };
 
-/* ---- render surface: records what the module drew ---- */
-static unsigned fills, texts;
+/* Host cells are 10x24 pixels. Keep a padded RGB plane plus a text layer
+ * for the host font renderer. No assumptions about the camera framebuffer. */
+enum { COLS = 40, ROWS = 12, CW = 10, CH = 24, WIDTH = COLS*CW, HEIGHT = ROWS*CH,
+       PITCH = WIDTH*3 + 17, GUARD = 31 };
+static unsigned fills, texts, invalid;
+static unsigned char pixels[GUARD + HEIGHT*PITCH + GUARD];
+static FILE *trace;
 static void surface_fill(void *ctx, unsigned x, unsigned y, unsigned w, unsigned h, uint32_t rgb)
 {
-    (void)ctx; (void)x; (void)y; (void)w; (void)h; (void)rgb;
+    (void)ctx;
     ++fills;
+    if (x > COLS || y > ROWS || w > COLS-x || h > ROWS-y) { ++invalid; return; }
+    for (unsigned row = y*CH; row < (y+h)*CH; ++row) {
+        unsigned char *dst = pixels + GUARD + row*PITCH + x*CW*3;
+        for (unsigned col = 0; col < w*CW; ++col) {
+            *dst++ = (unsigned char)(rgb >> 16);
+            *dst++ = (unsigned char)(rgb >> 8);
+            *dst++ = (unsigned char)rgb;
+        }
+    }
 }
 static void surface_text(void *ctx, unsigned x, unsigned y, const uint16_t *text, uint32_t rgb)
 {
-    (void)ctx; (void)x; (void)y; (void)text; (void)rgb;
+    (void)ctx;
     ++texts;
+    if (trace) fprintf(trace, "%u %u %06x", x, y, (unsigned)rgb);
+    for (; *text; ++text) {
+        unsigned width = *text < 128 ? 1 : 2;
+        if (y >= ROWS || x > COLS-width) { ++invalid; return; }
+        if (trace) fprintf(trace, " %04x", (unsigned)*text);
+        x += width;
+    }
+    if (trace) fputc('\n', trace);
 }
-static const struct ep5_wheel_surface surface = {0, 40, 12, surface_fill, surface_text};
+static const struct ep5_wheel_surface surface = {0, COLS, ROWS, surface_fill, surface_text};
+
+/* A counted surface with its own bounds, used where the 40x12 RGB plane above
+ * does not apply. It records the extents the module asked for and nothing else. */
+static unsigned counted_fills, counted_texts, counted_invalid, counted_cols, counted_rows;
+static void counted_fill(void *ctx, unsigned x, unsigned y, unsigned w, unsigned h, uint32_t rgb)
+{
+    (void)ctx; (void)rgb;
+    ++counted_fills;
+    if (x > counted_cols || y > counted_rows || w > counted_cols-x || h > counted_rows-y)
+        ++counted_invalid;
+}
+static void counted_text(void *ctx, unsigned x, unsigned y, const uint16_t *text, uint32_t rgb)
+{
+    (void)ctx; (void)rgb;
+    ++counted_texts;
+    for (; *text; ++text) {
+        unsigned width = *text < 128 ? 1 : 2;
+        if (y >= counted_rows || x > counted_cols-width) { ++counted_invalid; return; }
+        x += width;
+    }
+}
+
+/* A new stock frame is supplied by the host before each display call.
+ * A closed UI must not erase the previous frame itself. */
+static int snapshot(FILE *frames, int visible)
+{
+    unsigned f = fills, t = texts;
+    memset(pixels, 0x27, sizeof pixels);
+    int drawn = ep5_ui_owner_render();
+    if (invalid || drawn != visible || (!visible && (fills != f || texts != t))) return 0;
+    return fwrite(pixels, 1, sizeof pixels, frames) == sizeof pixels;
+}
 
 /* ---- fixture state ---- */
 #define MOUNT 7u
@@ -208,7 +262,7 @@ static int page_snapshot(struct ep5_camera_ui_page *page)
 
 int main(int argc, char **argv)
 {
-    if (argc != 3) {
+    if (argc != 3 && !(argc == 5 && !strcmp(argv[1], "root_pixels"))) {
         fprintf(stderr, "usage: %s <case> <card-dir>\n", argv[0]);
         return 2;
     }
@@ -429,12 +483,14 @@ int main(int argc, char **argv)
     } else if (!strcmp(test, "key_binding_requires_a_surface")) {
         tick();
         struct ep5_camera_ui_page page;
+        unsigned f = fills, t = texts, w = writes;
         ep5_ui_owner_surface(0);
         failures += check(ep5_ui_owner_key(0x900c, 0) == 0,
                           "a page that cannot be drawn keeps OK stock");
         failures += check(ep5_ui_owner_render() == 0, "no surface: nothing draws");
         tick();
         failures += check(!page_snapshot(&page), "no invisible menu was opened");
+        failures += check(fills == f && texts == t && writes == w, "no surface or card writes");
         ep5_ui_owner_surface(&surface);
         failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "with a surface OK is the UI's");
     } else if (!strcmp(test, "key_binding_rejects_during_capture")) {
@@ -443,6 +499,7 @@ int main(int argc, char **argv)
         failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK opens");
         tick();
         failures += check(page_snapshot(&page), "the menu is open");
+        unsigned f = fills, t = texts, w = writes;
         core.phase = EP5_PHOTO_WAITING;
         tick();
         failures += check(ep5_ui_owner_armed() == 0, "a capture disarms both hooks");
@@ -452,10 +509,188 @@ int main(int argc, char **argv)
         tick();
         failures += check(page_snapshot(&page) && page.page == EP5_UI_ROOT && page.cursor == 0,
                           "the rejected keys never reached the page");
+        failures += check(fills == f && texts == t && writes == w, "no surface or card writes");
         core.phase = EP5_PHOTO_IDLE;
         tick();
         failures += check(ep5_ui_owner_armed() == 1, "an idle tick re-arms the hooks");
         failures += check(ep5_ui_owner_key(0x9006, 0) == 1, "keys are the UI's again");
+    } else if (!strcmp(test, "priority_between_ticks")) {
+        struct ep5_camera_ui_page page;
+        tick();
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "queue opening OK");
+        tick();
+        failures += check(page_snapshot(&page), "menu visible");
+        unsigned f = fills, t = texts, w = writes, n = ep5_ui_owner_events();
+        /* This is a notification, not a key code. The caller still forwards it. */
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "queue an OK before half press");
+        ep5_ui_owner_release(EP5_CAMERA_HALF_SHUTTER);
+        ep5_ui_owner_event(0x900c, 0); /* even the diagnostic input cannot queue a stale OK */
+        failures += check(!ep5_ui_owner_armed() && !ep5_ui_owner_queued(), "half press cancels queued OK");
+        failures += check(!ep5_ui_owner_key(0x900c, 0), "OK stays stock before next tick");
+        failures += check(!ep5_ui_owner_render() && !page_snapshot(&page), "half press closes now");
+        tick();
+        failures += check(!page_snapshot(&page) && ep5_ui_owner_events() == n, "no stale reopen after idle");
+        failures += check(fills == f && texts == t && writes == w, "no stale drawing or card writes");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "fresh OK after idle");
+        tick();
+        failures += check(page_snapshot(&page) && ep5_ui_owner_render(), "interaction resumes");
+        ep5_ui_owner_release(EP5_CAMERA_HALF_SHUTTER);
+        core.phase = EP5_PHOTO_WAITING;
+        f = fills; t = texts;
+        failures += check(!ep5_ui_owner_key(0x900c, 0) && !ep5_ui_owner_render(), "notified before capture");
+        tick();
+        core.phase = EP5_PHOTO_DRAINING;
+        tick();
+        failures += check(!ep5_ui_owner_key(0x900c, 0) && !ep5_ui_owner_render(), "still draining");
+        core.phase = EP5_PHOTO_IDLE;
+        failures += check(!ep5_ui_owner_key(0x900c, 0), "idle not observed yet");
+        tick();
+        failures += check(fills == f && texts == t && writes == w, "quiet through drain");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "idle observed again");
+    } else if (!strcmp(test, "surface_between_ticks")) {
+        struct ep5_camera_ui_page page;
+        tick();
+        ep5_ui_owner_key(0x900c, 0);
+        tick();
+        failures += check(page_snapshot(&page) && page.cursor == 0, "root");
+        ep5_ui_owner_key(0x9006, 0);
+        unsigned f = fills, t = texts, w = writes;
+        ep5_ui_owner_surface(NULL);
+        ep5_ui_owner_event(0x9006, 0);
+        failures += check(!ep5_ui_owner_queued(), "surface loss discards pending navigation");
+        failures += check(!ep5_ui_owner_key(0x900c, 0) && !ep5_ui_owner_render(), "missing surface");
+        tick();
+        failures += check(page_snapshot(&page) && page.cursor == 0, "no invisible navigation");
+        failures += check(fills == f && texts == t && writes == w, "no writes after invalidation");
+        ep5_ui_owner_surface(&surface);
+        failures += check(ep5_ui_owner_render() && ep5_ui_owner_key(0x9006, 0), "surface restored");
+        tick();
+        failures += check(page_snapshot(&page) && page.cursor == 1, "fresh navigation works");
+    } else if (!strcmp(test, "phase_visibility_boundary")) {
+        tick();
+        ep5_ui_owner_key(0x900c, 0);
+        tick();
+        /* The service exposes phase only through tick. No invented shutter codes. */
+        core.phase = EP5_PHOTO_WAITING;
+        unsigned n = ep5_ui_owner_events();
+        failures += check(ep5_ui_owner_key(0x9006, 0) && ep5_ui_owner_render(),
+                          "without notification the old idle snapshot is still visible");
+        unsigned f = fills, t = texts, w = writes;
+        tick();
+        failures += check(!ep5_ui_owner_queued() && !ep5_ui_owner_armed(), "busy tick cancels");
+        failures += check(!ep5_ui_owner_key(0x900c, 0) && !ep5_ui_owner_render(), "busy passthrough");
+        tick();
+        failures += check(fills == f && texts == t && writes == w, "no further writes");
+        core.phase = EP5_PHOTO_IDLE;
+        tick();
+        failures += check(ep5_ui_owner_events() == n && ep5_ui_owner_render(), "resumed without stale input");
+    } else if (!strcmp(test, "surface_page_requirements")) {
+        struct ep5_camera_ui_page page;
+        /* ROOT needs 24x9, the LUT page needs 42x13. Both edges are exercised. */
+        static const struct ep5_wheel_surface small = {0, 24, 9, counted_fill, counted_text};
+        static const struct ep5_wheel_surface middle = {0, 41, 12, counted_fill, counted_text};
+        static const struct ep5_wheel_surface large = {0, 42, 13, counted_fill, counted_text};
+        tick();
+        counted_cols = 24; counted_rows = 9;
+        ep5_ui_owner_surface(&small);
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK opens on a 24x9 surface");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_ROOT, "ROOT on 24x9");
+        failures += check(counted_fills > 0 && counted_texts > 0 && !counted_invalid,
+                          "ROOT draws inside 24x9");
+        unsigned f = counted_fills, t = counted_texts;
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "the LUT row accepts OK");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_LUT, "the LUT page owns input");
+        failures += check(ep5_ui_owner_render() == 0, "the LUT page refuses a 24x9 surface");
+        failures += check(counted_fills == f && counted_texts == t && !counted_invalid,
+                          "no LUT pixels on 24x9");
+        counted_cols = 41; counted_rows = 12;
+        ep5_ui_owner_surface(&middle);
+        failures += check(ep5_ui_owner_render() == 0, "the LUT page refuses a 41x12 surface");
+        failures += check(counted_fills == f && counted_texts == t && !counted_invalid,
+                          "no LUT pixels on 41x12");
+        counted_cols = 42; counted_rows = 13;
+        ep5_ui_owner_surface(&large);
+        failures += check(ep5_ui_owner_render() == 1 && counted_fills > f && !counted_invalid,
+                          "the LUT page draws on 42x13");
+        failures += check(ep5_ui_owner_key(0x9014, 0) == 1, "BACK leaves the LUT page");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_ROOT, "back on ROOT");
+        counted_cols = 41; counted_rows = 12;
+        ep5_ui_owner_surface(&middle);
+        f = counted_fills; t = counted_texts;
+        failures += check(ep5_ui_owner_render() == 1 && counted_fills > f && counted_texts > t &&
+                          !counted_invalid, "ROOT draws inside 41x12");
+    } else if (!strcmp(test, "key_aliases_and_dials")) {
+        struct ep5_camera_ui_page page;
+        tick();
+        /* Closed: RIGHT, the OK/BACK aliases and both dials stay stock. */
+        failures += check(ep5_ui_owner_key(0x900a, 0) == 0 && !ep5_ui_owner_queued(),
+                          "closed RIGHT stays stock");
+        failures += check(ep5_ui_owner_key(0x900e, 0) == 0, "closed 0x900e stays stock");
+        failures += check(ep5_ui_owner_key(0x9012, 0) == 0, "closed 0x9012 stays stock");
+        failures += check(ep5_ui_owner_key(0x9016, 0) == 0, "closed 0x9016 stays stock");
+        failures += check(ep5_ui_owner_key(0x9031, 1) == 0, "closed JOG passes through");
+        failures += check(ep5_ui_owner_key(0x9032, -1) == 0, "closed RING passes through");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK opens");
+        tick();
+        failures += check(page_snapshot(&page) && page.cursor == 0, "ROOT cursor on the LUT row");
+        unsigned n = ep5_ui_owner_events();
+        failures += check(ep5_ui_owner_key(0x9031, 1) == 1 && ep5_ui_owner_queued() == 1,
+                          "open JOG is the UI's");
+        tick();
+        failures += check(page_snapshot(&page) && page.cursor == EP5_UI_ROW_FILM &&
+                          ep5_ui_owner_events() == n+1, "JOG moves the ROOT cursor");
+        failures += check(ep5_ui_owner_key(0x900e, 0) == 1, "0x900e is the UI's OK");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_FILM, "0x900e enters FILM");
+        failures += check(ep5_ui_owner_key(0x9032, -1) == 1, "open RING is the UI's");
+        tick();
+        failures += check(page_snapshot(&page) && page.rows[1].percent == 94,
+                          "RING lowers the strength to 94%");
+        failures += check(ep5_ui_owner_key(0x900a, 0) == 1, "0x900a is the UI's RIGHT");
+        tick();
+        failures += check(page_snapshot(&page) && page.rows[1].percent == 100,
+                          "RIGHT raises the strength to 100%");
+        failures += check(ep5_ui_owner_key(0x9012, 0) == 1, "0x9012 is the UI's OK");
+        tick();
+        failures += check(page_snapshot(&page) && page.film_on, "0x9012 toggles film");
+        failures += check(ep5_ui_owner_key(0x9016, 0) == 1, "0x9016 is the UI's BACK");
+        tick();
+        failures += check(page_snapshot(&page) && page.page == EP5_UI_ROOT, "0x9016 returns to ROOT");
+        failures += check(ep5_ui_owner_key(0x9016, 0) == 1, "0x9016 leaves ROOT");
+        tick();
+        failures += check(!page_snapshot(&page), "menu closed");
+        failures += check(ep5_ui_owner_key(0x9031, 1) == 0 && ep5_ui_owner_key(0x9032, -1) == 0 &&
+                          ep5_ui_owner_key(0x900a, 0) == 0,
+                          "closed: dials and RIGHT pass through again");
+    } else if (!strcmp(test, "root_pixels") && argc == 5) {
+        FILE *frames = fopen(argv[3], "wb");
+        FILE *labels = fopen(argv[4], "wb");
+        if (!frames || !labels) {
+            if (frames) fclose(frames);
+            if (labels) fclose(labels);
+            return 2;
+        }
+        tick();
+        failures += check(snapshot(frames, 0), "closed frame");
+        failures += check(ep5_ui_owner_key(0x900c, 0) == 1, "OK opens ROOT");
+        tick();
+        trace = labels;
+        failures += check(snapshot(frames, 1), "ROOT frame");
+        trace = NULL;
+        failures += check(ep5_ui_owner_key(0x9006, 0) == 1, "DOWN moves the highlight");
+        tick();
+        trace = labels;
+        failures += check(snapshot(frames, 1), "ROOT frame after DOWN");
+        trace = NULL;
+        failures += check(ep5_ui_owner_key(0x9014, 0) == 1, "BACK exits ROOT");
+        tick();
+        failures += check(snapshot(frames, 0), "returned to stock");
+        failures += check(ep5_ui_owner_key(0x9014, 0) == 0, "BACK now passes through");
+        failures += check(!fclose(labels), "close text trace");
+        failures += check(!fclose(frames), "close RGB frames");
     } else if (!strcmp(test, "render_binding_draws_the_page")) {
         tick();
         unsigned f = fills, t = texts;
@@ -479,6 +714,7 @@ int main(int argc, char **argv)
         static const struct ep5_wheel_surface narrow = {0, 8, 3, surface_fill, surface_text};
         unsigned f = fills, t = texts;
         ep5_ui_owner_surface(&narrow);
+        failures += check(!ep5_ui_owner_key(0x9006, 0), "unusable surface passes navigation");
         failures += check(ep5_ui_owner_render() == 0, "a refused draw reports stock");
         failures += check(fills == f && texts == t, "a refused draw writes nothing");
         ep5_ui_owner_surface(&surface);
@@ -511,7 +747,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "unknown case %s\n", test);
         return 2;
     }
-    if (failures) return 1;
+    if (failures || invalid) return 1;
     printf("%s\n", test);
     return 0;
 }

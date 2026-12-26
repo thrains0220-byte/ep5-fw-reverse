@@ -22,6 +22,7 @@ Evidence level: model-verified. `installable`, `camera_ready` and
 import argparse
 import json
 from pathlib import Path
+import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,7 @@ ISLAND = (0x7E128000, 0x7E128010)
 CORE_SLOT_BYTES = CORE_SLOT[1] - CORE_SLOT[0]
 ARENA_BYTES = ARENA[1] - ARENA[0]
 UI_BYTES = UI_LIMIT - UI_BASE
-MODULE_MEMORY = 32324
+MODULE_MEMORY = 30808
 
 
 def constant(header, name):
@@ -109,9 +110,9 @@ def main():
           (ui["memory_bytes"], ui["initialized_bytes"], ui["bss_bytes"], UI_BYTES))
     check("ui_entry_at_base", ui["symbols"]["entry"] == UI_BASE,
           "entry %#x == EP5_UI_BASE, no relocation" % ui["symbols"]["entry"])
-    check("ui_bss_cleared", ui["bss_bytes"] == 4896 and
-          ui["symbols"]["memory_end"] - ui["symbols"]["bss_start"] == 4896,
-          "BSS 4,896 B (W18 ART bridge state included) cleared by ep5_ui_static_clear()")
+    check("ui_bss_cleared", ui["bss_bytes"] == 4284 and
+          ui["symbols"]["memory_end"] - ui["symbols"]["bss_start"] == 4284,
+          "BSS 4,284 B cleared by ep5_ui_static_clear()")
 
     # CORE.BIN slot and arena.
     core_bin = (build / "core/CORE.BIN").read_bytes()
@@ -139,8 +140,8 @@ def main():
           and (service["v1_capabilities"] & 0x1f) == 0x1f,
           "struct ep5_core_api keeps 24 B, ABI 1 and the five v1 capability bits")
     check("startup_scratch_is_the_split",
-          core["startup_scratch_bytes"] == 3200,
-          "state.scratch %d B (W10 split: 4,096 -> 3,200 frees 896 B)"
+          core["startup_scratch_bytes"] == 4096,
+          "boot allocation %d B for module staging"
           % core["startup_scratch_bytes"])
     glue = stage1["camera_ui_glue"]
     check("stage1_call_point_before_file_work",
@@ -178,10 +179,17 @@ def main():
                  "stock_records": 0x7EDF7908}
     missing = [name for name, value in constants.items()
                if _struct.pack("<I", value) not in ui_bin]
-    check("ui_art_bridge_constants_in_image", not missing,
-          "the delivered static UI image carries %s as 32-bit constants"
-          % ", ".join("%s=%#x" % (name, value) for name, value in constants.items()
-                      if name not in missing))
+    bridge_default = re.search(r"#define\s+EP5_CAMERA_UI_ART_ENABLE\s+(\d+)",
+                               (ROOT / "firmware/camera_ui_art.h").read_text(encoding="utf-8")).group(1)
+    if bridge_default == "1":
+        check("ui_art_bridge_constants_in_image", not missing,
+              "the delivered static UI image carries %s as 32-bit constants"
+              % ", ".join("%s=%#x" % (name, value) for name, value in constants.items()
+                          if name not in missing))
+    else:
+        check("ui_art_bridge_off_in_default_image", len(missing) == len(constants),
+              "default build (EP5_CAMERA_UI_ART_ENABLE 0) carries none of the bridge constants: "
+              "no slot-58 publish, no bank patch")
     check("ui_hook_sites_patched",
           {"_ep5_key_entry", "_ep5_render_entry"} <= labels,
           "both W13 sites are declared stock edits (labels: %s)" % ", ".join(sorted(labels)))
@@ -278,12 +286,12 @@ def main():
     check("ui_art_bridge_no_io_or_delay", not bridge_forbidden,
           "the bridge never opens a file or delays; it only calls the proven slot services")
     check("ui_art_bridge_fail_closed",
-          "EP5_CAMERA_UI_ART_ENABLE 1" in bridge_header
+          "EP5_CAMERA_UI_ART_ENABLE 0" in bridge_header
           and "#ifndef EP5_CAMERA_UI_ART_ENABLE" in bridge_header
           and "if (!stock_read(previous))\n        return 0;" in bridge_source
           and "restore(bridge);" in bridge_source
           and "EP5_ART_BRIDGE_ID_LIMIT" in bridge_source,
-          "wired on by default, buildable off; snapshots the stock payload before "
+          "off by default, buildable on; snapshots the stock payload before "
           "publishing, restores banks and payload on any failed step")
 
     # W16 route B: the op-35 flag that the default display handler sets has no
@@ -342,14 +350,23 @@ def main():
     bank_missing = [name for name, value in bank_constants.items()
                     if struct.pack("<I", value) not in stage1_raw]
     glue_symbols = stage1["symbols"]
-    check("ui_art_bank_in_image",
-          not bank_missing
-          and "_ep5_art_bank_apply" in glue_symbols
-          and "_ep5_art_bank_restore" in glue_symbols
-          and glue["file_tick_calls"][:1] == ["_ep5_art_bank_apply"]
-          and stage1["ui_hook_binding"].get("no_file_io_on_hook_path") is True,
-          "Stage1 carries 0x7edf790e (records+6)/0x602b7730/0x602be06c, applies the repoint as the "
-          "first call of the FILEFGND tick and restores from the release hook")
+    bank_default = re.search(r"#define\s+EP5_UI_ART_BANK_ENABLE\s+(\d+)", bank_header).group(1)
+    if bank_default == "1":
+        check("ui_art_bank_in_image",
+              not bank_missing
+              and "_ep5_art_bank_apply" in glue_symbols
+              and "_ep5_art_bank_restore" in glue_symbols
+              and glue["file_tick_calls"][:1] == ["_ep5_art_bank_apply"]
+              and stage1["ui_hook_binding"].get("no_file_io_on_hook_path") is True,
+              "Stage1 carries 0x7edf790e (records+6)/0x602b7730/0x602be06c, applies the repoint as the "
+              "first call of the FILEFGND tick and restores from the release hook")
+    else:
+        check("ui_art_bank_off_in_default_image",
+              "EP5_UI_ART_BANK_ENABLE 0" in bank_header
+              and "_ep5_art_bank_apply" not in glue_symbols
+              and "_ep5_core_art_bank_restore" not in glue_symbols
+              and stage1["ui_hook_binding"].get("no_file_io_on_hook_path") is True,
+              "default build (EP5_UI_ART_BANK_ENABLE 0) leaves the stock language bank untouched")
     check("ui_art_bank_fail_closed",
           "EP5_ART_BANK_ROWS 5u" in bank_header
           and "bank_byte <= 7u" in bank_source

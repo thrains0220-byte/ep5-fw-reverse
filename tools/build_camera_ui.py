@@ -9,14 +9,21 @@ Runs on Linux/WSL with the pinned MN103 toolchain under toolchains/mn103/bin.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 
 from tools.build_plugin import ROOT, build_plugin
 
 # Same dependency closure as the W7 host vertical slice (tests/test_camera_ui.py).
-MODULES = ("camera_ui", "camera_ui_gui", "camera_ui_art", "ui_page", "lut_camera_menu",
-           "lut_bank", "lut_job", "lut_menu", "lut_menu_index", "look_store",
-           "lut_menu_adapter", "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
+# W20 sync: the local W18/W19 ART closure (camera_ui_art slot-58 bridge and the
+# ui_page adapter) is opt-in through EP5_CAMERA_UI_ART_ENABLE=1; the default
+# build is the 12-27 main path with the bridge compiled out.
+ART_ENABLED = os.environ.get("EP5_CAMERA_UI_ART_ENABLE", "0") == "1"
+MODULES = ("camera_ui", "camera_ui_gui", "lut_camera_menu", "lut_bank", "lut_job",
+           "lut_menu", "lut_menu_index", "look_store", "lut_menu_adapter",
+           "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
+if ART_ENABLED:
+    MODULES = ("camera_ui", "camera_ui_gui", "camera_ui_art", "ui_page", *MODULES[2:])
 
 
 def build_camera_ui(out_dir):
@@ -29,7 +36,8 @@ def build_camera_ui(out_dir):
     # libgcc members (clz) arrive with debug sections; strip them at link so
     # the packaged ELF carries only allocated sections and their relocations.
     report = build_plugin(entry, out / "UI.ep5p", extra,
-                          ("-fno-jump-tables", "-Wl,--strip-debug"))
+                          ("-fno-jump-tables", "-Wl,--strip-debug",
+                           "-DEP5_CAMERA_UI_ART_ENABLE=%d" % (1 if ART_ENABLED else 0)))
     report.update(
         module="camera_ui",
         entry="plugins/ui/plugin.c",

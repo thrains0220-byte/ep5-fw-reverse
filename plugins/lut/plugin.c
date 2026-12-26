@@ -19,9 +19,18 @@ static int begin(void *context,uint32_t token)
 static int process(void *context,const struct ep5_photo_pass *pass)
 {
     (void)context;
-    if(!pass||pass->bytes!=sizeof *pass||!state.token||pass->token!=state.token) return EP5_CORE_INVALID;
-    int result=ep5_film_apply(&pass->image,state.config.table,state.config.values,
-                             pass->encoding,state.config.amount,0,0);
+    if(!pass||!state.token||pass->token!=state.token) return EP5_CORE_INVALID;
+    unsigned amount=state.config.amount, values=state.config.values;
+    const uint16_t *table=state.config.table;
+    if(pass->bytes==sizeof(struct ep5_lut_pass) &&
+       (state.env.api->capabilities&EP5_CAP_LUT_AMOUNT)) {
+        const struct ep5_lut_pass *lut=(const struct ep5_lut_pass *)pass;
+        amount=lut->amount_q8;
+        if(lut->table17) { table=lut->table17; values=EP5_LUT_VALUES; }
+        if(!amount||amount>256) return EP5_CORE_INVALID;
+    } else if(pass->bytes!=sizeof *pass) return EP5_CORE_INVALID;
+    int result=ep5_film_apply(&pass->image,table,values,
+                             pass->encoding,amount,0,0);
     if(result==EP5_FILM_CANCELLED) return EP5_CORE_CANCELLED;
     if(result==EP5_FILM_DISCARD) return EP5_CORE_DISCARDED;
     return result==0 ? EP5_CORE_STYLED : EP5_CORE_INVALID;
@@ -47,7 +56,8 @@ int ep5_plugin_start(const struct ep5_plugin_env *env,const void *configuration)
        (config->values!=EP5_LUT_VALUES&&config->values!=EP5_LUT33_VALUES))
         return EP5_CORE_INVALID;
     state.config=*config; state.env=*env;
-    const struct ep5_photo_effect effect={sizeof effect,EP5_PHOTO_PACKED422,0,0,begin,process,end};
+    const struct ep5_photo_effect effect={sizeof effect,EP5_PHOTO_PACKED422,
+        (env->api->capabilities&EP5_CAP_LUT_AMOUNT)?EP5_EFFECT_LUT_AMOUNT:0,0,begin,process,end};
     int result=env->api->photo_register(env,&effect);
     if(result==EP5_CORE_OK) state.registered=1;
     return result;

@@ -77,6 +77,9 @@ struct ep5_camera_ui {
     struct ep5_ui_config cfg;
     struct ep5_camera_choice restored; /* authoritative selection from the card */
     struct ep5_camera_ui_job cfg_job;
+    struct ep5_look_cache cache;
+    struct ep5_lut_job preload;
+    uint8_t preload_bank;
     uint32_t mount, foreground, cfg_seq;
     uint8_t open, page, cursor, plugin_count;
     uint8_t cfg_state, cfg_inflight, cfg_dispatched, dirty, restore_pending, restored_valid;

@@ -154,6 +154,75 @@ class CameraUiTest(unittest.TestCase):
         self.assertIn("K worker", self.persist(card, "worker"))
         self.assertIn("film=1", self.persist(card, "read"))
 
+    def test_replay_uses_the_reloaded_table_and_strength(self):
+        import numpy as np
+        from PIL import Image
+        from tools.replay_menu import make_card, render, run_menu, sample_cubes, save_copy
+
+        pixels = np.arange(48*60*3, dtype=np.uint8).reshape(48, 60, 3)
+        original = pixels.copy()
+        for reverse, steps in ((False, 3), (True, 11)):
+            with self.subTest(reverse=reverse), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / "original.jpg"
+                save_copy(source, original)
+                before = source.read_bytes()
+                cubes = sample_cubes(root)
+                make_card(root, cubes[::-1] if reverse else cubes)
+                # Same physical row produces a different transform after swapping the card.
+                saved, _ = run_menu(self.binary, root, "pick", "D")
+                full, log, _ = render(self.binary, root, original)
+                self.assertEqual(log["choice"], saved)
+                expected = pixels if reverse else pixels[:, :, [2, 0, 1]]
+                np.testing.assert_array_equal(full, expected)
+                saved, _ = run_menu(self.binary, root, "pick", "L"*steps)
+                adjusted, info, _ = render(self.binary, root, original)
+                self.assertEqual(info["choice"], saved)
+                self.assertEqual(info["table_sha256"], log["table_sha256"])
+                self.assertEqual(info["effective_q8"], 256 - steps*16)
+                target = pixels + (expected.astype(float)-pixels)*(1-steps/16)
+                self.assertLessEqual(np.max(np.abs(adjusted-target)), 1)
+                run_menu(self.binary, root, "off")
+                off, info, _ = render(self.binary, root, original)
+                self.assertEqual(info["effective_q8"], 0)
+                np.testing.assert_array_equal(off, pixels)
+                np.testing.assert_array_equal(original, pixels)
+                with self.assertRaises(FileExistsError):
+                    save_copy(source, adjusted)
+                self.assertEqual(source.read_bytes(), before)
+                copy = root / "edited.jpg"
+                save_copy(copy, adjusted)
+                with Image.open(copy) as im:
+                    self.assertEqual(im.size, (60, 48))
+                    self.assertLess(np.abs(np.asarray(im).astype(int)-adjusted).mean(), 4)
+
+    def test_replay_bad_card_returns_original_without_writing(self):
+        import numpy as np
+        from tools.replay_menu import make_card, render, run_menu, sample_cubes
+
+        pixels = np.array([[[11, 83, 219]]], dtype=np.uint8)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_card(root, sample_cubes(root))
+            run_menu(self.binary, root, "pick", "D")
+            folder = root / "EP5LUT"
+            cfg = (folder / "UI.EP5").read_bytes()
+            lut = folder / "L0000002.LUT"
+            good = lut.read_bytes()
+            for invalid in (good[:-1], good[:-1]+bytes([good[-1]^1]),
+                            (folder / "L0000001.LUT").read_bytes(), None):
+                if invalid is None:
+                    folder.rename(root / "ejected")
+                else:
+                    lut.write_bytes(invalid)
+                result, info, _ = render(self.binary, root, pixels)
+                self.assertIn("fallback", info)
+                np.testing.assert_array_equal(result, pixels)
+                if invalid is None:
+                    self.assertFalse(folder.exists())
+                    folder = root / "ejected"
+                self.assertEqual((folder / "UI.EP5").read_bytes(), cfg)
+
     def test_draw_captions_for_root_film_and_status(self):
         def captions(*args):
             return ["".join(chr(int(code, 16)) for code in op.split()[4:])

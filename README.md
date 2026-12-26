@@ -1,5 +1,7 @@
 # E-P5 机内胶片模拟
 
+> **2026-12-27 最新进度与开发接力**　见 [docs/EP5_CAMERA_DEVELOPMENT.zh-CN.md](docs/EP5_CAMERA_DEVELOPMENT.zh-CN.md)。当前离线开发，不可刷机。
+
 **2026-12-08 · 基座与插件主线。** 按 Luminol 的最小启动层、卡上核心与独立插件分层，已实现 Stage1、`CORE.BIN`、显式 `LIST.TXT` 和 LUT/去色插件，并将原厂 FILEFGND、REC、ART、JPEG 调用及释放接入生产代码。真实 MN103 指令集成验证已覆盖启动和错误路径；实际 ISP 像素、代码驻留、缓存与机身成片仍待验，尚未达到已验证可日用状态。[原生接入与重现](docs/NATIVE_CORE_INTEGRATION.md) · [插件架构](docs/CORE_PLUGIN_ARCHITECTURE.md)
 
 已增加含升级 BIN、卡上核心/插件和独立原厂恢复的**实验封装工具**，不再仅有 SDK。容器会重新解码核对测试 MAIN 和其它三块隔离；本版本仍未经过机身启动、成片和恢复验证，`camera_ready=false`。[实验包范围与使用条件](docs/NATIVE_CORE_TRIAL.txt)

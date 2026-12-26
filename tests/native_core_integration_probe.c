@@ -15,12 +15,18 @@
 #define FRAME 0x12000000u
 #define FRAME_BYTES (4608u*3456u*2u)
 #define ASSET 0x15000000u
+/* W20 sync: the 12-27 CORE asks the platform for its 4096 B boot staging
+ * buffer through the same allocator as the plugin asset. Model the two
+ * allocations in distinct, non-overlapping regions. */
+#define SCRATCH 0x15800000u
+#define SCRATCH_BYTES 4096u
 #define PACKET 0x605f4510u
 #define RECORD 0x605f57ecu
 #define STOP 0x6000fff0u
 #define NATIVE_SP (STACK+0xe000u)
 #define HANDLE 0x16000000u
 static uint8_t *image,*pixels,stack[65536],context[0x5000],native[0x3000],asset[220000];
+static uint8_t scratch_ram[SCRATCH_BYTES];
 static uint8_t mmio[0x1000],cache0[2048],cache1[2048];
 /* Stock power-on factor global (0x60523a04): the production boot probe reads it. */
 static uint8_t factor_word[8];
@@ -40,7 +46,7 @@ static uint8_t setupret[8]={0xdf,0xb0,16},codecret[8]={0xdf,0xf0,16},delayret[8]
 static uint8_t logret[8]={0xdf,0,0},ringret[8]={0xdf,0x80,4};
 static uint8_t rec_logret[8]={0xdf,0xa0,12};
 static unsigned core_n,lut_n,mono_n,asset_n,list_n,live,position;
-static unsigned opens,reads,closes,polls,syncs,dsyncs,allocs,sends,receives,codecs,frees,yields;
+static unsigned opens,reads,closes,polls,syncs,dsyncs,allocs,asset_allocated,sends,receives,codecs,frees,yields;
 static unsigned reached,pause_send,transport_error,malformed_reply,stale_reply;
 static uint32_t wire,first_wire,previous_wire,stop_address=STOP;
 static int scenario,debug_trace;
@@ -61,6 +67,7 @@ uint8_t *mem_host(uint32_t a,uint32_t n)
      * ROM boundary on every pixel load during a full native frame. */
     if(within(a,n,FRAME,FRAME_BYTES))return pixels+a-FRAME;
     if(within(a,n,ASSET,sizeof asset))return asset+a-ASSET;
+    if(within(a,n,SCRATCH,sizeof scratch_ram))return scratch_ram+a-SCRATCH;
     if(within(a,n,STACK,sizeof stack))return stack+a-STACK;
     if(within(a,n,0x7e128010,0x7ff0))return image+a-BASE;
     if(within(a,n,0xbe128010,0x7ff0))return image+a-BASE-0x40000000u;
@@ -128,6 +135,11 @@ int hle_check(cpu_t *cpu)
          * is up. This model card is read-only, so the open fails and the meter
          * takes its own fail-closed path (no write, nothing else changes). */
         if(equals(a,"C:\\EP5UI.STAT")){r[REG_A0]=0;return 0;}
+        /* W20 sync: the 12-27 core advances the UI owner's background config
+         * read on the file task at boot. This model card carries no UI.EP5, so
+         * the read returns missing and the module keeps its defaults; it is not
+         * a loader open and does not consume a file slot. */
+        if(equals(a,"C:\\EP5LUT\\UI.EP5")){r[REG_A0]=0;return 0;}
         REQUIRE(!live&&equals(b,"rb"));++opens;
         /* W12: the core publishes the v2 service when it is entered, and the
          * first card operation it performs is the second open of the boot (the
@@ -158,7 +170,17 @@ int hle_check(cpu_t *cpu)
         unsigned length;file_data(&length);REQUIRE(a==HANDLE&&live&&r[0]==0&&(r[1]==1||r[1]==2));
         position=r[1]==1?length:0;r[0]=0;return 0;
     }
-    if(pc==0x7e40a3fc){REQUIRE(!allocs&&r[0]<=sizeof asset&&r[1]==0);++allocs;mem_wr(a,ASSET,4);r[0]=0;return 0;}
+    if(pc==0x7e40a3fc){
+        /* r[0] is the requested byte count, r[1] must be 0, a points at the
+         * out pointer. The 4096 B boot staging allocation comes first and the
+         * plugin asset allocation second; both must fit their own region. */
+        REQUIRE(r[1]==0);
+        uint32_t region;
+        if(!allocs&&r[0]<=SCRATCH_BYTES)region=SCRATCH;
+        else if(!asset_allocated&&r[0]<=sizeof asset){region=ASSET;asset_allocated=1;}
+        else{REQUIRE(0);region=0;}
+        ++allocs;mem_wr(a,region,4);r[0]=0;return 0;
+    }
     if(pc==0x7e14b601){REQUIRE(r[0]==0);++syncs;return 0;}
     if(pc==0x7e14b661){++dsyncs;return 0;}
     if(pc==0x7e3fca97){
@@ -228,7 +250,8 @@ int main(int argc,char **argv)
         REQUIRE(!mem_rd(bootstrap+24,4)); /* 24-byte MN103 platform, then ops */
         printf("{\"scenario\":%d,\"bootstrap_rejected\":true,\"opens\":%u,\"closes\":%u}\n",scenario,opens,closes);return 0;
     }
-    REQUIRE(!live&&syncs==2+with_mono&&opens==4+with_mono&&closes==opens&&allocs==1);
+    /* W20 sync: one 4096 B boot staging allocation plus one plugin asset. */
+    REQUIRE(!live&&syncs==2+with_mono&&opens==4+with_mono&&closes==opens&&allocs==2);
     /* W12: the core published the additive camera-UI service, the static module
      * at EP5_UI_BASE accepted the v2 env and registered its ops, and the mount
      * lease is non-zero. A module that answered EP5_CORE_UNSUPPORTED would leave

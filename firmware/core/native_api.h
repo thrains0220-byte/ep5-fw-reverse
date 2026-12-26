@@ -25,17 +25,17 @@
  * which starts with `struct ep5_camera_ui`) is the first object of the static
  * image's .bss, so its address is EP5_UI_BASE + the initialized image span.
  * `tools/build_ui_static.py` asserts `_state == EP5_UI_BASE + initialized_bytes`
- * and that span is pinned at 26,080 B here; a UI image that moves fails the
+ * and that span is pinned at 26,640 B here; a UI image that moves fails the
  * build instead of handing the core a stale context.
  * `enum ep5_ui_service_phase` is never placed here: the core owns the state. */
-#define EP5_UI_CTX_OFFSET 27544u
+#define EP5_UI_CTX_OFFSET 26640u
 #define EP5_UI_CTX ((void *)(uintptr_t)(EP5_UI_BASE+EP5_UI_CTX_OFFSET))
 #define EP5_CORE_IMAGE_MAGIC 0x31433545u /* E5C1 */
 struct ep5_ui_activation;
 struct ep5_camera_ui_ops;
 typedef char ep5_ui_assert_region_bytes[(EP5_UI_BYTES==32640u)?1:-1];
 typedef char ep5_ui_assert_ctx_inside[(EP5_UI_CTX_OFFSET<EP5_UI_BYTES)?1:-1];
-typedef char ep5_ui_assert_ctx_image_span[(EP5_UI_CTX_OFFSET+4896u<=EP5_UI_BYTES)?1:-1];
+typedef char ep5_ui_assert_ctx_image_span[(EP5_UI_CTX_OFFSET+4284u<=EP5_UI_BYTES)?1:-1];
 typedef char ep5_ui_assert_region_alignment[((EP5_UI_BASE&31u)==0u)?1:-1];
 typedef char ep5_ui_assert_region_below_stage1[(EP5_UI_LIMIT<=EP5_STAGE1_BASE)?1:-1];
 typedef char ep5_ui_assert_region_inside_copy[(0x7e110000u<=EP5_UI_BASE)?1:-1];
