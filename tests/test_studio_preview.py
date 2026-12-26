@@ -1,9 +1,14 @@
 import hashlib
+import os
+from pathlib import Path
+import tempfile
 import unittest
 
 import numpy as np
 
 from ep5studio.cube import Cube, compile_rgb17
+from ep5studio.library import Library
+from ep5studio.project import Binding, Project, load_project, save_project
 from ep5studio.preview import preview_rgb8, resample_report, sample33_rgb16
 
 
@@ -90,3 +95,131 @@ class StudioPreviewTests(unittest.TestCase):
             preview_rgb8(pix,bytes(33**3*6-2))
         with self.assertRaises(ValueError):
             sample33_rgb16(bytes(6),np.zeros((1,3),np.int64))
+
+    def test_import_switch_restore_and_bypass(self):
+        # Red-fastest 2^3 nodes, compiled by the same library as Studio.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library = Library(root / "library")
+            project = root / "looks.json"
+            y, x = np.indices((128, 256))
+            source = np.stack((x, 2*y, x ^ y), axis=-1).astype(np.uint8)
+            output = os.getenv("EP5_LUT_REPORT")
+            if output:
+                from ep5studio.app import sample_image
+                from PIL import Image, ImageDraw, ImageFont
+                source = np.array(sample_image())
+            original = source.copy()
+            tables = {}
+            for label, order in (("RGB", (0, 1, 2)), ("BRG", (2, 0, 1))):
+                rows = ["LUT_3D_SIZE 2"]
+                for i in range(8):
+                    rows.append(" ".join(str((i >> bit) & 1) for bit in order))
+                path = root / (label + ".cube")
+                path.write_bytes(("\n".join(rows) + "\n").encode("ascii"))
+                look = library.import_file(path, input_encoding="srgb", output_encoding="srgb")
+                tables[label] = look.id
+                if output:
+                    (Path(output) / path.name).write_bytes(path.read_bytes())
+            with self.assertRaises(ValueError):
+                library.import_bytes(b"LUT_3D_SIZE 2\n0 0 0\n")
+            self.assertEqual(len(library.list_looks()), 2)
+
+            frames = []
+            for label, strength in (("RGB", 256), ("BRG", 128), ("BRG", 256), ("BRG", 0)):
+                binding = Binding("pop-art-i", tables[label], label, strength)
+                save_project(Project("Host", (binding,)), project)
+                restored, = load_project(project).bindings
+                self.assertEqual(restored, binding)
+                table = Library(root / "library").table(restored.look_id)
+                frame = preview_rgb8(source, table, restored.amount_q8)
+                full = original if label == "RGB" else original[:, :, [2, 0, 1]]
+                if strength == 128:
+                    err = 2*frame.astype(int) - original - full
+                    self.assertLessEqual(np.abs(err).max(), 2)
+                else:
+                    np.testing.assert_array_equal(frame, full if strength else original)
+                np.testing.assert_array_equal(source, original)
+                frames.append(frame)
+            with self.assertRaises(ValueError):
+                preview_rgb8(source, table, 257)
+            if output:
+                sheet = Image.new("RGB", (1328, 1008), "#101418")
+                font = ImageFont.truetype(os.getenv("EP5_UI_FONT", "msyh.ttc"), 19)
+                draw = ImageDraw.Draw(sheet)
+                for i, title in enumerate(("RGB   /   100%", "BRG   /   50%",
+                                           "BRG   /   100%", "Off   /   0%")):
+                    x, y = 16 + 656*(i % 2), 8 + 496*(i // 2)
+                    draw.text((x, y), title, fill="#d8dee6", font=font)
+                    sheet.paste(Image.fromarray(frames[i]), (x, y+40))
+                sheet.save(Path(output) / "lut-switch.png")
+                jpeg = Path(output) / "brg-copy.jpg"
+                Image.fromarray(frames[2]).save(jpeg, quality=95, subsampling=0)
+                with Image.open(jpeg) as decoded:
+                    pixels = np.array(decoded.convert("RGB"))
+                    self.assertEqual(pixels.shape, original.shape)
+                    self.assertLess(np.abs(pixels.astype(int) - frames[2]).mean(), 3)
+
+    def test_plugin_on_studio_inputs(self):
+        import json
+        import shutil
+        from tools.plugin_preview import plugin_frame
+        from tools.replay_menu import build, sample_cubes
+
+        if not os.getenv("EP5_HOST_ZIG") and not shutil.which("cc"):
+            self.skipTest("needs cc or EP5_HOST_ZIG")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            exe = root / ("lut.exe" if os.name == "nt" else "lut")
+            build(exe, plugin=True)
+            cubes = sample_cubes(root)
+            nonlinear = root / "curve.cube"
+            nodes = ["LUT_3D_SIZE 5"]
+            for b, g, r in np.ndindex(5, 5, 5):
+                nodes.append(f"{r*r/16} {g/4} {b*(4-r)/16}")
+            nonlinear.write_text("\n".join(nodes)+"\n", encoding="ascii")
+            cubes.append(nonlinear)
+            # 12^3 tones, duplicated neighbours to isolate conversion, then
+            # complementary neighbours to expose the 4:2:2 sharing loss.
+            v = np.array([0, 1, 15, 16, 17, 63, 127, 128, 239, 240, 254, 255], dtype=np.uint8)
+            grid = np.stack(np.meshgrid(v, v, v, indexing="ij"), -1).reshape(36, 48, 3)
+            pairs = np.repeat(grid, 2, axis=1)
+            edges = pairs.copy()
+            edges[:, 1::2] = 255-grid
+            cases = {"paired": pairs, "opposites": edges, "odd": edges[:, :-1]}
+            log = {}
+            library = Library(root/"library")
+            for path in cubes:
+                look = library.import_file(path, input_encoding="srgb", output_encoding="srgb")
+                table = library.table(look.id)
+                results = {}
+                log[path.stem] = {"table_sha256": hashlib.sha256(table).hexdigest(),
+                                  "cases": results}
+                for name, pixels in cases.items():
+                    original = pixels.copy()
+                    for q in (0, 16, 128, 176, 256):
+                        with self.subTest(table=path.stem, image=name, q8=q):
+                            studio = preview_rgb8(pixels, table, q)
+                            output, stats = plugin_frame(exe, pixels, table, q, studio)
+                            results[f"{name}-{q}"] = stats
+                            np.testing.assert_array_equal(pixels, original)
+                            self.assertEqual(stats["rgb_sampler_vs_studio"]["max"], 0)
+                            self.assertEqual(stats["width_pad"], pixels.shape[1] % 2)
+                            self.assertEqual(output.shape, pixels.shape)
+                            if not q or path.stem == "RGB":
+                                self.assertTrue(stats["packed_unchanged"])
+                                np.testing.assert_array_equal(output, pixels)
+                            elif name == "opposites" and path.stem == "BRG":
+                                # Every pair is neutral after shared chroma. A permutation
+                                # cannot recover the lost hues, even at full strength.
+                                self.assertTrue(stats["packed_unchanged"])
+                                self.assertFalse(stats["rgb_bypass"])
+                                self.assertGreater(stats["output_vs_studio"]["max"], 100)
+                            else:
+                                self.assertFalse(stats["packed_unchanged"])
+                            if name == "paired":
+                                self.assertLessEqual(stats["output_vs_studio"]["max"], 8)
+            if os.getenv("EP5_BRIDGE_DIR"):
+                folder = Path(os.environ["EP5_BRIDGE_DIR"])
+                (folder/"matrix.json").write_text(json.dumps(log, indent=2), encoding="utf8")
+                shutil.copyfile(nonlinear, folder/"curve.cube")

@@ -173,7 +173,8 @@ static int ui_draw_page(void)
     struct ep5_camera_look_status status;
     if (!owner.ops || !owner.surface || !owner.ops->draw || owner.drawing) return 0;
     status.choice = 0;
-    status.preload = EP5_LUT_JOB_IDLE;
+    const struct ep5_camera_ui *ui = owner.ctx;
+    status.preload = ui && ui->cache.active ? ui->preload.status : EP5_LUT_JOB_IDLE;
     if (owner.ops->capture && owner.ops->capture(owner.ctx, owner.mount, &choice))
         status.choice = &choice;
     owner.drawing = 1;
@@ -233,6 +234,7 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
     activation.flags = 0;
     if (!ops || !ops->ui_tick || !ops->ui_tick(&activation)) {
         owner.armed = 0;
+        owner.queued = 0;
         return;
     }
     if (!(activation.flags & EP5_UI_STATUS_RUNNING) || !activation.ops || !activation.ctx) {
@@ -249,7 +251,12 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
     owner.ctx = activation.ctx;
     owner.mount = activation.mount;
     ui_apply();
-    if (ui_foreground() && owner.ops->step) (void)owner.ops->step(owner.ctx, owner.mount);
+    if (owner.ops->step) {
+        struct ep5_camera_ui *ui = owner.ctx;
+        unsigned before = ui->preload.status;
+        (void)owner.ops->step(owner.ctx, owner.mount);
+        if (before != ui->preload.status) owner.dirty = 1;
+    }
 }
 
 /* W13: the two production hook sites now call these entries from the cave
@@ -270,7 +277,7 @@ static int ui_enqueue(uint32_t event, uint32_t param)
  * file I/O; the file task applies the queue. */
 UI_HOOK void ep5_ui_owner_event(uint32_t event, uint32_t param)
 {
-    if (!owner.ops || owner.queued >= UI_QUEUE) return;
+    if (!owner.armed || !owner.surface || !owner.ops || owner.queued >= UI_QUEUE) return;
     if (!ui_key_event(event) && event != UI_EVENT_JOG && event != UI_EVENT_RING) return;
     (void)ui_enqueue(event, param);
 }
@@ -321,6 +328,10 @@ UI_HOOK void ep5_ui_owner_release(uint32_t reason)
 {
     if (!owner.ops || !owner.ops->release) return;
     if (reason < (uint32_t)EP5_CAMERA_FOCUS_LOST || reason > (uint32_t)EP5_CAMERA_POWER_OFF) return;
+    /* An OK from the old foreground must not reopen the menu. Only the
+     * next confirmed idle tick may transfer input ownership back. */
+    owner.armed = 0;
+    owner.queued = 0;
     owner.ops->release(owner.ctx, owner.mount, ui_foreground(), (enum ep5_camera_release)reason);
     owner.dirty = 1;
 }
@@ -328,6 +339,12 @@ UI_HOOK void ep5_ui_owner_release(uint32_t reason)
 /* W8 hook2: borrow the stock layer surface; drawing happens on the file task. */
 UI_HOOK void ep5_ui_owner_surface(const struct ep5_wheel_surface *surface)
 {
+    /* Discard pending input when even the root page cannot be drawn. */
+    if (!surface || !surface->fill || !surface->text ||
+        surface->columns < 24 || surface->rows < 9) {
+        owner.queued = 0;
+        surface = 0;
+    }
     owner.surface = surface;
     owner.dirty = 1;
 }

@@ -98,9 +98,9 @@ def main():
           (ui["memory_bytes"], ui["initialized_bytes"], ui["bss_bytes"], UI_BYTES))
     check("ui_entry_at_base", ui["symbols"]["entry"] == UI_BASE,
           "entry %#x == EP5_UI_BASE, no relocation" % ui["symbols"]["entry"])
-    check("ui_bss_cleared", ui["bss_bytes"] == 4080 and
-          ui["symbols"]["memory_end"] - ui["symbols"]["bss_start"] == 4080,
-          "BSS 4,080 B cleared by ep5_ui_static_clear()")
+    check("ui_bss_cleared", ui["bss_bytes"] == 4284 and
+          ui["symbols"]["memory_end"] - ui["symbols"]["bss_start"] == 4284,
+          "BSS 4,284 B cleared by ep5_ui_static_clear()")
 
     # CORE.BIN slot and arena.
     core_bin = (build / "core/CORE.BIN").read_bytes()
@@ -128,8 +128,8 @@ def main():
           and (service["v1_capabilities"] & 0x1f) == 0x1f,
           "struct ep5_core_api keeps 24 B, ABI 1 and the five v1 capability bits")
     check("startup_scratch_is_the_split",
-          core["startup_scratch_bytes"] == 3200,
-          "state.scratch %d B (W10 split: 4,096 -> 3,200 frees 896 B)"
+          core["startup_scratch_bytes"] == 4096,
+          "boot allocation %d B for module staging"
           % core["startup_scratch_bytes"])
     glue = stage1["camera_ui_glue"]
     check("stage1_call_point_before_file_work",

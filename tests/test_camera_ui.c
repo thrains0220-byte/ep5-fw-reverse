@@ -1,5 +1,9 @@
 /* Host vertical-slice driver for the Luminol-style camera UI service.
  * Every --persist invocation is a fresh process: only card bytes survive. */
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 #include <assert.h>
 #include <errno.h>
 #include <stdio.h>
@@ -30,6 +34,16 @@ static int load_cfg(void *ctx, uint32_t mount, const char *path, uint8_t rec[EP5
     int valid=fread(rec,1,EP5_UI_CONFIG_BYTES,fp)==EP5_UI_CONFIG_BYTES && fgetc(fp)==EOF && !ferror(fp);
     return fclose(fp)==0 && valid ? 1 : -1;
 }
+/* Windows CRT rename cannot replace a committed fixture file. Keep the
+ * old file in place until a single same-directory replacement succeeds. */
+static int commit_cfg(const char *staged, const char *path)
+{
+#ifdef _WIN32
+    return MoveFileExA(staged, path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    return rename(staged, path) == 0;
+#endif
+}
 static int replace_cfg(void *ctx, uint32_t mount, const char *path, const uint8_t rec[EP5_UI_CONFIG_BYTES])
 {
     (void)ctx; ++replace_calls;
@@ -41,7 +55,7 @@ static int replace_cfg(void *ctx, uint32_t mount, const char *path, const uint8_
     if (!fp) return 0;
     int written=fwrite(rec,1,EP5_UI_CONFIG_BYTES,fp)==EP5_UI_CONFIG_BYTES;
     if (revoke_at_commit) ++fixture_mount;
-    if (fclose(fp)==0 && written && !fail_commit && mount==fixture_mount && rename(staged,path)==0)
+    if (fclose(fp)==0 && written && !fail_commit && mount==fixture_mount && commit_cfg(staged,path))
         return 1;
     assert(remove(staged)==0);
     return 0;
@@ -336,6 +350,44 @@ static void trace(const char *page)
     assert(ep5_camera_ui_draw(&ui,MOUNT,&surface,NULL));
 }
 
+/* Host-only replay. Each invocation gets a new UI and only shares the card. */
+static int replay(const char *action, const char *keys)
+{
+    struct ep5_camera_ui_store store={NULL,load_cfg,replace_cfg};
+    struct ep5_wheel_surface surface={NULL,42,13,trace_fill,trace_text};
+    struct ep5_camera_choice choice;
+    assert(ep5_camera_ui_attach_store(&ui,&store));
+    open_root();
+    if (!strcmp(action,"off")) {
+        goto_row(EP5_UI_ROW_OFF);
+        if (!ui.cfg.master_off) assert(press(0x900c)==EP5_CAMERA_KEY_CONSUMED);
+        finish(MOUNT);
+        assert(ui.cfg.master_off && ui.cfg_state==EP5_UI_CFG_SAVED);
+    } else {
+        goto_row(EP5_UI_ROW_LUT);
+        assert(press(0x900c)==EP5_CAMERA_SHOW_GROUPS);
+        assert(press(0x900c)==EP5_CAMERA_LOAD_GROUP);
+        if (finish(MOUNT)!=EP5_LUT_JOB_INDEX_READY) return 3;
+        if (!strcmp(action,"pick")) {
+            for (;*keys;++keys) {
+                if (*keys!='D' && *keys!='L') return 2;
+                if (press(*keys=='D'?0x9006:0x9008)!=1) return 3;
+            }
+            if (press(0x900c)!=2) return 3;
+            finish(MOUNT);
+            if (ui.cfg_state!=EP5_UI_CFG_SAVED) return 3;
+        } else if (strcmp(action,"reload")) return 2;
+        if (!ui.lut.looks.applied) return 3;
+        if (!strcmp(action,"reload") && ui.lut.looks.applied!=ui.cfg.lut_slot) return 3;
+    }
+    if (!ep5_camera_ui_capture(&ui,MOUNT,&choice)) return 3;
+    assert(ep5_camera_ui_draw(&ui,MOUNT,&surface,NULL));
+    printf("CHOICE %u %u %u %u %u %u %u %u\n",choice.bank,ui.page==EP5_UI_LUT ? ui.lut.looks.applied : ui.cfg.lut_slot,
+           choice.look.number,(unsigned)choice.look.look_crc,choice.look.amount_q8,
+           choice.look.picture_mode,choice.look.variant,ui.cfg.master_off);
+    return 0;
+}
+
 static void gui_slice(void)
 {
     struct ep5_camera_ui_ops const *ops=ep5_camera_ui_ops();
@@ -439,6 +491,11 @@ int main(int argc, char **argv)
 {
     struct ep5_look_io card={NULL,open_file,read_file,close_file};
     assert(ep5_camera_ui_init(&ui,&card,MOUNT,3));
+    if (argc==4 && !strcmp(argv[1],"--replay")) {
+        int rc=replay(argv[2],argv[3]);
+        assert(opened==closed);
+        return rc;
+    }
     if (argc==2 && !strcmp(argv[1],"--browse")) browse();
     else if (argc==2 && !strcmp(argv[1],"--photo")) photo_matrix();
     else if (argc==2 && !strcmp(argv[1],"--abi")) abi();

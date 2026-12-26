@@ -1,23 +1,14 @@
 """Link the W9 camera-UI closure at the W10 safe region as a static image.
 
-This is placement, not a new module: exactly the objects that make `UI.ep5p`
-(plugins/ui/plugin.c plus the W7 service closure) plus the W11 static entry
-stub are linked once more with an absolute base (`EP5_UI_BASE`) and
-materialised as the initialized bytes that the delivered MAIN overlay carries at
-`0x7e120080`. Nothing is streamed from the card: the 26,584 B package is not
-loaded next to a 30,044 B destination (that would need 56,628 B, more than the
-32,640 B region).
-
-The image stops at the end of `.data`; the trailing `.bss` (4,080 B) stays
-erased in the image, because that is what the stock boot copy writes into the
-window, and `ep5_ui_static_clear()` clears it once per boot.
+Link the current UI plugin and the static entry stub at EP5_UI_BASE.
+The linker supplies the exact initialized span and the trailing BSS is
+cleared by ep5_ui_static_clear() before the plugin is started.
 
 Build assertions (fail closed, all raise):
   * entry trampoline sits exactly at EP5_UI_BASE;
-  * the whole memory footprint fits EP5_UI_LIMIT, and the audited module need
-    (25,964 + 4,080 = 30,044 B) does too;
+  * the whole memory footprint fits EP5_UI_LIMIT, and the module alone also fits;
   * `.rodata`/`.data`/`.bss` are the audited module sizes (only the 4 B guard and
-    the entry stub may be new), so this is the same module the W9 smokes proved;
+    the entry stub may be new);
   * no relocation is left unresolved (`--no-relax`, fully static link);
   * the disassembly is plain MN103 (`-m mn10300` == `-m am33-2`);
   * no absolute operand names the Stage1 window, the region above it or the
@@ -43,10 +34,9 @@ MODULES = ("camera_ui", "camera_ui_gui", "lut_camera_menu", "lut_bank", "lut_job
            "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
 UI_BASE = 0x7E120080
 UI_LIMIT = 0x7E128000
-# Audited W9 module (tests/fixtures/ui_memory_manifest.json): initialized 25,964 B
-# (text 23,088 + rodata 2,872 + data 4) and BSS 4,080 B.
-MODULE_INITIALIZED = 25964
-MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 23088, 2872, 4, 4080
+# Dynamic preload UI module, GCC 14.3.0 MN103 link (without static entry).
+MODULE_INITIALIZED = 26524
+MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 23648, 2872, 4, 4284
 MODULE_MEMORY = MODULE_INITIALIZED + MODULE_BSS
 # The static build adds the entry stub and its 4-byte `.data` guard word.
 STUB_ALLOWANCE = 256
@@ -143,7 +133,7 @@ def build_ui_static(out_dir):
     raw = flat.read_bytes()
     if len(raw) != initialized:
         raise ValueError("objcopy span %d != linked initialized span %d" % (len(raw), initialized))
-    # Shape assertions: this must be the audited W9 module plus a tiny stub.
+    # Shape assertions: this must be the dynamic UI module plus a tiny stub.
     if rodata != MODULE_RODATA or bss != MODULE_BSS:
         raise ValueError("UI static layout is not the audited module: rodata %d/%d, bss %d/%d"
                          % (rodata, MODULE_RODATA, bss, MODULE_BSS))

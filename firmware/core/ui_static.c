@@ -28,7 +28,7 @@
 
 #ifdef EP5_UI_HOST_TEST
 /* Host fixture: the linker-script symbols below only exist on the target, so
- * the fixture owns an equivalent 4,080-byte BSS span with the same semantics. */
+ * the fixture owns an equivalent 4,284-byte BSS span with the same semantics. */
 #define __ep5_ui_bss_start ep5_ui_host_bss
 #define __ep5_ui_memory_end (ep5_ui_host_bss+EP5_UI_HOST_BSS_BYTES)
 #else

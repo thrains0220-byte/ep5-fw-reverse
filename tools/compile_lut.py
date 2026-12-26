@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import shlex
 import struct
+import zlib
 
 SIDE = 17
 VALUES = SIDE ** 3 * 3
@@ -67,11 +68,57 @@ def warm_negative():
     return struct.pack(f"<{VALUES}H", *values)
 
 
+def silver_print():
+    # Orange-filter luminance and a steep S-curve with a soft paper shoulder.
+    values = []
+    for b in range(SIDE):
+        for g in range(SIDE):
+            for r in range(SIDE):
+                y = (0.38 * r + 0.55 * g + 0.07 * b) / 16
+                density = y * y * (3 - 2 * y)
+                values.extend([round((0.008 + 0.977 * density) * 65535)] * 3)
+    return struct.pack(f"<{VALUES}H", *values)
+
+
+def camera_pair(root):
+    # Data only. The module manifest still uses an immutable 17-grid seed.
+    folder = root / "EP5LUT"
+    modules = root / "EP5MODS"
+    if modules.exists():
+        raise FileExistsError(modules)
+    folder.mkdir(parents=True, exist_ok=False)
+    rows = bytearray()
+    for n, (label, payload) in enumerate((("Warm", warm_negative()),
+                                           ("Silver", silver_print())), 1):
+        crc = zlib.crc32(payload)
+        header = struct.pack("<8sHHIII", b"EP5LUT01", SIDE, 1, n, len(payload), crc)
+        (folder / f"L{n:07}.LUT").write_bytes(header + payload)
+        rows.extend(struct.pack("<HBBHHI16s", 99 + n, 1, 1, 256, n, crc,
+                                label.encode("utf-16le")))
+    index = struct.pack("<8sHHII", b"EP5IDX02", 2, 2, len(rows), zlib.crc32(rows))
+    (folder / "INDEX.EP5").write_bytes(index + rows)
+    cfg = struct.pack("<BBHBBHHIHHB13x", 0, 0, 256, 255, 1, 1, 1,
+                      struct.unpack_from("<I", rows, 8)[0], 256, 100, 1)
+    head = struct.pack("<8sHH", b"EP5UI01", 1, 1)
+    (folder / "UI.EP5").write_bytes(head + struct.pack("<II", zlib.crc32(head),
+                                                      zlib.crc32(cfg)) + cfg)
+    modules.mkdir()
+    (modules / "LIST.TXT").write_bytes(b"LUT.E5P L0000001.LUT\n")
+    (modules / "L0000001.LUT").write_bytes((folder / "L0000001.LUT").read_bytes())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cube", nargs="?", type=Path)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--camera-pair", action="store_true",
+                        help="Write EP5LUT presets and EP5MODS seed/manifest (no executables)")
     args = parser.parse_args()
+    if args.camera_pair:
+        if args.cube:
+            parser.error("--camera-pair takes no cube")
+        camera_pair(args.out)
+        return
     if args.cube:
         with args.cube.open(encoding="utf-8-sig") as stream:
             text = stream.read(1_000_001)

@@ -76,7 +76,8 @@ int ep5_plugin_stop(const struct ep5_plugin_env *env)
     /* The owner closes the menu and drains the config worker first; a pending
      * file job or an open page means the module is still in use. */
     if (state.ui.open || state.ui.cfg_inflight || state.ui.lut.pending ||
-        state.ui.lut.wheel_inflight)
+        state.ui.lut.wheel_inflight || state.ui.preload.file ||
+        state.ui.preload.status==EP5_LUT_JOB_BUSY)
         return EP5_CORE_BUSY;
     const struct ep5_core_api_v2 *api = (const struct ep5_core_api_v2 *)env->api;
     int result = api->camera_ui_unregister(env);
