@@ -1,6 +1,6 @@
 # E-P5 1.8 胶片选择进度（2026-12-27）
 
-**当前不可刷机。** 本分支基于 `5ca16f4`，只交付源码和离线验证结果。未接相机，未验证启动、拍摄、关机或恢复。
+**已可制作可刷写测试卡包，尚未上机验证。** 本分支基于 `23b506a`，交付源码、离线验证结果和完整 SD 卡包制作工具。未执行机身固件、未连接相机、未验证启动、拍摄、关机或恢复；`installable`、`camera_ready`、`physical_camera_test` 在构建清单中仍保持 `false`。
 
 ## 三种互斥配置
 
@@ -31,7 +31,11 @@ export EP5_PHOTO_PINHOLE_PAIR=1 EP5_CAMERA_UI_ART_ENABLE=0 EP5_UI_ART_BANK_ENABL
 python3 tools/build_native_core.py --pair-targets --out build/pair
 python3 tools/build_native_card.py --mode pinhole-pair --core build/pair/core/CORE.BIN --lut build/pair/lut.ep5p --out build/pair/offline
 python3 tools/verify_native_card.py --pair-build build/pair --card build/pair/offline --out build/pair/verified.json
+python3 tools/package_pinhole_pair_sd.py --pair-build build/pair --card build/pair/offline \
+  --out build/pair/card-root --zip <报告目录>/ep5-pinhole-pair-sd.zip --report build/pair/card-package.json
 ```
+
+以上验收入口与脚本实际 CLI 一致。`build_native_card.py --mode pinhole-pair` 只接受专用 `CORE.BIN`、`LUT.E5P` 和旁边的 `.elf`，并拒绝 ART 与语言表改写开关打开。本次构建尺寸：Stage1 初始化 7,468 B、内存 7,877 B（8,176 B 窗口余 299 B）；CORE 初始化 15,904 B、内存 18,732 B、`CORE.BIN` 15,968 B（20,480 B 槽余 1,748 B）；LUT 插件初始化 2,988 B、BSS 40 B、包 3,120 B（3,072 B arena 余 44 B）；静态 UI 初始化 27,720 B、BSS 4,284 B、内存 32,004 B（32,640 B 区域余 636 B）。
 
 `--pair-targets` 在一次构建中链接 Stage1、默认静态 UI、双片核心和 LUT 插件，生成 `pair-targets.json`。它不读取原厂镜像。Stage1 与核心启用双片，UI 和插件使用原有通用实现。双片模式将按键和显示留给原厂，不进入独立 Film 或 ART 页面。
 
@@ -39,7 +43,7 @@ python3 tools/verify_native_card.py --pair-build build/pair --card build/pair/of
 
 保留整个构建目录，包括核心旁的 `manifest.json` 和插件旁的 `lut.elf`。构建器核对核心配置与哈希，从 ELF 重新提取插件并比较，再将 EP5MODS、EP5LUT 和 SHA256SUMS 一起校验后写入候选目录。Warm 和 Silver 的数据 CRC32 分别为 `3a82b352`、`4073bceb`。单独使用 `--card` 可检查目录，增加 `--pair-build` 必须提供整组构建清单，并检查四个目标的哈希、源码、配置、容量、静态 UI 入口及上下文。旧 `--build` 模型依赖系统镜像与 1 号表，不能用来验收双片。
 
-**当前不可安装。** `offline/` 只含卡目录候选。相邻的 Stage1、UI 链接产物不会由原厂系统自动加载。未制作部署镜像，尚未证明正常启动会进入 FILEFGND、加载双片核心并完成预载。模型只验证了组件配合，未执行机身固件。
+**部署镜像与完整卡包。** `offline/` 是卡目录候选；新增的 `tools/package_pinhole_pair_sd.py` 用原厂 1.8 更新容器（SHA-256 `cc59a4e1…`）作基底，只把十个声明的原厂补丁点和两个已擦除静态区域（`0x7e120080` 静态 UI、`0x7e128010` Stage1）通过既有 `compose` / `film_update.build_update` 写进解码后的 MAIN，生成 44,826,624 B、头 `4F 45 10 80` 的 `DCOLYMP/E1089999.BIN`。工具要求 Stage1 与静态 UI 与 `--pair-targets` 链接产物逐字节相同，用 `oly_container.parse` 独立解码核对全部 OE 块签名/校验和、非 MAIN 块与原厂相同、除声明区域外 MAIN 与原厂逐字节相同。卡根同时包含 `DCOLYMP/`、`EP5MODS/`、`EP5LUT/`（Warm 预载必需，缺失会导致后台预载失败）、`RECOVERY/E1089999.BIN.recovery`、`READ-ME.txt`、`先读.txt` 与 `SHA256SUMS`。说明文档明确本版不改名、不显示自定义菜单，走原厂针孔 I/II/III，取景仍原厂，仅限普通 CPU0 REC_IMAGE、阶段 0、全尺寸 4:3 JPEG 候选路径。制作出的镜像仍需授权上机验证，尚未证明正常启动会进入 FILEFGND、加载双片核心并完成预载。模型只验证了组件配合，未执行机身固件。
 
 最小取证是在原厂设置下固定同一场景、ISO 200、全尺寸 4:3，依次拍摄针孔 I、II、III，保留相机直出 JPEG、厂商标签和菜单记录。这只能核对变体。只有获授权的设备运行记录才能确认启动入口、候选表是否实际就绪、REC 请求和回复、JPEG 像素与 RAW 隔离。
 
@@ -55,6 +59,6 @@ python3 tools/verify_native_card.py --pair-build build/pair --card build/pair/of
 
 ## 验证边界
 
-主机模型中 Warm、Silver 首像素分别为 `afad5d57`、`80cc8052`，针孔 III 和错配请求保持 `b4ae5a57`。MN103 GCC 14.3 链接后，双片配置的 Stage1 和核心分别剩余 299 B、1,748 B。默认与 ART 配置的 UI 链接有 RWX 警告。
+主机模型中 Warm、Silver 首像素分别为 `afad5d57`、`80cc8052`，针孔 III 和错配请求保持 `b4ae5a57`。MN103 GCC 14.3 链接后，双片配置的 Stage1、静态 UI、核心和 LUT 插件分别剩余 299 B、636 B、1,748 B、44 B；Warm/Silver 色表数据 CRC32 为 `3a82b352`、`4073bceb`。默认与 ART 配置的 UI 链接有 RWX 警告。
 
 真机仍需确认原厂 ART 前台生命周期、拍摄请求与选项对应、JPEG 缓冲区格式和所有权、处理耗时与收尾回复，以及 RAW/ORF 隔离。原厂样张与厂商标签可核对选项，不能单独证明内存和编码链路安全。

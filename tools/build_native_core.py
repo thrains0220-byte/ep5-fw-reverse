@@ -316,9 +316,10 @@ def link_stage1(out):
 def build_stage1(out, stock, ui_static=None):
     """Produce a decoded research overlay, never an updater container.
 
-    The overlay carries two static regions next to the eight stock patch sites:
-    Stage1 at 0x7e128010 and, since W11, the camera-UI module at EP5_UI_BASE
-    (the W10 safe region). `ui_static` may name an already built directory; by
+    The overlay carries two static regions next to the ten stock patch sites
+    (the W6 profile set plus the W13 camera-UI key/render hook sites): Stage1 at
+    0x7e128010 and, since W11, the camera-UI module at EP5_UI_BASE (the W10 safe
+    region). `ui_static` may name an already built directory; by
     default the UI static image is built into `out/ui-static` with the same
     assertions as `tools/build_ui_static.py`.
     """
