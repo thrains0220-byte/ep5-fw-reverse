@@ -283,19 +283,53 @@ def _write(path, data):
         os.fsync(stream.fileno())
 
 
-def _readme(purpose):
+PAIR_ENTRIES = (Entry("LUT.E5P", "L0000002.LUT"),)
+
+
+def _pair_data():
+    from tools.compile_lut import camera_pair_files
+    files = camera_pair_files()
+    # Match the two fixed resident identities checked by native_runtime.c.
+    for i, crc in enumerate((0x3a82b352, 0x4073bceb), 1):
+        number, table = unpack_lut(files[f"L{i:07d}.LUT"])
+        if number != i or len(table) != TABLE_BYTES_BY_SIDE[17] or zlib.crc32(table) != crc:
+            raise ValueError("双片色表编号、尺寸或 CRC 与运行时不一致")
+    return files
+
+
+def _pair_profile(core, manifest):
+    if (manifest.get("pinhole_pair") is not True or manifest.get("art_enabled") is not False
+            or manifest.get("sha256") != _sha(core) or manifest.get("installable") is not False):
+        raise ValueError("双片核心构建标记或 SHA-256 不匹配")
+    return {k: manifest[k] for k in ("pinhole_pair", "art_enabled", "sha256", "installable")}
+
+
+def publish_pinhole_pair(out, core, lut, manifest):
+    profile = _pair_profile(core, manifest)
+    looks = _pair_data()
+    files = {"CORE.BIN": core, "LUT.E5P": lut, "LIST.TXT": render_list(PAIR_ENTRIES),
+             "L0000002.LUT": looks["L0000002.LUT"]}
+    return publish(out, PAIR_ENTRIES, files, looks=looks,
+                   purpose="仅供离线核对，不可刷机。Silver 2 号表启动，Warm 1 号表空闲预载。"
+                           "针孔 I 选择 Warm，II 选择 Silver，III 保留原厂效果。需配套双片 Stage1。",
+                   extra=dict(mode="pinhole-pair", lut_side=17, build_profile=profile,
+                              seed=2, preload=1, tier="offline-candidate"))
+
+
+def _readme(purpose, pair=False):
     return (
         "E-P5 原生基座研究目录，尚未通过机身验收。\n"
         f"{purpose}\n"
         "这不是可直接安装的升级固件；原厂固件不会读取这些文件。\n"
         "CORE.BIN 由配套 Stage1 启动，业务功能来自 LIST.TXT 指定的独立插件。\n"
-        "当前版本更换名单/色表/纹理须关机，使用针孔 I、全尺寸 4:3 路径；不支持热换卡或机内选表。\n"
-        "内存驻留、缓存、ISP 像素格式和实际成片仍须机身确认，不能视为已完成直出固件。\n"
+        + ("仅限全尺寸 4:3 JPEG 候选路径，不支持热换卡。\n" if pair else
+           "当前版本更换名单/色表/纹理须关机，使用针孔 I、全尺寸 4:3 路径；不支持热换卡或机内选表。\n")
+        + "内存驻留、缓存、ISP 像素格式和实际成片仍须机身确认，不能视为已完成直出固件。\n"
         "installable=false、camera_ready=false、physical_camera_test=false。\n"
     ).encode("utf-8")
 
 
-def publish(out, entries, files, *, purpose, extra):
+def publish(out, entries, files, *, purpose, extra, looks=None):
     """Write EP5MODS plus manifest/SHA256SUMS/先读.txt and rename into place."""
     out = Path(out)
     if out.exists():
@@ -324,6 +358,10 @@ def publish(out, entries, files, *, purpose, extra):
                            for e in entries],
                   files={name: _sha(data) for name, data in payload.items()})
     report.update(extra)
+    if looks is not None:
+        if entries != PAIR_ENTRIES or looks != _pair_data():
+            raise ValueError("双片预载目录不匹配")
+        report["looks"] = {name: _sha(raw) for name, raw in looks.items()}
 
     out.parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(dir=out.parent, prefix=".ep5-card-"))
@@ -334,14 +372,21 @@ def publish(out, entries, files, *, purpose, extra):
             _write(card / name, payload[name])
         manifest = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
         sums = "".join(f"{report['files'][name]}  {CARD_FOLDER}/{name}\n" for name in sorted(report["files"]))
+        if looks is not None:
+            (stage / "EP5LUT").mkdir()
+            for name, raw in sorted(looks.items()):
+                _write(stage / "EP5LUT" / name, raw)
+                sums += f"{report['looks'][name]}  EP5LUT/{name}\n"
         _write(stage / "manifest.json", manifest.encode("utf-8"))
         _write(stage / "SHA256SUMS", sums.encode("ascii"))
-        _write(stage / "先读.txt", _readme(purpose))
+        _write(stage / "先读.txt", _readme(purpose, looks is not None))
         for name, digest in report["files"].items():
             if _sha((card / name).read_bytes()) != digest:
                 raise ValueError(f"输出读回校验失败：{name}")
         if json.loads((stage / "manifest.json").read_text(encoding="utf-8")) != report:
             raise ValueError("manifest 读回校验失败")
+        if looks is not None:
+            inspect_card(stage)
         stage.rename(out)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
@@ -475,9 +520,17 @@ def inspect_card(root):
         raise ValueError(f"卡包路径无效：{given}")
     if not (root / "SHA256SUMS").is_file() or not (root / "manifest.json").is_file():
         raise ValueError(f"卡包缺少 SHA256SUMS 或 manifest.json：{given}")
-    sums = {}
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    pair = manifest.get("mode") == "pinhole-pair"
+    sums, look_sums = {}, {}
     for line in (root / "SHA256SUMS").read_text(encoding="ascii").splitlines():
         digest, _, name = line.partition("  ")
+        if pair and name.startswith("EP5LUT/"):
+            member = name[len("EP5LUT/"):]
+            if member in look_sums or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                raise ValueError("EP5LUT 校验清单无效")
+            look_sums[member] = digest
+            continue
         if not re.fullmatch(r"[0-9a-f]{64}", digest) or not name.startswith(CARD_FOLDER + "/"):
             raise ValueError(f"SHA256SUMS 行无效：{line!r}")
         member = name[len(CARD_FOLDER) + 1:]
@@ -495,6 +548,29 @@ def inspect_card(root):
         data[name] = raw
     entries = parse_list(data["LIST.TXT"])
     core_info = validate_core(data["CORE.BIN"])
+    if entries == PAIR_ENTRIES and not pair:
+        raise ValueError("2 号启动表缺少双片配置")
+    if pair:
+        _pair_profile(data["CORE.BIN"], manifest.get("build_profile", {}))
+        looks = _pair_data()
+        expected = {"CORE.BIN", "LUT.E5P", "LIST.TXT", "L0000002.LUT"}
+        if (entries != PAIR_ENTRIES or set(data) != expected or manifest.get("files") != sums
+                or any(p.is_symlink() or not p.is_file() for p in folder.iterdir())
+                or manifest.get("core", {}).get("sha256") != sums["CORE.BIN"]
+                or manifest.get("plugins", {}).get("LUT.E5P", {}).get("sha256") != sums["LUT.E5P"]
+                or data["L0000002.LUT"] != looks["L0000002.LUT"]
+                or manifest.get("seed") != 2 or manifest.get("preload") != 1
+                or any(manifest.get(k) is not False for k in ("installable", "camera_ready", "physical_camera_test"))):
+            raise ValueError("双片启动清单或配置不匹配")
+        directory = root / "EP5LUT"
+        if (directory.is_symlink() or not directory.is_dir()
+                or {p.name for p in directory.iterdir()} != set(looks)
+                or look_sums != {n: _sha(b) for n,b in looks.items()} or manifest.get("looks") != look_sums):
+            raise ValueError("双片预载文件或校验清单不匹配")
+        for name, raw in looks.items():
+            path = directory / name
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != raw:
+                raise ValueError(f"双片预载文件错误：{name}")
     info = {}
     assets = {}
     for entry in entries:
@@ -520,11 +596,12 @@ def inspect_card(root):
     kinds = {e.kind for e in entries if e.kind}
     if {"LUT", "CFG"} <= kinds:
         raise ValueError("LUT 与 Film 默认互斥，不能同时出现在清单中")
-    return dict(root=str(given), card_folder=CARD_FOLDER, tier="model-verified",
+    return dict(root=str(given), card_folder=CARD_FOLDER, tier="offline-candidate" if pair else "model-verified",
+                **(dict(looks=look_sums, seed=2, preload=1) if pair else {}),
                 installable=False, camera_ready=False, physical_camera_test=False,
                 plugin_arena_bytes=used, arena_bytes=ARENA_BYTES, core=core_info,
                 entries=[dict(module=e.module, asset=e.asset, arena_bytes=info[e.module]["arena_bytes"],
                               package_bytes=len(data[e.module])) for e in entries],
                 assets=assets, files=dict(sorted(sums.items())),
-                modes=sorted({name for name, mode in MODES.items() if mode == entries}),
+                modes=["pinhole-pair"] if pair else sorted({name for name, mode in MODES.items() if mode == entries}),
                 crc_is_not_a_signature=True)

@@ -114,7 +114,10 @@ void ep5_core_file_tick(void)
     }
     /* W19: boot-chain meter, card I/O on this file task only and only after the
      * policy gate; it writes nothing until the core is in or stopped. */
-    ep5_ui_stat_tick(&bootstrap,probed);
+#if EP5_PHOTO_PINHOLE_PAIR
+    if(!bootstrap.ops)
+#endif
+        ep5_ui_stat_tick(&bootstrap,probed);
     if(!initialized) {
         const struct ep5_bootstrap_platform p={&ep5_boot_platform,
             (uint8_t *)(uintptr_t)(EP5_RUNTIME_BASE+0x40000000u),EP5_RUNTIME_LIMIT-EP5_RUNTIME_BASE,
@@ -132,6 +135,11 @@ void ep5_core_file_tick(void)
          * and never inside a key or draw callback. A failed activation stays
          * latched in the core: the stock path below is unaffected. */
         ep5_ui_owner_tick(ops);
+#if EP5_PHOTO_PINHOLE_PAIR
+        /* Flush activation changes before file_tick releases the UI lease.
+         * A busy reader skips activation, so it queues no deferred write. */
+        ep5_ui_stat_tick(&bootstrap,probed);
+#endif
         ops->file_tick();
         return;
     }

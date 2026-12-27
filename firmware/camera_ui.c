@@ -259,6 +259,7 @@ int ep5_camera_ui_init(struct ep5_camera_ui *ui, const struct ep5_look_io *io,
     ep5_zero_bytes(&ui->cache,sizeof ui->cache);
     ep5_lut_job_init(&ui->preload);
     ui->preload_bank=0;
+    ui->active_slot=ui->shown_slot=0;
     ui->mount=mount;
     ui->foreground=0;
     ui->cfg_seq=0;
@@ -642,7 +643,7 @@ static void film_page(const struct ep5_camera_ui *ui, struct ep5_camera_ui_page 
         struct ep5_ui_row *r=&out->rows[i];
         r->focused=ui->cursor==i;
         if (i==2) {
-            ascii(r->label,ui->cfg.master_off?"*Off":"Off");
+            ascii(r->label,ui->cfg.master_off?"*Off (stock)":"Off (stock)");
             r->confirmed=ui->cfg.master_off;
             continue;
         }
@@ -651,15 +652,18 @@ static void film_page(const struct ep5_camera_ui *ui, struct ep5_camera_ui_page 
             ascii(r->label,ui->lut.looks.state==EP5_LUT_MENU_LOADING?"Loading":"--");
             continue;
         }
-        r->confirmed=!ui->cfg.master_off && ui->cfg.lut_bank==1 && ui->cfg.lut_slot==i+1 &&
-                     slot->number==ui->cfg.lut_number && slot->look_crc==ui->cfg.lut_crc;
-        if (r->confirmed)
-            r->label[0]=ui->preload.status==EP5_LUT_JOB_ERROR?'!':
-                        ui->preload.status==EP5_LUT_JOB_APPLY &&
-                        ui->preload.result.number==slot->number &&
-                        ui->preload.result.look_crc==slot->look_crc?'*':'.';
+        unsigned selected=!ui->cfg.master_off && ui->cfg.lut_bank==1 && ui->cfg.lut_slot==i+1 &&
+            slot->number==ui->cfg.lut_number && slot->look_crc==ui->cfg.lut_crc &&
+            slot->picture_mode==ui->cfg.lut_picture_mode && slot->variant==ui->cfg.lut_variant;
+        if (selected) {
+            const struct ep5_lut_job *j=&ui->preload;
+            r->confirmed=ui->active_slot==i+1 && j->status==EP5_LUT_JOB_APPLY &&
+                j->result.table==ui->cache.active && j->result.number==slot->number &&
+                j->result.look_crc==slot->look_crc && ui->cfg_state!=EP5_UI_CFG_FAILED;
+            r->label[0]=r->confirmed?'*':j->status==EP5_LUT_JOB_BUSY?'.':'!';
+        }
         for (unsigned k=0;k<EP5_UI_LABEL_UNITS-2 && slot->label[k];++k)
-            r->label[k+r->confirmed]=slot->label[k];
+            r->label[k+selected]=slot->label[k];
         r->kind=EP5_UI_ROW_VALUE;
         r->percent=(uint8_t)pct(ui->lut.looks.cursor==i ? ui->lut.looks.amount_q8 : slot->amount_q8);
     }
@@ -796,7 +800,9 @@ int ep5_camera_ui_draw(const struct ep5_camera_ui *ui, uint32_t mount,
         }
     }
     static const uint16_t hint[]={0x4e0a,0x4e0b,0x9009,0x62e9,' ',' ','O','K',0x786e,0x8ba4,0};
-    draw_label(surface,1,surface->rows-1,hint,surface->columns-2,0x9fb3c8u);
+    static const uint16_t film_hint[]={'O','K',0x786e,0x8ba4,' ',0x5de6,0x53f3,0x5f3a,0x5ea6,' ',0x8fd4,0x56de,0};
+    draw_label(surface,1,surface->rows-1,ui->page==EP5_UI_FILM && ui->cache.active ?
+               film_hint:hint,surface->columns-2,0x9fb3c8u);
     return 1;
 }
 
@@ -854,8 +860,11 @@ static int op_step(void *ctx, uint32_t mount)
     if (!ui) return EP5_LUT_JOB_CANCELLED;
     unsigned list=ui->lut.looks.state, job=ui->preload.status, cfg=ui->cfg_state;
     int result=preload_step(ctx,mount);
-    if (list!=ui->lut.looks.state || job!=ui->preload.status || cfg!=ui->cfg_state)
+    if (list!=ui->lut.looks.state || job!=ui->preload.status || cfg!=ui->cfg_state ||
+        (ui->page==EP5_UI_FILM && ui->shown_slot!=ui->active_slot)) {
+        ui->shown_slot=ui->active_slot;
         art_sync(ui);
+    }
     return result;
 }
 #endif

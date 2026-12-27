@@ -80,6 +80,8 @@ struct ep5_camera_ui {
     struct ep5_look_cache cache;
     struct ep5_lut_job preload;
     uint8_t preload_bank;
+    /* Previously padding. Only the photo core can acknowledge a ready slot. */
+    uint8_t active_slot, shown_slot;
     uint32_t mount, foreground, cfg_seq;
     uint8_t open, page, cursor, plugin_count;
     uint8_t cfg_state, cfg_inflight, cfg_dispatched, dirty, restore_pending, restored_valid;

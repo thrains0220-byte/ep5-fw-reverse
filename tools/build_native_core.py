@@ -16,7 +16,7 @@ from tools import stock_identity
 from tools.build_ui_static import ART_ENABLED, UI_BASE, UI_LIMIT, build_ui_static
 
 PINHOLE_PAIR = os.environ.get('EP5_PHOTO_PINHOLE_PAIR', '0') == '1'
-if PINHOLE_PAIR and ART_ENABLED:
+if PINHOLE_PAIR and (ART_ENABLED or os.environ.get('EP5_UI_ART_BANK_ENABLE', '0') != '0'):
     raise ValueError('Choose either stock pinhole selection or the ART UI')
 PROFILE_FLAGS = ['-DEP5_CAMERA_UI_ART_ENABLE=%d' % ART_ENABLED,
                  '-DEP5_PHOTO_PINHOLE_PAIR=%d' % PINHOLE_PAIR]
@@ -284,6 +284,35 @@ def v2_api_words(raw,symbols,label):
                 ui_tick=symbols.get('_ui_tick'),ui_entry=0x7e120080)
 
 
+def link_stage1(out):
+    """Link and check the target objects only. No stock image is opened here."""
+    sources=[ROOT/'firmware'/name for name in ('core/native_veneers.S','core/stage1.c',
+        'core/bootstrap.c','core/boot_policy.c','core/boot_status.c','core/ep5_rec_io.S',
+        'ep5_art_finish.S','core/runtime.c','core/ui_owner.c','core/ui_art_bank.c','core/ui_stat.c')]
+    flags=[*PROFILE_FLAGS,'-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
+           '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
+           '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']
+    elf,flat=out/'stage1.elf',out/'stage1.flat'
+    checked([X/'mn10300-elf-gcc',*flags,*sources,'-T',ROOT/'firmware/core/stage1.ld','-lgcc','-o',elf])
+    symbols={line.split()[-1]:int(line.split()[0],16) for line in checked([X/'mn10300-elf-nm','-n',elf]).splitlines()
+             if len(line.split())==3}
+    plain=checked([X/'mn10300-elf-objdump','-d','-m','mn10300',elf]).splitlines()[3:]
+    am33=checked([X/'mn10300-elf-objdump','-d','-m','am33-2',elf]).splitlines()[3:]
+    if plain!=am33:raise ValueError('non-MN103 instructions in stage1')
+    (out/'stage1.s').write_text('\n'.join(plain)+'\n')
+    probe_order=check_boot_probe_order(plain)
+    camera_ui_glue=check_camera_ui_glue(plain,symbols)
+    ui_hook_binding=check_ui_hook_binding(plain,symbols)
+    checked([X/'mn10300-elf-objcopy','-O','binary',elf,flat])
+    initialized=symbols['_ep5_stage1_initialized_end']-STAGE1_BASE
+    memory=symbols['_ep5_stage1_memory_end']-STAGE1_BASE
+    if not 0<initialized<=memory<=STAGE1_LIMIT-STAGE1_BASE:raise ValueError('invalid stage1 span')
+    raw=flat.read_bytes()
+    if len(raw)>initialized:raise ValueError('unexpected stage1 flat span')
+    raw+=bytes(memory-len(raw))
+    return sources,elf,symbols,probe_order,camera_ui_glue,ui_hook_binding,initialized,memory,raw
+
+
 def build_stage1(out, stock, ui_static=None):
     """Produce a decoded research overlay, never an updater container.
 
@@ -315,30 +344,7 @@ def build_stage1(out, stock, ui_static=None):
         raise ValueError('UI does not fit the safe region')
     if len(ui_raw)>UI_LIMIT-UI_BASE:
         raise ValueError('UI initialized image is larger than the safe region')
-    sources=[ROOT/'firmware'/name for name in ('core/native_veneers.S','core/stage1.c',
-        'core/bootstrap.c','core/boot_policy.c','core/boot_status.c','core/ep5_rec_io.S',
-        'ep5_art_finish.S','core/runtime.c','core/ui_owner.c','core/ui_art_bank.c','core/ui_stat.c')]
-    flags=[*PROFILE_FLAGS,'-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
-           '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
-           '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']
-    elf,flat=out/'stage1.elf',out/'stage1.flat'
-    checked([X/'mn10300-elf-gcc',*flags,*sources,'-T',ROOT/'firmware/core/stage1.ld','-lgcc','-o',elf])
-    symbols={line.split()[-1]:int(line.split()[0],16) for line in checked([X/'mn10300-elf-nm','-n',elf]).splitlines()
-             if len(line.split())==3}
-    plain=checked([X/'mn10300-elf-objdump','-d','-m','mn10300',elf]).splitlines()[3:]
-    am33=checked([X/'mn10300-elf-objdump','-d','-m','am33-2',elf]).splitlines()[3:]
-    if plain!=am33:raise ValueError('non-MN103 instructions in stage1')
-    (out/'stage1.s').write_text('\n'.join(plain)+'\n')
-    probe_order=check_boot_probe_order(plain)
-    camera_ui_glue=check_camera_ui_glue(plain,symbols)
-    ui_hook_binding=check_ui_hook_binding(plain,symbols)
-    checked([X/'mn10300-elf-objcopy','-O','binary',elf,flat])
-    initialized=symbols['_ep5_stage1_initialized_end']-STAGE1_BASE
-    memory=symbols['_ep5_stage1_memory_end']-STAGE1_BASE
-    if not 0<initialized<=memory<=STAGE1_LIMIT-STAGE1_BASE:raise ValueError('invalid stage1 span')
-    raw=flat.read_bytes()
-    if len(raw)>initialized:raise ValueError('unexpected stage1 flat span')
-    raw+=bytes(memory-len(raw))
+    sources,elf,symbols,probe_order,camera_ui_glue,ui_hook_binding,initialized,memory,raw = link_stage1(out)
     edits=[];regions=[]
     def edit(address,expected,replacement,label,bucket=None):
         nonlocal stock
@@ -396,7 +402,7 @@ def build_stage1(out, stock, ui_static=None):
         ui_aligned_references=len(references),ui_outside_arena=True,
         arena_bytes=ARENA_LIMIT-ARENA_BASE,abi_v1_layout_changed=False,
         unchanged_bytes_only_within_declared_edits=True,ui_region_within_boot_copy=0x7e110000<=UI_BASE<UI_LIMIT<=0x7e1c1800)
-    report=dict(base=hex(STAGE1_BASE),initialized_bytes=initialized,memory_bytes=memory,
+    report=dict(pinhole_pair=PINHOLE_PAIR, art_enabled=ART_ENABLED, base=hex(STAGE1_BASE),initialized_bytes=initialized,memory_bytes=memory,
         boot_probe_order=probe_order,camera_ui_glue=camera_ui_glue,
         ui_hook_binding=ui_hook_binding,
         symbols={k:hex(v) for k,v in symbols.items()},edits=edits,regions=regions,
@@ -460,7 +466,7 @@ def build_runtime(out):
     files=[*sources,*sorted((ROOT/'firmware/core').glob('*.h')),ROOT/'firmware/core/native_runtime.ld',
            ROOT/'firmware/core/plugin_config.h',ROOT/'firmware/film.h',ROOT/'firmware/lut.h',
            ROOT/'plugins/lut/lut_plugin.h',ROOT/'tools/build_native_core.py']
-    report=dict(load_base=hex(BASE),initialized_bytes=initialized,memory_bytes=memory,entry_offset=entry,
+    report=dict(pinhole_pair=PINHOLE_PAIR, art_enabled=ART_ENABLED, load_base=hex(BASE),initialized_bytes=initialized,memory_bytes=memory,entry_offset=entry,
                 startup_scratch_bytes=scratch,camera_ui_service=api_words,
                 sha256=hashlib.sha256(payload).hexdigest(),package_bytes=len(payload),
                 slot_bytes=CORE_SLOT_BYTES,slot_headroom=CORE_SLOT_BYTES-memory,
@@ -475,7 +481,55 @@ def build_runtime(out):
     return report
 
 
+PAIR_FILES = ("stage1/stage1.elf", "stage1/stage1.flat", "ui/ui-static.elf", "ui/ui-static.bin",
+              "ui/ui-static.json", "core/core.elf", "core/CORE.BIN", "core/manifest.json",
+              "lut.elf", "lut.ep5p")
+
+
+def build_pair_targets(out):
+    """Offline link set. Never load MAIN, compose an overlay or touch a device."""
+    from tools.build_plugin import build_plugin
+    if not PINHOLE_PAIR or ART_ENABLED:
+        raise ValueError("requires EP5_PHOTO_PINHOLE_PAIR=1 and the default background UI")
+    out = Path(out).resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    stage = out/"stage1"
+    stage.mkdir()
+    sources, _, symbols, probe, glue, hooks, initialized, memory, _ = link_stage1(stage)
+    if "_ep5_ui_owner_art_enter" in symbols or "_ep5_core_before_send" not in symbols:
+        raise ValueError("unexpected foreground or REC binding in pair Stage1")
+    ui = build_ui_static(out/"ui")
+    core = build_runtime(out/"core")
+    if ui["art_enabled"] or ui["entry"] != core["camera_ui_service"]["ui_entry"]:
+        raise ValueError("pair core requires the default static UI service")
+    plugin = build_plugin(ROOT/"plugins/lut/plugin.c", out/"lut.ep5p",
+                          [ROOT/"firmware/film.c", ROOT/"firmware/lut.c"])
+    if plugin["initialized_bytes"] + plugin["bss_bytes"] > 3072:
+        raise ValueError("LUT module exceeds arena")
+    inputs = {*sources, ROOT/"firmware/core/stage1.ld", ROOT/"tools/build_plugin.py",
+              ROOT/"plugins/lut/plugin.c", ROOT/"tools/compile_lut.py",
+              *[ROOT/n for n in (*ui["source_sha256"], *core["source_sha256"])],
+              *(ROOT/"firmware").glob("*.h"), *(ROOT/"plugins/ui").glob("*.h")}
+    report = dict(profile="pinhole-pair", flags=PROFILE_FLAGS, installable=False,
+                  physical_camera_test=False, stock_image_used=False,
+                  compiler=checked([X/"mn10300-elf-gcc","--version"]).splitlines()[0],
+                  stage1=dict(base=STAGE1_BASE, initialized=initialized, memory=memory,
+                              headroom=STAGE1_LIMIT-STAGE1_BASE-memory,
+                              boot_probe=probe, ui_glue=glue, hooks=hooks),
+                  ui_entry=ui["entry"], ui_context=ui["service_context"]["address"],
+                  files={n:hashlib.sha256((out/n).read_bytes()).hexdigest() for n in PAIR_FILES},
+                  source_sha256={p.relative_to(ROOT).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
+                                 for p in sorted(inputs)})
+    (out/"pair-targets.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
+    return report
+
+
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--out',type=Path,required=True)
-    p.add_argument('--stage1-stock',type=Path)
-    a=p.parse_args();print(json.dumps(build_stage1(a.out,a.stage1_stock) if a.stage1_stock else build_runtime(a.out),indent=2))
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--stage1-stock',type=Path)
+    mode.add_argument('--pair-targets',action='store_true',help='link offline Stage1, background UI, core and LUT only')
+    a=p.parse_args()
+    result=build_pair_targets(a.out) if a.pair_targets else (
+        build_stage1(a.out,a.stage1_stock) if a.stage1_stock else build_runtime(a.out))
+    print(json.dumps(result,indent=2))

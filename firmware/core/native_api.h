@@ -31,15 +31,15 @@
  * which starts with `struct ep5_camera_ui`) is the first object of the static
  * image's .bss, so its address is EP5_UI_BASE + the initialized image span.
  * `tools/build_ui_static.py` asserts `_state == EP5_UI_BASE + initialized_bytes`
- * and that span is pinned at 27,548 B here; a UI image that moves fails the
+ * and that span is pinned at 27,720 B here; a UI image that moves fails the
  * build instead of handing the core a stale context.
  * `enum ep5_ui_service_phase` is never placed here: the core owns the state. */
-#define EP5_UI_ART_CTX_OFFSET 21676u
+#define EP5_UI_ART_CTX_OFFSET 21876u
 #if EP5_CAMERA_UI_ART_ENABLE
 #define EP5_UI_CTX_OFFSET EP5_UI_ART_CTX_OFFSET
 #define EP5_UI_BSS_BYTES 4980u
 #else
-#define EP5_UI_CTX_OFFSET 27548u
+#define EP5_UI_CTX_OFFSET 27720u
 #define EP5_UI_BSS_BYTES 4284u
 #endif
 #define EP5_UI_CTX ((void *)(uintptr_t)(EP5_UI_BASE+EP5_UI_CTX_OFFSET))

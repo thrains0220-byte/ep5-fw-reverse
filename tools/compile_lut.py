@@ -80,28 +80,34 @@ def silver_print():
     return struct.pack(f"<{VALUES}H", *values)
 
 
-def camera_pair(root, *, pinhole_pair=False):
-    # Data only. The module manifest still uses an immutable 17-grid seed.
-    folder = root / "EP5LUT"
-    modules = root / "EP5MODS"
-    if modules.exists():
-        raise FileExistsError(modules)
-    folder.mkdir(parents=True, exist_ok=False)
+def camera_pair_files():
+    """Canonical 17-grid tables, two-row index and Warm startup record."""
+    files = {}
     rows = bytearray()
     for n, (label, payload) in enumerate((("Warm", warm_negative()),
                                            ("Silver", silver_print())), 1):
         crc = zlib.crc32(payload)
         header = struct.pack("<8sHHIII", b"EP5LUT01", SIDE, 1, n, len(payload), crc)
-        (folder / f"L{n:07}.LUT").write_bytes(header + payload)
+        files[f"L{n:07}.LUT"] = header + payload
         rows.extend(struct.pack("<HBBHHI16s", 99 + n, 1, 1, 256, n, crc,
                                 label.encode("utf-16le")))
     index = struct.pack("<8sHHII", b"EP5IDX02", 2, 2, len(rows), zlib.crc32(rows))
-    (folder / "INDEX.EP5").write_bytes(index + rows)
+    files["INDEX.EP5"] = index + rows
     cfg = struct.pack("<BBHBBHHIHHB13x", 0, 0, 256, 255, 1, 1, 1,
                       struct.unpack_from("<I", rows, 8)[0], 256, 100, 1)
     head = struct.pack("<8sHH", b"EP5UI01", 1, 1)
-    (folder / "UI.EP5").write_bytes(head + struct.pack("<II", zlib.crc32(head),
-                                                      zlib.crc32(cfg)) + cfg)
+    files["UI.EP5"] = head + struct.pack("<II", zlib.crc32(head), zlib.crc32(cfg)) + cfg
+    return files
+
+
+def camera_pair(root, *, pinhole_pair=False):
+    folder = root / "EP5LUT"
+    modules = root / "EP5MODS"
+    if modules.exists():
+        raise FileExistsError(modules)
+    folder.mkdir(parents=True, exist_ok=False)
+    for name, data in camera_pair_files().items():
+        (folder / name).write_bytes(data)
     modules.mkdir()
     # The optional stock selector needs both verified tables resident.
     # UI.EP5 always preloads Warm, so use Silver as the immutable seed.

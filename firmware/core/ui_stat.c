@@ -12,7 +12,7 @@ static const char stat_wb[] = "wb";
 
 static char lines[EP5_UI_STAT_LINES][EP5_UI_STAT_LINE];
 static uint8_t len[EP5_UI_STAT_LINES];
-static uint8_t have, seq, ticks;
+static uint8_t have, seq;
 static uint32_t core_phase = 0xffu, ui_flags, ui_mount, ui_plugins;
 static uint8_t ui_line, ui_dirty, bank_state;
 
@@ -57,8 +57,7 @@ void ep5_ui_stat_tick(const struct ep5_bootstrap *boot_ptr, uint32_t probed)
         core_phase = phase;
         f[0] = phase;
         f[1] = boot_ptr ? boot_ptr->file_bytes : 0u;
-        f[2] = (boot_ptr && boot_ptr->crc == boot_ptr->expected_crc &&
-                phase != EP5_CORE_BAD) ? 1u : 0u;
+        f[2] = (phase == EP5_CORE_RUNNING && ~boot_ptr->crc == boot_ptr->expected_crc) ? 1u : 0u;
         f[3] = boot_ptr ? boot_ptr->entry : 0u;
         f[4] = boot_ptr ? boot_ptr->initialized : 0u;
         f[5] = boot_ptr ? boot_ptr->memory : 0u;
@@ -66,7 +65,7 @@ void ep5_ui_stat_tick(const struct ep5_bootstrap *boot_ptr, uint32_t probed)
         dirty = 1;
     }
     if (ui_dirty) {
-        f[0] = ui_flags; f[1] = ui_mount; f[2] = ui_plugins; f[3] = ticks;
+        f[0] = ui_flags & 0xffu; f[1] = ui_mount; f[2] = ui_plugins; f[3] = ui_flags >> 8;
         emit(1, 'U', f, 4);
         ui_dirty = 0;
         dirty = 1;

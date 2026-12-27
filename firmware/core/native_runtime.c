@@ -25,6 +25,7 @@ static struct {
     struct ep5_rec_bridge rec;
     struct ep5_photo_core *published,*reader;
 #if EP5_PHOTO_PINHOLE_PAIR
+    uint8_t pair_status;
     const uint16_t *warm; /* verified FILEFGND snapshot for consecutive shots */
 #endif
     struct ep5_boot_policy policy;
@@ -213,6 +214,10 @@ static void publish(void *ctx,struct ep5_photo_core *core,uint32_t medium)
     (void)ctx;uint32_t psw=boot->lock();
     /* Never arm a frame before the menu has read its configuration. */
     if(core) core->bypass_mask=0xffu;
+#if EP5_PHOTO_PINHOLE_PAIR
+    state.warm=0;
+    state.pair_status=0;
+#endif
     state.published=core;state.medium=medium;boot->unlock(psw);
 }
 static int quiescent(void *ctx,const struct ep5_photo_core *core)
@@ -236,14 +241,23 @@ static void report_failure(void)
 /* FILEFGND snapshots the completed UI step. Match by manifest
  * owner, never by effect registration order. Only resident, verified LUTs
  * participate. A reader freezes this decision through the terminal callback. */
+#if EP5_PHOTO_PINHOLE_PAIR
+/* U field 4 in EP5UI.STAT. Zero means no completed sync yet. */
+enum { PAIR_CONFIG_PENDING=1, PAIR_CONFIG_MISSING, PAIR_CONFIG_INVALID,
+       PAIR_OFF, PAIR_LOADING, PAIR_UNAVAILABLE, PAIR_READY };
+#endif
 static void sync_photo_menu(const struct ep5_ui_activation *a)
 {
     struct ep5_photo_core *core=&state.startup.core;
-    const struct ep5_camera_ui *ui=a->ctx;
+    struct ep5_camera_ui *ui=a->ctx;
     struct ep5_camera_choice choice;
     uint8_t bypass=0xffu, lut=0;
     uint16_t amount=0;
     const uint16_t *table=0;
+#if EP5_PHOTO_PINHOLE_PAIR
+    unsigned status=ui && ui->cfg_state==EP5_UI_CFG_FAILED ?
+        PAIR_CONFIG_INVALID : PAIR_CONFIG_PENDING;
+#endif
     if(ui && a->ops && a->ops->effect_allowed && a->ops->capture &&
        a->mount && a->mount==ui->mount && ui->cfg_seq &&
        ui->cfg_state!=EP5_UI_CFG_LOADING && ui->cfg_state!=EP5_UI_CFG_FAILED) {
@@ -255,7 +269,14 @@ static void sync_photo_menu(const struct ep5_ui_activation *a)
         chosen=chosen && state.startup.count==1 && core->count==1 &&
             seed->kind==EP5_ASSET_LUT && seed->values==EP5_LUT_VALUES &&
             seed->number==2 && seed->crc==0x4073bcebu &&
-            choice.bank==1 && choice.look.number==1 && choice.look.look_crc==0x3a82b352u;
+            choice.bank==1 && choice.look.number==1 && choice.look.look_crc==0x3a82b352u &&
+            choice.look.picture_mode==100 && choice.look.variant==1 && ui->cfg.lut_slot==1;
+        if(ui->cfg_state==EP5_UI_CFG_IDLE) status=PAIR_CONFIG_MISSING;
+        else if(ui->cfg.master_off || !(ui->cfg.plugin_mask&1u) || !ui->cfg.lut_amount_q8)
+            status=PAIR_OFF;
+        else if(!chosen) status=PAIR_CONFIG_INVALID;
+        else status=ui->preload.status==EP5_LUT_JOB_BUSY ? PAIR_LOADING : PAIR_UNAVAILABLE;
+        chosen=chosen && (status==PAIR_LOADING || status==PAIR_UNAVAILABLE);
 #endif
         int enabled_lut=0,disabled_lut=0;
         if(chosen && choice.mount==a->mount && choice.bank && choice.bank<=EP5_LUT_BANK_COUNT &&
@@ -304,6 +325,9 @@ static void sync_photo_menu(const struct ep5_ui_activation *a)
         core->lut_table17=table;
 #if EP5_PHOTO_PINHOLE_PAIR
         state.warm=table;
+        state.pair_status=table && lut==1 ? PAIR_READY : status;
+#else
+        if(ui) ui->active_slot=table && lut && choice.bank==1 ? ui->cfg.lut_slot : 0;
 #endif
     }
     boot->unlock(psw);
@@ -316,7 +340,11 @@ static void sync_photo_menu(const struct ep5_ui_activation *a)
 static uint32_t ui_tick(struct ep5_ui_activation *activation)
 {
     if(!cpu0()||!ep5_boot_policy_addons(&state.policy))return 0;
-    if(state.startup.phase!=EP5_BOOT_ACTIVE)return ep5_ui_service_state.published?EP5_UI_STATUS_PUBLISHED:0;
+    if(state.startup.phase!=EP5_BOOT_ACTIVE) {
+        uint32_t published=ep5_ui_service_state.published?EP5_UI_STATUS_PUBLISHED:0;
+        if(activation)activation->flags=published;
+        return published;
+    }
     uint32_t psw=boot->lock();
     if(state.reader || state.ui_busy) { boot->unlock(psw); return 0; }
     state.ui_busy=1;
@@ -324,6 +352,10 @@ static uint32_t ui_tick(struct ep5_ui_activation *activation)
     uint32_t flags=ep5_camera_ui_service_tick(&state.startup.core,state.medium,
                                               state.startup.count,activation);
     if(activation && activation->ops && activation->ctx && activation->mount==ep5_ui_service_state.mount) {
+#if EP5_PHOTO_PINHOLE_PAIR
+        /* Report the last completed publication, never an in-progress job. */
+        activation->flags|=(uint32_t)state.pair_status<<8;
+#endif
         struct ep5_camera_ui *ui=activation->ctx;
         /* A 17-grid startup file leaves room for two disjoint tables inside
          * the existing 33-grid allocation. Never overwrite the pinned asset. */
