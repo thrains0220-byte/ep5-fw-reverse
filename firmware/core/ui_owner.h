@@ -49,7 +49,15 @@ int ep5_ui_owner_key(uint32_t event, uint32_t param);
 /* W13: 1 = the module drew the foreground page into the borrowed surface,
  * 0 = nothing was drawn and the stock draw path must run unchanged. */
 int ep5_ui_owner_render(void);
+/* REC send is a foreground loss, not evidence of a physical half-press.
+ * The REC task only revokes input. FILEFGND releases the page when idle. */
+void ep5_ui_owner_capture(void);
 void ep5_ui_owner_release(uint32_t reason);
+#if EP5_CAMERA_UI_ART_ENABLE
+/* Serialized FILEFGND entry after verified ART focus, paired with release.
+ * No production provider is known. Never call from boot or generic OK. */
+int ep5_ui_owner_art_enter(void);
+#endif
 void ep5_ui_owner_surface(const struct ep5_wheel_surface *surface);
 /* Diagnostics for the model probe and the host fixture. */
 const struct ep5_camera_ui_ops *ep5_ui_owner_ops(void);

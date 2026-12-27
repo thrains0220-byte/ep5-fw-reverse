@@ -134,41 +134,33 @@ int ep5_art_bridge_show(struct ep5_art_bridge *bridge, const struct ep5_camera_u
         return 0;
     ep5_copy_bytes(bridge->stock_payload, previous, sizeof previous);
 
-    /* Publish our page, then point the visible row ids at our labels. */
-    if (!stock_publish(bridge->table.payload))
-        return 0;
-
+    /* Validate every visible id before either global is changed. A partial
+     * install cannot be restored by restore() until active is set. */
     volatile uint32_t *entries = (volatile uint32_t *)(uintptr_t)base;
     const unsigned first = (page->cursor / EP5_UI_PAGE_VISIBLE_ROWS) * EP5_UI_PAGE_VISIBLE_ROWS;
     unsigned rows = 0;
     unsigned i;
-    for (i = 0; i < EP5_ART_BRIDGE_ROWS; i++) {
+    for (i = 0; i < EP5_ART_BRIDGE_ROWS && first+i<page->count; i++) {
         const unsigned at = 16u + 4u * i;
         uint16_t id = (uint16_t)(bridge->table.payload[at] |
                                  ((uint16_t)bridge->table.payload[at + 1u] << 8));
-        if (!id)
-            break;
-        if (id >= EP5_ART_BRIDGE_ID_LIMIT) {
-            restore(bridge);
+        if (!id || id >= EP5_ART_BRIDGE_ID_LIMIT)
             return 0;
-        }
         /* Two rows naming one id would draw one label twice: refuse instead. */
         unsigned k;
         for (k = 0; k < rows; k++) {
-            if (bridge->id[k] == id) {
-                restore(bridge);
-                return 0;
-            }
+            if (bridge->id[k] == id) return 0;
         }
         copy_label(bridge->label[rows], page->rows[first + i].label);
         bridge->id[rows] = id;
-        bridge->saved_entry[rows] = entries[id];
-        entries[id] = (uint32_t)(uintptr_t)bridge->label[rows];
         rows++;
     }
-    if (!rows) {
-        restore(bridge);
+    if (!rows || !stock_publish(bridge->table.payload))
         return 0;
+    for (i=0; i<rows; ++i) {
+        uint16_t id=bridge->id[i];
+        bridge->saved_entry[i]=entries[id];
+        entries[id]=(uint32_t)(uintptr_t)bridge->label[i];
     }
     bridge->rows = (uint8_t)rows;
     bridge->base = base;

@@ -80,7 +80,7 @@ def silver_print():
     return struct.pack(f"<{VALUES}H", *values)
 
 
-def camera_pair(root):
+def camera_pair(root, *, pinhole_pair=False):
     # Data only. The module manifest still uses an immutable 17-grid seed.
     folder = root / "EP5LUT"
     modules = root / "EP5MODS"
@@ -103,21 +103,27 @@ def camera_pair(root):
     (folder / "UI.EP5").write_bytes(head + struct.pack("<II", zlib.crc32(head),
                                                       zlib.crc32(cfg)) + cfg)
     modules.mkdir()
-    (modules / "LIST.TXT").write_bytes(b"LUT.E5P L0000001.LUT\n")
-    (modules / "L0000001.LUT").write_bytes((folder / "L0000001.LUT").read_bytes())
+    # The optional stock selector needs both verified tables resident.
+    # UI.EP5 always preloads Warm, so use Silver as the immutable seed.
+    seed = "L0000002.LUT" if pinhole_pair else "L0000001.LUT"
+    (modules / "LIST.TXT").write_bytes(f"LUT.E5P {seed}\n".encode("ascii"))
+    (modules / seed).write_bytes((folder / seed).read_bytes())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cube", nargs="?", type=Path)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--camera-pair", action="store_true",
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--pinhole-pair", action="store_true",
+                          help="Data only for EP5_PHOTO_PINHOLE_PAIR=1 (Silver seed, Warm preload)")
+    profiles.add_argument("--camera-pair", action="store_true",
                         help="Write EP5LUT presets and EP5MODS seed/manifest (no executables)")
     args = parser.parse_args()
-    if args.camera_pair:
+    if args.camera_pair or args.pinhole_pair:
         if args.cube:
-            parser.error("--camera-pair takes no cube")
-        camera_pair(args.out)
+            parser.error("preset pairs take no cube")
+        camera_pair(args.out, pinhole_pair=args.pinhole_pair)
         return
     if args.cube:
         with args.cube.open(encoding="utf-8-sig") as stream:

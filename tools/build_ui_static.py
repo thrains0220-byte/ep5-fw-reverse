@@ -42,14 +42,13 @@ if ART_ENABLED:
 UI_BASE = 0x7E120080
 UI_LIMIT = 0x7E128000
 if ART_ENABLED:
-    # Audited W18/W19 ART closure (opt-in): initialized 27,144 B
-    # (text 24,268 + rodata 2,872 + data 4) and BSS 4,896 B (the ART bridge state).
-    MODULE_INITIALIZED = 27428
-    MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 24552, 2872, 4, 4896
+    # ART uses section GC, retaining the plugin stop entry and static guard.
+    MODULE_INITIALIZED = 21584
+    MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 19644, 1940, 0, 4980
 else:
     # Dynamic preload UI module, GCC 14.3.0 MN103 link (without static entry).
-    MODULE_INITIALIZED = 26524
-    MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 23648, 2872, 4, 4284
+    MODULE_INITIALIZED = 27428
+    MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 24536, 2888, 4, 4284
 MODULE_MEMORY = MODULE_INITIALIZED + MODULE_BSS
 # The static build adds the entry stub and its 4-byte `.data` guard word.
 STUB_ALLOWANCE = 256
@@ -117,6 +116,8 @@ def build_ui_static(out_dir):
          "-fno-pic", "-fno-common", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
          "-fno-tree-loop-distribute-patterns", "-Wall", "-Wextra", "-Werror", "-nostdlib",
          "-fno-jump-tables", "-Wl,--strip-debug",
+         *(("-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections,-u,_ep5_plugin_stop")
+           if ART_ENABLED else ()),
          "-DEP5_CAMERA_UI_ART_ENABLE=%d" % (1 if ART_ENABLED else 0),
          "-I", ROOT / "firmware", "-I", ROOT / "firmware/core", *sources, "-T", script,
          "-Wl,--no-relax,--no-undefined", "-lgcc", "-o", elf)
@@ -152,7 +153,7 @@ def build_ui_static(out_dir):
         raise ValueError("UI static layout is not the audited module: rodata %d/%d, bss %d/%d"
                          % (rodata, MODULE_RODATA, bss, MODULE_BSS))
     if data != MODULE_DATA + 4:
-        raise ValueError("unexpected .data: %d B (expected the 4 B module data + 4 B guard)" % data)
+        raise ValueError("unexpected .data: %d B (expected the module data + 4 B guard)" % data)
     if not MODULE_TEXT <= text <= MODULE_TEXT + STUB_ALLOWANCE:
         raise ValueError("unexpected .text: %d B (audited %d B + <=%d B entry stub)"
                          % (text, MODULE_TEXT, STUB_ALLOWANCE))
@@ -178,11 +179,12 @@ def build_ui_static(out_dir):
             symbols["_state"] != UI_BASE + initialized:
         raise ValueError("module state is not the first .bss object at %#x" % symbols["_state"])
     header = (ROOT / "firmware/core/native_api.h").read_text(encoding="utf-8")
-    pinned = re.search(r"#define\s+EP5_UI_CTX_OFFSET\s+(0x[0-9a-fA-F]+|\d+)", header)
+    pin = "EP5_UI_ART_CTX_OFFSET" if ART_ENABLED else "EP5_UI_CTX_OFFSET"
+    pinned = re.search(rf"#define\s+{pin}\s+(0x[0-9a-fA-F]+|\d+)", header)
     if not pinned or int(pinned.group(1), 0) != initialized:
         raise ValueError("EP5_UI_CTX_OFFSET does not match the image span %d B" % initialized)
     report = dict(
-        module="camera_ui",
+        module="camera_ui", art_enabled=ART_ENABLED,
         placement="static in the delivered MAIN overlay at a fixed base (no loader, no relocation)",
         base=UI_BASE, limit=UI_LIMIT, region_bytes=UI_LIMIT - UI_BASE,
         entry=UI_BASE,

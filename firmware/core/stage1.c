@@ -147,7 +147,13 @@ void ep5_core_file_tick(void)
     if(bootstrap.phase==EP5_CORE_START)advance(EP5_LOAD_ADDON);
 }
 void ep5_core_before_send(uint8_t *packet,const uint8_t *context,uint8_t *request,const uint8_t *frame)
-{const struct ep5_native_ops *o=bootstrap.ops;if(o)o->before_send(packet,context,request,frame);}
+{
+    const struct ep5_native_ops *o=bootstrap.ops;
+    if(!o)return;
+    /* The stock REC send site also runs when the effect is bypassed. */
+    ep5_ui_owner_capture();
+    o->before_send(packet,context,request,frame);
+}
 uint32_t ep5_core_sent(uint32_t status)
 {const struct ep5_native_ops *o=bootstrap.ops;return o?o->sent(status):status;}
 int32_t ep5_core_wait(const uint8_t *context,uint8_t *reply)

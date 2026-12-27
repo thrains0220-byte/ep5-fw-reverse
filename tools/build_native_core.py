@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -12,7 +13,13 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.check_mn103_lut import X,checked
 from tools import stock_identity
-from tools.build_ui_static import UI_BASE, UI_LIMIT, build_ui_static
+from tools.build_ui_static import ART_ENABLED, UI_BASE, UI_LIMIT, build_ui_static
+
+PINHOLE_PAIR = os.environ.get('EP5_PHOTO_PINHOLE_PAIR', '0') == '1'
+if PINHOLE_PAIR and ART_ENABLED:
+    raise ValueError('Choose either stock pinhole selection or the ART UI')
+PROFILE_FLAGS = ['-DEP5_CAMERA_UI_ART_ENABLE=%d' % ART_ENABLED,
+                 '-DEP5_PHOTO_PINHOLE_PAIR=%d' % PINHOLE_PAIR]
 
 BASE,LIMIT=0x7e12a000,0x7e12f000
 STAGE1_BASE,STAGE1_LIMIT=0x7e128010,BASE
@@ -297,6 +304,8 @@ def build_stage1(out, stock, ui_static=None):
         ui_static=out/'ui-static'
     else:
         ui=json.loads((Path(ui_static)/'ui-static.json').read_text())
+    if ui.get('art_enabled', False) != ART_ENABLED:
+        raise ValueError('UI and Stage1 foreground profiles differ')
     ui_raw=(Path(ui_static)/'ui-static.bin').read_bytes()
     if hashlib.sha256(ui_raw).hexdigest()!=ui['bin_sha256']:
         raise ValueError('UI static image does not match its manifest')
@@ -309,7 +318,7 @@ def build_stage1(out, stock, ui_static=None):
     sources=[ROOT/'firmware'/name for name in ('core/native_veneers.S','core/stage1.c',
         'core/bootstrap.c','core/boot_policy.c','core/boot_status.c','core/ep5_rec_io.S',
         'ep5_art_finish.S','core/runtime.c','core/ui_owner.c','core/ui_art_bank.c','core/ui_stat.c')]
-    flags=['-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
+    flags=[*PROFILE_FLAGS,'-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
            '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
            '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']
     elf,flat=out/'stage1.elf',out/'stage1.flat'
@@ -412,7 +421,7 @@ def build_runtime(out):
         'core/startup.c','core/module_manager.c','core/photo_core.c','core/plugin_loader.c',
         'core/boot_policy.c','core/dma_guard.c','core/runtime.c','film.c',
         'core/camera_ui_service.c')]
-    flags=['-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
+    flags=[*PROFILE_FLAGS,'-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
            '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
            '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']
     elf,flat=out/'core.elf',out/'core.flat'

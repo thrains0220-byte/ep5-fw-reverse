@@ -37,6 +37,8 @@ def build_camera_ui(out_dir):
     # the packaged ELF carries only allocated sections and their relocations.
     report = build_plugin(entry, out / "UI.ep5p", extra,
                           ("-fno-jump-tables", "-Wl,--strip-debug",
+                           *(("-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections,-u,_ep5_plugin_stop")
+                             if ART_ENABLED else ()),
                            "-DEP5_CAMERA_UI_ART_ENABLE=%d" % (1 if ART_ENABLED else 0)))
     report.update(
         module="camera_ui",
