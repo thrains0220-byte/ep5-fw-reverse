@@ -1,0 +1,14 @@
+# Local firmware images, unpacked blocks and trace dumps must never be committed.
+# Character classes make the image/ROM/trace rules case-insensitive even on
+# case-sensitive filesystems.
+*.[Bb][Ii][Nn]
+*.[Rr][Oo][Mm]
+unpacked/
+out/
+traces/
+trace.json
+trace.txt
+*.[Tt][Rr][Aa][Cc][Ee].[Jj][Ss][Oo][Nn]
+*.[Tt][Rr][Aa][Cc][Ee].[Tt][Xx][Tt]
+__pycache__/
+*.pyc
