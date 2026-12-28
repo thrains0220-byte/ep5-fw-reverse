@@ -1,8 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Profile-specific E-P5 1.8 integration. Only ordinary CPU0 REC_IMAGE ART,
- * pinhole I (I/II in the optional pair profile), full-size 4:3 stills.
- * Other paths, including pinhole III with its stock effect, pass through.
- * No file operations occur in the capture/JPEG callbacks. */
+ * full-size 4:3 stills. Other paths pass through unchanged. No file
+ * operations occur in the capture/JPEG callbacks. */
 #include "native_api.h"
 #include "startup.h"
 #include "plugin_config.h"
@@ -24,10 +23,6 @@ static struct {
     struct ep5_startup startup;
     struct ep5_rec_bridge rec;
     struct ep5_photo_core *published,*reader;
-#if EP5_PHOTO_PINHOLE_PAIR
-    uint8_t pair_status;
-    const uint16_t *warm; /* verified FILEFGND snapshot for consecutive shots */
-#endif
     struct ep5_boot_policy policy;
     struct ep5_buf_guard guard;
     uint32_t medium,arena_used,retry,ui_busy;
@@ -214,10 +209,6 @@ static void publish(void *ctx,struct ep5_photo_core *core,uint32_t medium)
     (void)ctx;uint32_t psw=boot->lock();
     /* Never arm a frame before the menu has read its configuration. */
     if(core) core->bypass_mask=0xffu;
-#if EP5_PHOTO_PINHOLE_PAIR
-    state.warm=0;
-    state.pair_status=0;
-#endif
     state.published=core;state.medium=medium;boot->unlock(psw);
 }
 static int quiescent(void *ctx,const struct ep5_photo_core *core)
@@ -227,9 +218,6 @@ static int quiescent(void *ctx,const struct ep5_photo_core *core)
 static void leave_reader(void)
 {
     uint32_t psw=boot->lock();
-#if EP5_PHOTO_PINHOLE_PAIR
-    if(state.reader)state.reader->lut_table17=state.warm;
-#endif
     state.reader=0;
     boot->unlock(psw);
 }
@@ -241,11 +229,6 @@ static void report_failure(void)
 /* FILEFGND snapshots the completed UI step. Match by manifest
  * owner, never by effect registration order. Only resident, verified LUTs
  * participate. A reader freezes this decision through the terminal callback. */
-#if EP5_PHOTO_PINHOLE_PAIR
-/* U field 4 in EP5UI.STAT. Zero means no completed sync yet. */
-enum { PAIR_CONFIG_PENDING=1, PAIR_CONFIG_MISSING, PAIR_CONFIG_INVALID,
-       PAIR_OFF, PAIR_LOADING, PAIR_UNAVAILABLE, PAIR_READY };
-#endif
 static void sync_photo_menu(const struct ep5_ui_activation *a)
 {
     struct ep5_photo_core *core=&state.startup.core;
@@ -254,30 +237,10 @@ static void sync_photo_menu(const struct ep5_ui_activation *a)
     uint8_t bypass=0xffu, lut=0;
     uint16_t amount=0;
     const uint16_t *table=0;
-#if EP5_PHOTO_PINHOLE_PAIR
-    unsigned status=ui && ui->cfg_state==EP5_UI_CFG_FAILED ?
-        PAIR_CONFIG_INVALID : PAIR_CONFIG_PENDING;
-#endif
     if(ui && a->ops && a->ops->effect_allowed && a->ops->capture &&
        a->mount && a->mount==ui->mount && ui->cfg_seq &&
        ui->cfg_state!=EP5_UI_CFG_LOADING && ui->cfg_state!=EP5_UI_CFG_FAILED) {
         int chosen=a->ops->capture(a->ctx,a->mount,&choice);
-#if EP5_PHOTO_PINHOLE_PAIR
-        /* One LUT module only. The startup asset is Silver and the normal
-         * card preloader supplies Warm. Reject stale/custom pairings. */
-        const struct ep5_startup_asset *seed=&state.startup.slots[0].asset;
-        chosen=chosen && state.startup.count==1 && core->count==1 &&
-            seed->kind==EP5_ASSET_LUT && seed->values==EP5_LUT_VALUES &&
-            seed->number==2 && seed->crc==0x4073bcebu &&
-            choice.bank==1 && choice.look.number==1 && choice.look.look_crc==0x3a82b352u &&
-            choice.look.picture_mode==100 && choice.look.variant==1 && ui->cfg.lut_slot==1;
-        if(ui->cfg_state==EP5_UI_CFG_IDLE) status=PAIR_CONFIG_MISSING;
-        else if(ui->cfg.master_off || !(ui->cfg.plugin_mask&1u) || !ui->cfg.lut_amount_q8)
-            status=PAIR_OFF;
-        else if(!chosen) status=PAIR_CONFIG_INVALID;
-        else status=ui->preload.status==EP5_LUT_JOB_BUSY ? PAIR_LOADING : PAIR_UNAVAILABLE;
-        chosen=chosen && (status==PAIR_LOADING || status==PAIR_UNAVAILABLE);
-#endif
         int enabled_lut=0,disabled_lut=0;
         if(chosen && choice.mount==a->mount && choice.bank && choice.bank<=EP5_LUT_BANK_COUNT &&
            choice.look.number && choice.look.number<=16 && choice.look.amount_q8<=256)
@@ -323,12 +286,7 @@ static void sync_photo_menu(const struct ep5_ui_activation *a)
         core->lut_mask=lut;
         core->lut_amount_q8=amount;
         core->lut_table17=table;
-#if EP5_PHOTO_PINHOLE_PAIR
-        state.warm=table;
-        state.pair_status=table && lut==1 ? PAIR_READY : status;
-#else
         if(ui) ui->active_slot=table && lut && choice.bank==1 ? ui->cfg.lut_slot : 0;
-#endif
     }
     boot->unlock(psw);
 }
@@ -352,10 +310,6 @@ static uint32_t ui_tick(struct ep5_ui_activation *activation)
     uint32_t flags=ep5_camera_ui_service_tick(&state.startup.core,state.medium,
                                               state.startup.count,activation);
     if(activation && activation->ops && activation->ctx && activation->mount==ep5_ui_service_state.mount) {
-#if EP5_PHOTO_PINHOLE_PAIR
-        /* Report the last completed publication, never an in-progress job. */
-        activation->flags|=(uint32_t)state.pair_status<<8;
-#endif
         struct ep5_camera_ui *ui=activation->ctx;
         /* A 17-grid startup file leaves room for two disjoint tables inside
          * the existing 33-grid allocation. Never overwrite the pinned asset. */
@@ -437,25 +391,6 @@ static int reserve_photo(struct ep5_photo_core *core,uintptr_t context,uint8_t *
     return ep5_rec_begin(&state.rec,core,context,request,16,4608,3456)==EP5_CORE_OK;
 }
 
-#if EP5_PHOTO_PINHOLE_PAIR
-/* docs/T2_NATIVE_PATHS.md:9-10 and tests/test_native_film_route.py.
- * Same stock pinhole family only. Never infer a variant from a GUI row.
- * Called with the reader lease held. No I/O or lookup during exposure. */
-static int reserve_pair(struct ep5_photo_core *core,uintptr_t context,uint8_t *request,
-                        uint16_t mode,const uint8_t *settings)
-{
-    if(settings[17471]!=105 ||
-       !((mode==73 && settings[18147]==1) || (mode==106 && settings[18147]==2)) ||
-       core->lut_mask!=1 || !state.warm || core->lut_table17!=state.warm)
-        return 0;
-    /* Validate the resident cache and reserve the request first. A null
-     * override selects the plugin's immutable seed until leave_reader(). */
-    if(!reserve_photo(core,context,request))return 0;
-    if(mode==106)core->lut_table17=0;
-    return 1;
-}
-#endif
-
 static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[16],const uint8_t *frame)
 {
     if(!cpu0()||!packet||!context||!request||!frame||state.rec.phase!=EP5_REC_IDLE||
@@ -464,11 +399,7 @@ static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[1
        word(frame+44)!=0x7e3f242fu||half(frame+44+104)!=0x1001u||
        half(frame+44+166)!=0||half(frame+44+128)!=1||
        half(packet)!=1||half(packet+2)!=3||half(packet+4)||
-#if EP5_PHOTO_PINHOLE_PAIR
-       (half(packet+6)!=73 && half(packet+6)!=106)||
-#else
        ep5_photo_carrier_for(half(packet+6))!=EP5_CARRIER_ART_PINHOLE_I||
-#endif
        word(packet+76)||packet[96]!=1||packet[157])return;
     const uint8_t *settings=(const uint8_t *)(uintptr_t)word(context+84);
     if(!settings||half(settings+17442))return;
@@ -477,11 +408,7 @@ static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[1
     if(core&&!state.reader&&!state.ui_busy)state.reader=core;else core=0;
     boot->unlock(psw);
     if(!core)return;
-#if EP5_PHOTO_PINHOLE_PAIR
-    if(!reserve_pair(core,(uintptr_t)context,request,half(packet+6),settings)) {
-#else
     if(!reserve_photo(core,(uintptr_t)context,request)) {
-#endif
         leave_reader();return;
     }
     packet[6]=packet[7]=0;

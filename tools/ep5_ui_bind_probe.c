@@ -1,22 +1,20 @@
-/* W13 key/render binding probe on the pinned E-P5 MN103 model.
+/* W13 key binding probe on the pinned E-P5 MN103 model.
  *
  * Runs the REAL delivered overlay - the patched MAIN image that already carries
- * the camera-UI module, the W12 activation and the W13 cave veneers - and the
+ * the camera-UI module, the W12 activation and the W13 key veneer - and the
  * W13 target fixture (tests/fixtures/ui_bind_target.c, built by the pinned
- * mn10300-elf toolchain). Three phases:
+ * mn10300-elf toolchain). Two phases:
  *
  *   A. the owner decision functions on the target ABI (arm through the real
- *      ep5_ui_owner_tick, closed/foreground/capture/draw-failure cases);
+ *      ep5_ui_owner_tick, closed/foreground/capture cases and the file-task
+ *      redraw into the bound surface);
  *   B. the real GUI message-loop dispatch site 0x7eab7b4f: an event the UI does
  *      not recognise must reach the stock dispatcher 0x7eab7761 with object,
- *      event and both parameters unchanged; an event the UI owns must not;
- *   C. the real Disp_LayerCustom body entered through the W13 render veneer:
- *      a foreground page is drawn into the fixture surface, a background /
- *      captured / surface-less / refused draw is not, and in every case the
- *      stock body still posts its own layered update (fallback = stock picture).
+ *      event and both parameters unchanged; an event the UI owns must not.
  *
- * Synthetic mappings and a synthetic camera-UI service only: no camera, no card,
- * no real display task. physical_camera_test stays false. */
+ * The retired Disp_LayerCustom render hook stays stock (checked by the
+ * validator). Synthetic mappings and a synthetic camera-UI service only: no
+ * camera, no card, no real display task. physical_camera_test stays false. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -236,68 +234,11 @@ static int run_key(uint32_t event, uint32_t p1, uint32_t p2)
     return stock_cb_hit;
 }
 
-/* ---- phase C: the real Disp_LayerCustom body through the render veneer ---- */
-static void patch_ret(uint32_t address, uint8_t regs, uint8_t imm8)
-{
-    uint8_t *p = mem_host(address, 3);
-    p[0] = 0xdf; p[1] = regs; p[2] = imm8;
-}
-
-static void build_render_scene(void)
-{
-    patch_ret(0x7e34dcf1u, 0x00, 4);
-    patch_ret(0x7e34dd16u, 0x80, 8);
-    patch_ret(0x7e35477fu, 0xf0, 24);
-    patch_ret(0x7e354852u, 0xf0, 56);
-    patch_ret(0x7e34e1ddu, 0xf0, 32);
-    patch_ret(0x7e388266u, 0x00, 0);
-    uint8_t *p = mem_host(0x7e34e1a1u, 11);
-    p[0] = 0xfc; p[1] = 0xcc;
-    p[2] = BUF & 0xff; p[3] = (BUF >> 8) & 0xff;
-    p[4] = (BUF >> 16) & 0xff; p[5] = (BUF >> 24) & 0xff;
-    p[6] = 0x60; p[7] = 0x61; p[8] = 0xdf; p[9] = 0x00; p[10] = 0x00;
-    wr8(DISP_STATE, 0);
-
-    wr8(BG + 0, 10); wr8(BG + 1, 20); wr8(BG + 2, 30);
-    wr16(AREA + 0, 320); wr16(AREA + 2, 240);
-    wr32(LAYER + 0, AREA);
-    wr32(LAYER + 4, AREA);
-    wr32(LAYER + 8, AREA);
-    wr32(LAYER + 12, AREA);
-    wr32(LAYER + 16, AREA);
-    wr32(LAYER + 20, 0);
-    wr32(LAYER + 24, 0);
-    wr8(LAYER + 28, 1);
-    wr32(PARAM + 0, BG);
-    for (unsigned i = 1; i <= 6; ++i) wr32(PARAM + 4 * i, LAYER);
-    wr32(PARAM + 28, 0);
-    wr8(PARAM + 32, 0);
-    wr8(PARAM + 33, 0);
-}
-
-/* 1 = the stock body ran and posted its own update (fallback is intact). */
-static int run_render(void)
-{
-    svc_hit = 0;
-    build_render_scene();
-    /* the stock caller shape: call 0x7e34e5ee,[d2,d3,a2,a3],80 */
-    wr8(CALLER, 0xdd);
-    wr32(CALLER + 1, LAYERCUSTOM - CALLER);
-    wr8(CALLER + 5, 0xf0);
-    wr8(CALLER + 6, 80);
-    reset_cpu(CALLER, FRAME);
-    cpus[0].regs[REG_A0] = PARAM;
-    cpu_run(400000, 0);
-    if (!stopped || cpus[0].regs[REG_PC] != CALLER + 7) return 0;
-    if (cpus[0].regs[REG_SP] != FRAME) return 0;
-    return svc_hit;
-}
-
 int main(int argc, char **argv)
 {
-    if (argc != 11) {
+    if (argc != 10) {
         fprintf(stderr, "usage: %s <overlay> <fixture.bin> <probe-entry> <state-entry> "
-                        "<tick> <surface> <key> <render> <armed> <queued>\n", argv[0]);
+                        "<tick> <surface> <key> <armed> <queued>\n", argv[0]);
         return 2;
     }
     FILE *f = fopen(argv[1], "rb");
@@ -317,7 +258,7 @@ int main(int argc, char **argv)
     wr32(CONFIG + 8, (uint32_t)strtoul(argv[7], NULL, 0));
     wr32(CONFIG + 12, (uint32_t)strtoul(argv[8], NULL, 0));
     wr32(CONFIG + 16, (uint32_t)strtoul(argv[9], NULL, 0));
-    wr32(CONFIG + 20, (uint32_t)strtoul(argv[10], NULL, 0));
+    wr32(CONFIG + 20, 0);
 
     /* ---- phase A: the decision functions on the target ABI ---- */
     if (!check(run_fixture(probe_entry, 0), "phase A did not stop at its sentinel"))
@@ -333,9 +274,8 @@ int main(int argc, char **argv)
     check(mem_rd(RESULT + 12, 4) == 0, "closed navigation stays stock");
     check(mem_rd(RESULT + 16, 4) == 1, "OK is the UI's while closed");
     check(mem_rd(RESULT + 20, 4) == 1, "OK was queued, not applied inline");
-    check(mem_rd(RESULT + 24, 4) == 0, "background: the display site draws nothing");
     check(mem_rd(RESULT + 80, 4) == 0, "the file tick drained the queue");
-    check(mem_rd(RESULT + 28, 4) == 1, "foreground: the display site draws the page");
+    check(mem_rd(RESULT + 28, 4) == 1, "foreground: the file-task redraw draws the page");
     check(mem_rd(RESULT + 32, 4) > 0 && mem_rd(RESULT + 36, 4) > 0,
           "the module wrote into the borrowed surface");
     check(mem_rd(RESULT + 40, 4) == 0, "a capture disarms the hook");
@@ -343,7 +283,7 @@ int main(int argc, char **argv)
     check(mem_rd(RESULT + 48, 4) == 0, "nothing draws during a capture");
     check(mem_rd(RESULT + 52, 4) == 0, "a capture drops the stale queue");
     check(mem_rd(RESULT + 56, 4) == 1, "keys are the UI's again after an idle tick");
-    check(mem_rd(RESULT + 60, 4) == 1, "the re-armed display site draws");
+    check(mem_rd(RESULT + 60, 4) == 1, "the re-armed file-task redraw draws");
     check(mem_rd(RESULT + 64, 4) == 0, "a refused draw reports stock");
     check(mem_rd(RESULT + 68, 4) == 0 && mem_rd(RESULT + 72, 4) == 0,
           "a refused draw writes nothing");
@@ -377,42 +317,6 @@ int main(int argc, char **argv)
     key_returns[5] = run_key(0x9004u, 0x66666666u, P2);
     check(key_returns[5] == 1, "UP during a capture reaches stock");
 
-    /* ---- phase C: the render veneer in front of the real draw body ---- */
-    check(run_fixture(state_entry, 1), "foreground state did not stop");
-    uint32_t fills = mem_rd(fills_addr, 4), texts = mem_rd(texts_addr, 4);
-    check(run_render() == 1, "foreground: the stock body still posts its update");
-    check(svc_hit && svc_d1 == 6 && svc_a1 == API_STRING,
-          "the draw service was reached with the stock contract");
-    check(svc_a0 >= STACK_BASE && svc_a0 < STACK_BASE + STACK_SIZE,
-          "the marshaled layer struct lives in the display frame");
-    check(mem_rd(fills_addr, 4) > fills && mem_rd(texts_addr, 4) > texts,
-          "the foreground page was drawn into the surface");
-    check(cpus[0].regs[REG_SP] == FRAME, "the frame-80 return restored SP");
-
-    check(run_fixture(state_entry, 0), "background state did not stop");
-    fills = mem_rd(fills_addr, 4); texts = mem_rd(texts_addr, 4);
-    check(run_render() == 1, "background: the stock update still happens");
-    check(mem_rd(fills_addr, 4) == fills && mem_rd(texts_addr, 4) == texts,
-          "background: the surface is untouched");
-
-    check(run_fixture(state_entry, 2), "capture state did not stop");
-    fills = mem_rd(fills_addr, 4); texts = mem_rd(texts_addr, 4);
-    check(run_render() == 1, "capture: the stock update still happens");
-    check(mem_rd(fills_addr, 4) == fills && mem_rd(texts_addr, 4) == texts,
-          "capture: the surface is untouched");
-
-    check(run_fixture(state_entry, 3), "draw-failure state did not stop");
-    fills = mem_rd(fills_addr, 4); texts = mem_rd(texts_addr, 4);
-    check(run_render() == 1, "a refused draw still lets stock draw");
-    check(mem_rd(fills_addr, 4) == fills && mem_rd(texts_addr, 4) == texts,
-          "a refused draw writes nothing");
-
-    check(run_fixture(state_entry, 4), "surface-less state did not stop");
-    fills = mem_rd(fills_addr, 4); texts = mem_rd(texts_addr, 4);
-    check(run_render() == 1, "without a surface stock still draws");
-    check(mem_rd(fills_addr, 4) == fills && mem_rd(texts_addr, 4) == texts,
-          "without a surface nothing is drawn");
-
     unsigned owned=0, passed=0;
     for (unsigned i = 0; i < 6; ++i) {
         if (key_returns[i] == 1) ++passed;
@@ -428,8 +332,7 @@ int main(int argc, char **argv)
         return 1;
     }
     printf("{\"key_site\":\"0x7eab7b61\",\"key_stock_dispatch\":\"0x7eab7761\","
-           "\"key_continuation\":\"0x7eab7b66\",\"render_site\":\"0x7e34e5ee\","
-           "\"render_body\":\"0x7e34e5f8\",\"draw_service\":\"0x7e354e62\","
+           "\"key_continuation\":\"0x7eab7b66\",\"render_site\":\"stock\","
            "\"owned_keys_skipped_stock\":%u,\"stock_keys_passed\":%u,"
            "\"capture_rejects\":1,\"draw_refusals_fall_back\":2,"
            "\"foreground_pages_drawn\":1,\"background_draws\":0,"

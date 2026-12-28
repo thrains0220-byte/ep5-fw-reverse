@@ -1,5 +1,7 @@
 # EP5 机内 UI 按键/绘制绑定 V1（W13）
 
+> **Ticket 04 Prefactoring 备注：** 废弃自绘覆盖层的 `Disp_LayerCustom` 渲染 hook（`_ep5_render_entry` / `ep5_ui_owner_render`）已从主线移除，`0x7e34e5ee` 保持原厂字节；按键 hook（`0x7eab7b61`）与本文其余 W13 历史记录保留。
+
 分支 `thrains0220-byte/ep5-w13-ui-hooks`，基线 `bcbe5cc`（W12 激活门禁），
 合入 W12 最终 tip `f87d54d` 后交付。状态图例：**proven-static** = 固定镜像
 反汇编/链接产物证明；**proven-model** = 固定 MAIN 叠加镜像在 E-M10 MN103 CPU

@@ -15,7 +15,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 CARD = ROOT / "looks/EP5-Caduceus29-OneCard-FX.zip"
-MODULES = ("camera_ui", "camera_ui_gui", "camera_ui_art", "ui_page", "lut_camera_menu",
+MODULES = ("camera_ui", "camera_ui_gui", "lut_camera_menu",
            "lut_bank", "lut_job", "lut_menu", "lut_menu_index", "look_store",
            "lut_menu_adapter", "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
 MARKERS = ("START_OK", "SERVICE_OK", "LUT_OK", "FILM_OK", "PLUGINS_OK", "OFF_OK",
@@ -32,7 +32,6 @@ class UiPluginSmokeTest(unittest.TestCase):
         cls.dir = Path(tmp.name)
         cls.binary = cls.dir / "ui_plugin_smoke"
         subprocess.run(["cc", "-std=c99", "-O2", "-Wall", "-Wextra", "-Werror",
-                        "-DEP5_CAMERA_UI_ART_ENABLE=0",
                         "-DEP5_UI_HOST_SMOKE",
                         "-I", ROOT / "firmware", ROOT / "tests/test_ui_plugin.c",
                         ROOT / "plugins/ui/plugin.c",

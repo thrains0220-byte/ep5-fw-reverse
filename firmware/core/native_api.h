@@ -2,12 +2,6 @@
 #ifndef EP5_NATIVE_CORE_API_H
 #define EP5_NATIVE_CORE_API_H
 #include "plugin_api.h"
-#ifndef EP5_PHOTO_PINHOLE_PAIR
-#define EP5_PHOTO_PINHOLE_PAIR 0
-#endif
-#if EP5_PHOTO_PINHOLE_PAIR && (EP5_CAMERA_UI_ART_ENABLE || EP5_UI_ART_BANK_ENABLE)
-#error "Stock pinhole selection requires unmodified ART rows and stock controls"
-#endif
 #define EP5_BOOT_ABI 1u
 #define EP5_STAGE1_BASE 0x7e128010u
 #define EP5_RUNTIME_BASE 0x7e12a000u
@@ -34,14 +28,8 @@
  * and that span is pinned at 27,720 B here; a UI image that moves fails the
  * build instead of handing the core a stale context.
  * `enum ep5_ui_service_phase` is never placed here: the core owns the state. */
-#define EP5_UI_ART_CTX_OFFSET 21876u
-#if EP5_CAMERA_UI_ART_ENABLE
-#define EP5_UI_CTX_OFFSET EP5_UI_ART_CTX_OFFSET
-#define EP5_UI_BSS_BYTES 4980u
-#else
 #define EP5_UI_CTX_OFFSET 27720u
 #define EP5_UI_BSS_BYTES 4284u
-#endif
 #define EP5_UI_CTX ((void *)(uintptr_t)(EP5_UI_BASE+EP5_UI_CTX_OFFSET))
 #define EP5_CORE_IMAGE_MAGIC 0x31433545u /* E5C1 */
 struct ep5_ui_activation;

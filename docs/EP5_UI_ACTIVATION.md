@@ -165,8 +165,8 @@ python -X utf8 -m unittest tests.test_ui_service -v
 
 ## 9. W13：原厂按键/绘制绑定（追加）
 
-W12 的激活链没有改动；W13 只是把 `ep5_ui_owner_key` 与
-`ep5_ui_owner_render` 接到 W8 已证的两个原厂 site：
+W12 的激活链没有改动；W13 曾把 `ep5_ui_owner_key` 与
+`ep5_ui_owner_render` 接到 W8 已证的两个原厂 site。**Ticket 04 Prefactoring 已移出废弃自绘覆盖层的 `Disp_LayerCustom` 渲染 hook（下文为 W13 历史记录）**，仅保留按键 hook 与核心服务契约：
 
 | site | stock 形态 | W13 |
 |---|---|---|

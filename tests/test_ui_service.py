@@ -32,8 +32,6 @@ SOURCES = [
     "plugins/ui/plugin.c",
     "firmware/camera_ui.c",
     "firmware/camera_ui_gui.c",
-    "firmware/camera_ui_art.c",
-    "firmware/ui_page.c",
     "firmware/lut_camera_menu.c",
     "firmware/lut_bank.c",
     "firmware/lut_job.c",
@@ -73,7 +71,6 @@ class UiServiceHostTests(unittest.TestCase):
         compiler = [ZIG, "cc", "-UNDEBUG"] if ZIG else [*cls.prefix, "cc"]
         result = subprocess.run([*compiler, "-std=c99", "-O1", "-Wall", "-Wextra",
                                  "-Werror", "-DEP5_UI_HOST_TEST", "-DEP5_UI_HOST_SMOKE",
-                                 "-DEP5_CAMERA_UI_ART_ENABLE=0",
                                  "-I", "firmware", "-I", "firmware/core", *SOURCES,
                                  "-o", cls.exe],
                                 cwd=ROOT, capture_output=True, timeout=300)

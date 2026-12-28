@@ -12,7 +12,7 @@
  * Two entry points, both `noreturn` so the host can start them with a plain PC +
  * stack and stop them at a sentinel:
  *
- *   ep5_probe()            the W13 key/render decision checks on the target ABI;
+ *   ep5_probe()            the W13 key decision checks on the target ABI;
  *   ep5_fixture_state(m)   arm/disarm the real owner before each stock-site case
  *                          in the host probe (m = W13_STATE_*).
  *
@@ -30,9 +30,8 @@
 #define CALL_TICK    ((ep5_tick_fn)CONFIG[0])
 #define CALL_SURFACE ((ep5_surface_fn)CONFIG[1])
 #define CALL_KEY     ((ep5_key_fn)CONFIG[2])
-#define CALL_RENDER  ((ep5_render_fn)CONFIG[3])
-#define CALL_ARMED   ((ep5_u32_fn)CONFIG[4])
-#define CALL_QUEUED  ((ep5_u32_fn)CONFIG[5])
+#define CALL_ARMED   ((ep5_u32_fn)CONFIG[3])
+#define CALL_QUEUED  ((ep5_u32_fn)CONFIG[4])
 
 /* Offsets the fixture publishes back so the host can drive the state between
  * stock-site cases without duplicating a single struct layout. */
@@ -47,15 +46,12 @@
 typedef uint32_t (*ep5_tick_fn)(const struct ep5_native_ops *);
 typedef void (*ep5_surface_fn)(const struct ep5_wheel_surface *);
 typedef int (*ep5_key_fn)(uint32_t, uint32_t);
-typedef int (*ep5_render_fn)(void);
 typedef uint32_t (*ep5_u32_fn)(void);
 
 enum {
     W13_STATE_CLOSED = 0,   /* armed, menu closed, drawable */
     W13_STATE_OPEN = 1,     /* armed, menu in the foreground */
-    W13_STATE_CAPTURE = 2,  /* core withholds the vtable: disarmed */
-    W13_STATE_DRAW_FAIL = 3,/* armed + open, the module refuses to draw */
-    W13_STATE_NO_SURFACE = 4/* armed + open, nothing bound to draw into */
+    W13_STATE_CAPTURE = 2   /* core withholds the vtable: disarmed */
 };
 
 static struct {
@@ -149,13 +145,11 @@ static void publish(void)
 __attribute__((section(".text.probe"), noreturn))
 void ep5_fixture_state(uint32_t mode)
 {
-    fixture.fg = mode == W13_STATE_OPEN || mode == W13_STATE_DRAW_FAIL ||
-                 mode == W13_STATE_NO_SURFACE;
+    fixture.fg = mode == W13_STATE_OPEN;
     fixture.capture = mode == W13_STATE_CAPTURE;
-    fixture.draw_result = mode != W13_STATE_DRAW_FAIL;
+    fixture.draw_result = 1;
     CALL_TICK(&nops);
-    if (mode == W13_STATE_NO_SURFACE) CALL_SURFACE(0);
-    else CALL_SURFACE(&surface);
+    CALL_SURFACE(&surface);
     if (mode == W13_STATE_OPEN) CALL_TICK(&nops); /* drain, keep armed */
     fixture.armed_seen = CALL_ARMED();
     fixture.queued_seen = CALL_QUEUED();
@@ -185,40 +179,49 @@ void ep5_probe(void)
     RESULT[4] = (uint32_t)CALL_KEY(0x900cu, 0);
     RESULT[5] = CALL_QUEUED();
 
-    /* 2. Background: the display site must not draw. */
-    RESULT[6] = (uint32_t)CALL_RENDER();
+    /* 2. Background: the idle tick drains the queued OK without drawing. */
     CALL_TICK(&nops); /* drains OK; the fixture open keeps fg at 0 */
     RESULT[20] = CALL_QUEUED();
 
-    /* 3. Foreground: the display site draws exactly once into the surface. */
+    /* 3. Foreground: the file-task redraw draws into the bound surface. */
     fixture.fg = 1;
-    CALL_TICK(&nops);
     fills = fixture.fills;
     texts = fixture.texts;
-    RESULT[7] = (uint32_t)CALL_RENDER();
+    CALL_SURFACE(&surface); /* marks the page dirty on the file task */
+    CALL_TICK(&nops);
+    RESULT[7] = fixture.fills > fills ? 1u : 0u;
     RESULT[8] = fixture.fills - fills;
     RESULT[9] = fixture.texts - texts;
 
-    /* 4. A capture disarms: keys and draws return to stock. */
+    /* 4. A capture disarms: keys and redraws return to stock. */
     fixture.capture = 1;
     CALL_TICK(&nops);
     RESULT[10] = CALL_ARMED();
     RESULT[11] = (uint32_t)CALL_KEY(0x9006u, 0);
-    RESULT[12] = (uint32_t)CALL_RENDER();
+    fills = fixture.fills;
+    texts = fixture.texts;
+    CALL_SURFACE(&surface);
+    CALL_TICK(&nops);
+    RESULT[12] = fixture.fills > fills || fixture.texts > texts ? 1u : 0u;
     RESULT[13] = CALL_QUEUED();
 
     /* 5. An idle tick re-arms and the key belongs to the UI again. */
     fixture.capture = 0;
     CALL_TICK(&nops);
     RESULT[14] = (uint32_t)CALL_KEY(0x9006u, 0);
+    fills = fixture.fills;
+    texts = fixture.texts;
+    CALL_SURFACE(&surface);
     CALL_TICK(&nops);
-    RESULT[15] = (uint32_t)CALL_RENDER();
+    RESULT[15] = fixture.fills > fills ? 1u : 0u;
 
     /* 6. A module that refuses to draw reports stock and writes nothing. */
     fixture.draw_result = 0;
     fills = fixture.fills;
     texts = fixture.texts;
-    RESULT[16] = (uint32_t)CALL_RENDER();
+    CALL_SURFACE(&surface);
+    CALL_TICK(&nops);
+    RESULT[16] = fixture.fills > fills || fixture.texts > texts ? 1u : 0u;
     RESULT[17] = fixture.fills - fills;
     RESULT[18] = fixture.texts - texts;
     fixture.draw_result = 1;

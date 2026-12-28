@@ -19,8 +19,6 @@ _ep5_file_continue = 0x7e28dd3c;
  * _ep5_key_entry, which replays the call for every event the UI does not own. */
 _ep5_native_key_dispatch = 0x7eab7761;
 _ep5_key_continue = 0x7eab7b66;
-/* W13: Disp_LayerCustom body, resumed after the reproduced 3-instruction prefix. */
-_ep5_render_continue = 0x7e34e5f8;
 _ep5_native_file_open = 0x7e291515;
 _ep5_native_file_read = 0x7e2915ea;
 /* W12: the W8-proven SD write veneer (msg 0x10003, channel 0x22, frame 40). */

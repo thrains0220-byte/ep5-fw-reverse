@@ -6,9 +6,7 @@
 #include "ui_owner.h"
 #include "stage1.h"
 #include "ui_stat.h"
-#include "ui_art_bank.h"
 #include "../camera_ui.h"
-#include "../camera_ui_art.h"
 #include "../../plugins/ui/ui_plugin.h"
 
 /* The core hands the owner one activation block per idle tick. Two open card
@@ -43,9 +41,6 @@ static struct {
      * a core leaves them disarmed, so every event and every draw stays stock. */
     volatile uint8_t armed;
     uint8_t drawing, pending_close;
-#if EP5_CAMERA_UI_ART_ENABLE
-    volatile uint8_t art_ready;
-#endif
     volatile uint32_t epoch;
 } owner;
 
@@ -202,9 +197,6 @@ static void ui_apply(void)
         uint32_t foreground = ui_foreground();
         if (!owner.armed) break;
         if (!foreground) {
-#if EP5_CAMERA_UI_ART_ENABLE
-            break; /* Only the foreground provider may open ART. */
-#else
             /* Closed: OK opens the in-camera menu, every other control stays
              * stock. The open only schedules the config load; the step below
              * executes it on this same file task. */
@@ -217,7 +209,6 @@ static void ui_apply(void)
             ++owner.events;
             owner.dirty = 1;
             continue;
-#endif
         }
         if (event == UI_EVENT_JOG || event == UI_EVENT_RING) {
             if (owner.ops->dial)
@@ -244,9 +235,6 @@ static void ui_revoke(unsigned defer_close)
     uint32_t psw = ep5_boot_platform.lock();
     owner.armed = 0;
     owner.queued = 0;
-#if EP5_CAMERA_UI_ART_ENABLE
-    owner.art_ready=0;
-#endif
     ++owner.epoch;
     if (defer_close) owner.pending_close = 1;
     ep5_boot_platform.unlock(psw);
@@ -269,12 +257,8 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
     activation.ctx = 0;
     activation.flags = 0;
     if (!ops || !ops->ui_tick || !ops->ui_tick(&activation)) {
-#if EP5_CAMERA_UI_ART_ENABLE
-        ui_revoke(owner.art_ready);
-#else
         owner.armed = 0;
         owner.queued = 0;
-#endif
         return;
     }
     ep5_ui_stat_activation(activation.flags, activation.mount, activation.plugins);
@@ -283,20 +267,8 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
          * start: the module keeps its vtable but may not consume a key or draw
          * until an idle tick hands it back. Queued events would be stale, so
          * they are dropped rather than replayed after the capture ends. */
-#if EP5_CAMERA_UI_ART_ENABLE
-        ui_revoke(owner.art_ready);
-#else
         owner.armed = 0;
         owner.queued = 0;
-#endif
-#if EP5_UI_ART_BANK_ENABLE
-        /* W19: while a capture owns the frame the stock language bank carries
-         * the stock ART labels again; the next idle tick re-applies ours. A
-         * rejected activation keeps our labels in place, because there is no
-         * capture to protect and flapping them every tick would be worse. */
-        if (!(activation.flags & EP5_UI_STATUS_FAILED))
-            ep5_core_art_bank_restore();
-#endif
         return;
     }
     /* A notification during ui_tick invalidates even a successful idle
@@ -327,32 +299,12 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
     }
 }
 
-/* W13: the two production hook sites now call these entries from the cave
- * veneers (native_veneers.S), so `.ui_hooks` + KEEP in stage1.ld is what keeps
- * the binding in the delivered image rather than a rebuild. */
+/* W13: the key hook calls the owner decision from its cave veneer
+ * (native_veneers.S), so `.ui_hooks` + KEEP in stage1.ld keeps it in the
+ * delivered image. The self-drawn page render hook is retired. */
 #define UI_HOOK __attribute__((section(".ui_hooks"),used))
 
-#if EP5_CAMERA_UI_ART_ENABLE
-/* FILEFGND only. A provider must verify stock ART focus and arrange release
- * before calling this entry. Publication alone is never a focus signal. */
-UI_HOOK int ep5_ui_owner_art_enter(void)
-{
-    uint32_t epoch=owner.epoch;
-    if (!owner.armed || !owner.ops || !owner.ctx || !owner.ops->open ||
-        ui_foreground()) return 0;
-    owner.art_ready=0;
-    if (!owner.ops->open(owner.ctx,owner.mount)) return 0;
-    uint32_t psw=ep5_boot_platform.lock();
-    int ready=owner.armed && epoch==owner.epoch;
-    owner.art_ready=ready;
-    ep5_boot_platform.unlock(psw);
-    if (!ready) ep5_ui_owner_release(EP5_CAMERA_FOCUS_LOST);
-    return ready;
-}
-#define UI_VISIBLE() (owner.art_ready && owner.ctx && ((struct ep5_camera_ui *)owner.ctx)->open)
-#else
 #define UI_VISIBLE() (owner.surface!=0)
-#endif
 
 static int ui_enqueue(uint32_t event, uint32_t param, uint32_t epoch, int foreground)
 {
@@ -404,31 +356,10 @@ int ep5_ui_owner_key(uint32_t event, uint32_t param)
     return ui_enqueue(event, param, epoch, foreground != 0);
 }
 
-/* W13 hook2 decision, called from the patched Disp_LayerCustom entry
- * (stock 0x7e34e5ee) while the stock caller's 80-byte frame and its named layer
- * parameter are still live.
- *
- * Returns 1 only when the module actually drew into the borrowed surface. In
- * every other case - background UI, capture, disarmed owner, no surface, no
- * draw entry, module refusal - it returns 0 without touching anything, and the
- * veneer continues into the stock body so the original layer post still
- * happens. No file I/O and no blocking call on this path. */
-int ep5_ui_owner_render(void)
-{
-    if (!owner.armed || !owner.ops || !owner.ctx || !owner.surface) return 0;
-    if (!ui_foreground()) return 0; /* stock still owns the screen */
-    return ui_draw_page();
-}
-
 /* W8 half-shutter / playback / power / focus-lost notification. The caller
  * always forwards the same event to stock afterwards. */
 UI_HOOK void ep5_ui_owner_release(uint32_t reason)
 {
-#if EP5_UI_ART_BANK_ENABLE
-    /* W19: focus lost, half shutter, playback and power-off put the stock ART
-     * labels back before anything else runs; the next file tick re-applies. */
-    ep5_core_art_bank_restore();
-#endif
     if (reason < (uint32_t)EP5_CAMERA_FOCUS_LOST || reason > (uint32_t)EP5_CAMERA_POWER_OFF) return;
     /* An OK from the old foreground must not reopen the menu. Only the
      * next confirmed idle tick may transfer input ownership back. */
@@ -444,9 +375,6 @@ UI_HOOK void ep5_ui_owner_release(uint32_t reason)
 /* W8 hook2: borrow the stock layer surface; drawing happens on the file task. */
 UI_HOOK void ep5_ui_owner_surface(const struct ep5_wheel_surface *surface)
 {
-#if EP5_CAMERA_UI_ART_ENABLE || EP5_PHOTO_PINHOLE_PAIR
-    (void)surface; /* Stock ART owns display and keys in the pair profile. */
-#else
     /* Discard pending input when even the root page cannot be drawn. */
     if (!surface || !surface->fill || !surface->text ||
         surface->columns < 24 || surface->rows < 9) {
@@ -455,7 +383,6 @@ UI_HOOK void ep5_ui_owner_surface(const struct ep5_wheel_surface *surface)
     }
     owner.surface = surface;
     owner.dirty = 1;
-#endif
 }
 
 UI_HOOK const struct ep5_camera_ui_ops *ep5_ui_owner_ops(void) { return owner.ops; }

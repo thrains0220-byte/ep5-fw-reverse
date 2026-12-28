@@ -168,26 +168,6 @@ _ep5_key_entry:
     restore_all
     jmp _ep5_key_continue
 
-    /* W13 hook2: Disp_LayerCustom 0x7e34e5ee entry.
-     *
-     * The stock site starts with three instructions that the five-byte jump
-     * overwrites (`43 20` mov a0,(32,sp) ; `80 01` mov 1,d0 ; the first byte of
-     * `fc dc ...` mov 0x7e4b6984,a0), so this veneer reproduces all three and
-     * resumes at 0x7e34e5f8 with the caller's 80-byte frame untouched.
-     * `_ep5_ui_owner_render` draws only when the UI owns the screen and a
-     * surface is bound; whatever it answers, the stock body still runs and
-     * posts its own layered update, so a refused or failed draw is exactly the
-     * stock picture. */
-    .global _ep5_render_entry
-_ep5_render_entry:
-    save_all
-    call _ep5_ui_owner_render,[],0
-    restore_all
-    mov a0,(32,sp)
-    mov 1,d0
-    mov 0x7e4b6984,a0
-    jmp _ep5_render_continue
-
     .global _ep5_file_entry
 _ep5_file_entry:
     /* Production boot notice: the first effective operation of the only hook

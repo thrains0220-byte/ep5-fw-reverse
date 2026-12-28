@@ -100,7 +100,7 @@ def camera_pair_files():
     return files
 
 
-def camera_pair(root, *, pinhole_pair=False):
+def camera_pair(root):
     folder = root / "EP5LUT"
     modules = root / "EP5MODS"
     if modules.exists():
@@ -109,9 +109,7 @@ def camera_pair(root, *, pinhole_pair=False):
     for name, data in camera_pair_files().items():
         (folder / name).write_bytes(data)
     modules.mkdir()
-    # The optional stock selector needs both verified tables resident.
-    # UI.EP5 always preloads Warm, so use Silver as the immutable seed.
-    seed = "L0000002.LUT" if pinhole_pair else "L0000001.LUT"
+    seed = "L0000001.LUT"
     (modules / "LIST.TXT").write_bytes(f"LUT.E5P {seed}\n".encode("ascii"))
     (modules / seed).write_bytes((folder / seed).read_bytes())
 
@@ -120,16 +118,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("cube", nargs="?", type=Path)
     parser.add_argument("--out", type=Path, required=True)
-    profiles = parser.add_mutually_exclusive_group()
-    profiles.add_argument("--pinhole-pair", action="store_true",
-                          help="Data only for EP5_PHOTO_PINHOLE_PAIR=1 (Silver seed, Warm preload)")
-    profiles.add_argument("--camera-pair", action="store_true",
+    parser.add_argument("--camera-pair", action="store_true",
                         help="Write EP5LUT presets and EP5MODS seed/manifest (no executables)")
     args = parser.parse_args()
-    if args.camera_pair or args.pinhole_pair:
+    if args.camera_pair:
         if args.cube:
             parser.error("preset pairs take no cube")
-        camera_pair(args.out, pinhole_pair=args.pinhole_pair)
+        camera_pair(args.out)
         return
     if args.cube:
         with args.cube.open(encoding="utf-8-sig") as stream:

@@ -100,7 +100,7 @@ flowchart TD
 ### 独立菜单、配置与表
 
 1. [ui_owner.c](../firmware/core/ui_owner.c) 的 `ep5_ui_owner_key` 只入两项队列。无 surface、未激活、未知键均交原厂。关闭时仅 OK（`0x900c`）请求打开。前台队列满时吞掉突发输入。`ui_apply` 消费后由 [camera_ui.c](../firmware/camera_ui.c) 处理根页、LUT、Film、插件、总关闭与状态。方向键浏览、OK 确认、BACK 退出。物理拨盘方向与参数尚待核验。
-2. `ep5_ui_owner_surface` 保存的是描述符指针，必须比绑定期长，不能指向临时栈。主机要求 `fill/text` 和根页至少 24×9 字符格，LUT 页至少 42×13。现有 `ui_apply` 与 `ep5_ui_owner_render` 都可能画。**拟议** 文件任务只发布页面快照和重绘请求，显示任务借层、绘制、提交、等消费完成再归还。失效先解绑并停收键。半按、回放、失焦、关机同步调用 `ep5_ui_owner_release` 并原样转发，禁止等文件 tick 或在输入/绘制回调读卡。
+2. `ep5_ui_owner_surface` 保存的是描述符指针，必须比绑定期长，不能指向临时栈。主机要求 `fill/text` 和根页至少 24×9 字符格，LUT 页至少 42×13。现有 `ui_apply` 仍可能在文件任务重绘（`ep5_ui_owner_render` 渲染 hook 已在 Ticket 04 移除）。**拟议** 文件任务只发布页面快照和重绘请求，显示任务借层、绘制、提交、等消费完成再归还。失效先解绑并停收键。半按、回放、失焦、关机同步调用 `ep5_ui_owner_release` 并原样转发，禁止等文件 tick 或在输入/绘制回调读卡。
 3. `EP5LUT/UI.EP5` 是 52 B 的 EP5UI01，20 B 头和 32 B 负载含开关、插件掩码、分组、槽、编号、CRC、模式、变体、Q8 强度。`ep5_camera_ui_config_take/execute/finish` 以挂载代次和票号排除迟到结果。**干净版** 打开菜单时安排读取。**本地** `ep5_ui_owner_tick → op_step` 在空闲后台也推进，首次读回后才允许同步。缺文件用默认值，坏记录不自动重写。`ui_store_replace` 直接写后读回核对，掉电可能丢旧值，未证明原子替换。下次挂载须重新核验，不能复用旧卡指针。
 4. 插件启动资产在 `EP5MODS/`，菜单数据在 `EP5LUT/`，两者不可混用。[分组](../firmware/lut_bank.c) 的第一组用根目录，后两组用 `B02/`、`B03/`。`INDEX.EP5` 映射槽与 `L0000001.LUT` 等文件。[lut_job.c](../firmware/lut_job.c) 每步至多一次 I/O、512 B 分块，检查表头、长度、编号、CRC 和 EOF，关闭成功并完成转换后才交换 staging/active。换卡或新选择取消旧任务，持续推进到关闭完成。分块不能保证驱动不阻塞。
 5. **本地** 17³ 启动表占用的 33³ 分配内另放两份不重叠的 17³ 表。`sync_photo_menu` 按模块 owner 匹配效果，在同一挂载、idle 且无 reader 时发布掩码、表和 Q8。动态表须与已确认的组、模式、变体、编号及 CRC 匹配，未就绪跳过该效果。`ui_busy` 期间新拍摄可能走原厂，必须统计漏用风格。当前启动使用固定初始挂载号，真实换卡通知、旧指针撤销与并发安全仍需验证。

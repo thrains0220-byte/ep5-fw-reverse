@@ -22,8 +22,8 @@ STAGE1_BASE=0x7e128010
 def compose(stock,overlay,stage1_bytes,ui_bytes,profile):
     """Rebuild the delivered MAIN overlay from stock plus its declared regions.
 
-    Every byte of the overlay must be explained: the ten stock patch sites (the
-    W6 profile set plus the W13 camera-UI key/render hook sites), the Stage1
+    Every byte of the overlay must be explained: the nine stock patch sites (the
+    W6 profile set plus the W13 key hook site), the Stage1
     window and - since W11 - the camera-UI static region. Nothing else may
     differ, so a container can never carry an undeclared edit.
     """

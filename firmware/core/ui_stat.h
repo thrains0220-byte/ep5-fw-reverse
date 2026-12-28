@@ -20,8 +20,7 @@
  *       pair    previous completed pair sync (activation bits 8..15), else zero
  *       flags   ep5_ui_activation.flags (1 = published, 2 = running, 4 = failed)
  *   K <bank> <base_ok> <ids> <patched> <restored>
- *       bank    language bank select byte (ffff = above 7)
- *       ids     entries repointed (10 when all five rows applied)
+ *       retired ART-row bank repoint observation; stays zero on the mainline
  */
 #ifndef EP5_CORE_UI_STAT_H
 #define EP5_CORE_UI_STAT_H

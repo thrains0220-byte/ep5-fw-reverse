@@ -153,46 +153,39 @@ def main():
           and glue["write_veneer_forward"] == ["_ep5_native_file_write"],
           "boot->write is the W8-proven veneer %#x (FILEFGND msg 0x10003)"
           % glue["write_target"])
-    # W13: both stock hook sites are bound, in the image and in the report.
+    # W13: the stock key hook is bound; the self-drawn render hook is retired.
     binding = stage1.get("ui_hook_binding") or {}
     check("ui_hook_key_binding",
           binding.get("key_site") == "0x7eab7b61"
           and binding.get("key_target") == "0x7eab7761"
           and binding.get("key_continue") == "0x7eab7b66"
           and binding.get("key_calls") == ["_ep5_ui_owner_key", "_ep5_native_key_dispatch"]
+          and binding.get("self_drawn_render_hook_removed") is True
           and binding.get("no_file_io_on_hook_path") is True,
           "0x7eab7b61 -> key veneer: owner decision, then the stock call replay; "
-          "no file I/O on the hook path")
-    check("ui_hook_render_binding",
-          binding.get("render_site") == "0x7e34e5ee"
-          and binding.get("render_continue") == "0x7e34e5f8"
-          and binding.get("render_calls") == ["_ep5_ui_owner_render"]
-          and binding.get("render_prefix") == ["mov a0,(32,sp)", "mov 1,d0",
-                                               "mov %d,a0" % 0x7E4B6984],
-          "0x7e34e5ee -> render veneer: owner draw decision, stock prefix replayed, "
-          "stock body continues")
+          "the self-drawn render hook is removed; no file I/O on the hook path")
     labels = {entry["label"] for entry in stage1["edits"]}
-    # W18: the delivered UI image must actually carry the ART bridge call sites.
+    # The ART bridge is removed from the delivered closure; no slot-58/bank writes.
     import struct as _struct
     constants = {"slot_read": 0x7EA13B47, "slot_publish": 0x7EA13B5F,
                  "bank_select": 0x602B7730, "bank_table": 0x602BE06C,
                  "stock_records": 0x7EDF7908}
     missing = [name for name, value in constants.items()
                if _struct.pack("<I", value) not in ui_bin]
-    bridge_default = re.search(r"#define\s+EP5_CAMERA_UI_ART_ENABLE\s+(\d+)",
-                               (ROOT / "firmware/camera_ui_art.h").read_text(encoding="utf-8")).group(1)
-    if bridge_default == "1":
-        check("ui_art_bridge_constants_in_image", not missing,
-              "the delivered static UI image carries %s as 32-bit constants"
-              % ", ".join("%s=%#x" % (name, value) for name, value in constants.items()
-                          if name not in missing))
-    else:
-        check("ui_art_bridge_off_in_default_image", len(missing) == len(constants),
-              "default build (EP5_CAMERA_UI_ART_ENABLE 0) carries none of the bridge constants: "
-              "no slot-58 publish, no bank patch")
+    module_list = (ROOT / "tools/build_camera_ui.py").read_text(encoding="utf-8")
+    static_list = (ROOT / "tools/build_ui_static.py").read_text(encoding="utf-8")
+    check("ui_art_bridge_removed",
+          "camera_ui_art" not in module_list and "camera_ui_art" not in static_list
+          and "ui_page" not in module_list and "ui_page" not in static_list
+          and len(missing) == len(constants),
+          "the ART-row bridge and self-drawn page adapter are not linked; the UI image "
+          "carries none of the bridge constants: no slot-58 publish, no bank patch")
     check("ui_hook_sites_patched",
-          {"_ep5_key_entry", "_ep5_render_entry"} <= labels,
-          "both W13 sites are declared stock edits (labels: %s)" % ", ".join(sorted(labels)))
+          labels == {"_ep5_art_entry", "_ep5_param_entry", "_ep5_wait_entry",
+                     "_ep5_release_entry", "_ep5_art_list_entry", "_ep5_caller_entry",
+                     "_ep5_file_entry", "FILEFGND bounded wait", "_ep5_key_entry"},
+          "the W6 profile sites, FILEFGND bounded wait and the W13 key hook are the "
+          "declared stock edits (labels: %s)" % ", ".join(sorted(labels)))
 
     ctx = constant(header, "EP5_UI_CTX_OFFSET")
     check("service_context_matches_the_image",
@@ -248,9 +241,8 @@ def main():
           "%d patch sites + %d static regions, no undeclared byte" %
           (len(stage1["edits"]), len(stage1["regions"])))
 
-    # W14 Route A adapter: source-level gate. The adapter is NOT part of the
-    # delivered module closure yet (see docs/EP5_UI_PAGE_ROUTE_A.md), so the audit
-    # pins its stock-shaped sizes and forbids IO/delay entry points inside it.
+    # W14 Route A adapter: kept only as a historical offline probe source. It
+    # is NOT part of the delivered module closure.
     page_header = ROOT / "firmware/ui_page.h"
     page_source = ROOT / "firmware/ui_page.c"
     page_constants = {name: constant(page_header, name) for name in
@@ -271,28 +263,6 @@ def main():
     check("ui_page_fail_closed",
           "goto reject;" in page_text and "ep5_zero_bytes(out, sizeof *out);" in page_text,
           "every rejected shape zeroes the table so callers keep the stock screen")
-    module_list = (ROOT / "tools/build_camera_ui.py").read_text(encoding="utf-8")
-    static_list = (ROOT / "tools/build_ui_static.py").read_text(encoding="utf-8")
-    check("ui_page_linked", '"ui_page"' in module_list and '"ui_page"' in static_list,
-          "the page adapter is in the delivered module and static-UI closures (W18)")
-    bridge_header = (ROOT / "firmware/camera_ui_art.h").read_text(encoding="utf-8")
-    bridge_source = (ROOT / "firmware/camera_ui_art.c").read_text(encoding="utf-8")
-    check("ui_art_bridge_linked",
-          '"camera_ui_art"' in module_list and '"camera_ui_art"' in static_list,
-          "the ART-row bridge is in both delivered closures")
-    bridge_forbidden = [token for token in ("ep5_look_io", "fopen", "fread", "fwrite",
-                                            "ep5_native_delay", "ep5_core_file_tick")
-                        if token in bridge_source]
-    check("ui_art_bridge_no_io_or_delay", not bridge_forbidden,
-          "the bridge never opens a file or delays; it only calls the proven slot services")
-    check("ui_art_bridge_fail_closed",
-          "EP5_CAMERA_UI_ART_ENABLE 0" in bridge_header
-          and "#ifndef EP5_CAMERA_UI_ART_ENABLE" in bridge_header
-          and "if (!stock_read(previous))\n        return 0;" in bridge_source
-          and "restore(bridge);" in bridge_source
-          and "EP5_ART_BRIDGE_ID_LIMIT" in bridge_source,
-          "off by default, buildable on; snapshots the stock payload before "
-          "publishing, restores banks and payload on any failed step")
 
     # W16 route B: the op-35 flag that the default display handler sets has no
     # reader in any decoded image, and the model probe must still measure zero
@@ -337,45 +307,21 @@ def main():
                              dependencies_sha256=probe.get("dependencies_sha256"),
                              not_tested=probe.get("not_tested"), measured=True)
 
-    # W19 bank-entry repoint: Stage1 renames the stock ART rows by repointing the
-    # language-bank entries of the ids the stock page records already carry. No
-    # page is published; the stock renderer resolves the id on every draw.
+    # W19 bank-entry repoint was retired with the ART-row experiment; Stage1
+    # leaves the stock language bank untouched and keeps the meter note only.
     bank_source = (ROOT / "firmware/core/ui_art_bank.c").read_text(encoding="utf-8")
     bank_header = (ROOT / "firmware/core/ui_art_bank.h").read_text(encoding="utf-8")
-    stage1_raw = (build / "stage1/stage1.bin").read_bytes()
-    # The compiler folds the record base into the first field it reads (+6), so
-    # the immediate in the image is 0x7edf790e, not 0x7edf7908.
-    bank_constants = {"stock_records+6": 0x7EDF790E, "bank_select": 0x602B7730,
-                      "bank_table": 0x602BE06C}
-    bank_missing = [name for name, value in bank_constants.items()
-                    if struct.pack("<I", value) not in stage1_raw]
     glue_symbols = stage1["symbols"]
-    bank_default = re.search(r"#define\s+EP5_UI_ART_BANK_ENABLE\s+(\d+)", bank_header).group(1)
-    if bank_default == "1":
-        check("ui_art_bank_in_image",
-              not bank_missing
-              and "_ep5_art_bank_apply" in glue_symbols
-              and "_ep5_art_bank_restore" in glue_symbols
-              and glue["file_tick_calls"][:1] == ["_ep5_art_bank_apply"]
-              and stage1["ui_hook_binding"].get("no_file_io_on_hook_path") is True,
-              "Stage1 carries 0x7edf790e (records+6)/0x602b7730/0x602be06c, applies the repoint as the "
-              "first call of the FILEFGND tick and restores from the release hook")
-    else:
-        check("ui_art_bank_off_in_default_image",
-              "EP5_UI_ART_BANK_ENABLE 0" in bank_header
-              and "_ep5_art_bank_apply" not in glue_symbols
-              and "_ep5_core_art_bank_restore" not in glue_symbols
-              and stage1["ui_hook_binding"].get("no_file_io_on_hook_path") is True,
-              "default build (EP5_UI_ART_BANK_ENABLE 0) leaves the stock language bank untouched")
-    check("ui_art_bank_fail_closed",
-          "EP5_ART_BANK_ROWS 5u" in bank_header
-          and "bank_byte <= 7u" in bank_source
-          and "(base & 3u)" in bank_source
-          and "EP5_ART_ID_LIMIT" in bank_source
-          and "goto reject;" in bank_source
-          and "bank->saved[used]" in bank_source,
-          "select <= 7, base non-zero and aligned, id in range, duplicate rejected; "
-          "nothing is written before every entry is validated, and the old values are saved")
+    check("ui_art_bank_retired",
+          "_ep5_art_bank_apply" not in glue_symbols
+          and "_ep5_art_bank_restore" not in glue_symbols
+          and "_ep5_core_art_bank_restore" not in glue_symbols
+          and "EP5_UI_ART_BANK_ENABLE" not in bank_header
+          and "ep5_art_bank_apply" not in bank_header
+          and "ep5_art_bank_apply" not in bank_source
+          and "ep5_art_bank_note" in bank_source,
+          "default build leaves the stock language bank untouched; only the "
+          "zero-state meter note remains")
 
     # W19 boot-chain meter: Stage1 writes C:\EP5UI.STAT from the FILEFGND tick
     # only, with fixed line count and the proven write entry; the key/render

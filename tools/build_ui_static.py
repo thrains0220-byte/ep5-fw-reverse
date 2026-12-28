@@ -20,7 +20,6 @@ Evidence level: model-verified. `installable`, `camera_ready` and
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -30,25 +29,14 @@ sys.path.insert(0, str(ROOT))
 from tools.build_plugin import tool  # noqa: E402
 
 # Same closure as tools/build_camera_ui.py (the W7 host vertical slice).
-# W20 sync: the local W18/W19 ART closure (camera_ui_art slot-58 bridge plus the
-# ui_page adapter it uses) is opt-in. The default build is the 12-27 main path
-# with EP5_CAMERA_UI_ART_ENABLE=0: no slot-58 publish, no bank rewrite.
-ART_ENABLED = os.environ.get("EP5_CAMERA_UI_ART_ENABLE", "0") == "1"
 MODULES = ("camera_ui", "camera_ui_gui", "lut_camera_menu", "lut_bank", "lut_job",
            "lut_menu", "lut_menu_index", "look_store", "lut_menu_adapter",
            "lut_wheel", "lut_wheel_view", "lut_wheel_draw")
-if ART_ENABLED:
-    MODULES = ("camera_ui", "camera_ui_gui", "camera_ui_art", "ui_page", *MODULES[2:])
 UI_BASE = 0x7E120080
 UI_LIMIT = 0x7E128000
-if ART_ENABLED:
-    # ART uses section GC, retaining the plugin stop entry and static guard.
-    MODULE_INITIALIZED = 21784
-    MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 19808, 1976, 0, 4980
-else:
-    # Dynamic preload UI module, GCC 14.3.0 MN103 link (without static entry).
-    MODULE_INITIALIZED = 27604
-    MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 24676, 2924, 4, 4284
+# Dynamic preload UI module, GCC 14.3.0 MN103 link (without static entry).
+MODULE_INITIALIZED = 27604
+MODULE_TEXT, MODULE_RODATA, MODULE_DATA, MODULE_BSS = 24676, 2924, 4, 4284
 MODULE_MEMORY = MODULE_INITIALIZED + MODULE_BSS
 # The static build adds the entry stub and its 4-byte `.data` guard word.
 STUB_ALLOWANCE = 256
@@ -116,9 +104,6 @@ def build_ui_static(out_dir):
          "-fno-pic", "-fno-common", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
          "-fno-tree-loop-distribute-patterns", "-Wall", "-Wextra", "-Werror", "-nostdlib",
          "-fno-jump-tables", "-Wl,--strip-debug",
-         *(("-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections,-u,_ep5_plugin_stop")
-           if ART_ENABLED else ()),
-         "-DEP5_CAMERA_UI_ART_ENABLE=%d" % (1 if ART_ENABLED else 0),
          "-I", ROOT / "firmware", "-I", ROOT / "firmware/core", *sources, "-T", script,
          "-Wl,--no-relax,--no-undefined", "-lgcc", "-o", elf)
     plain = tool("objdump", "-d", "-m", "mn10300", elf).splitlines()[3:]
@@ -179,12 +164,11 @@ def build_ui_static(out_dir):
             symbols["_state"] != UI_BASE + initialized:
         raise ValueError("module state is not the first .bss object at %#x" % symbols["_state"])
     header = (ROOT / "firmware/core/native_api.h").read_text(encoding="utf-8")
-    pin = "EP5_UI_ART_CTX_OFFSET" if ART_ENABLED else "EP5_UI_CTX_OFFSET"
-    pinned = re.search(rf"#define\s+{pin}\s+(0x[0-9a-fA-F]+|\d+)", header)
+    pinned = re.search(rf"#define\s+EP5_UI_CTX_OFFSET\s+(0x[0-9a-fA-F]+|\d+)", header)
     if not pinned or int(pinned.group(1), 0) != initialized:
         raise ValueError("EP5_UI_CTX_OFFSET does not match the image span %d B" % initialized)
     report = dict(
-        module="camera_ui", art_enabled=ART_ENABLED,
+        module="camera_ui",
         placement="static in the delivered MAIN overlay at a fixed base (no loader, no relocation)",
         base=UI_BASE, limit=UI_LIMIT, region_bytes=UI_LIMIT - UI_BASE,
         entry=UI_BASE,

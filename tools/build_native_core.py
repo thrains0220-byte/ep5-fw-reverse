@@ -13,13 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.check_mn103_lut import X,checked
 from tools import stock_identity
-from tools.build_ui_static import ART_ENABLED, UI_BASE, UI_LIMIT, build_ui_static
-
-PINHOLE_PAIR = os.environ.get('EP5_PHOTO_PINHOLE_PAIR', '0') == '1'
-if PINHOLE_PAIR and (ART_ENABLED or os.environ.get('EP5_UI_ART_BANK_ENABLE', '0') != '0'):
-    raise ValueError('Choose either stock pinhole selection or the ART UI')
-PROFILE_FLAGS = ['-DEP5_CAMERA_UI_ART_ENABLE=%d' % ART_ENABLED,
-                 '-DEP5_PHOTO_PINHOLE_PAIR=%d' % PINHOLE_PAIR]
+from tools.build_ui_static import UI_BASE, UI_LIMIT, build_ui_static
 
 BASE,LIMIT=0x7e12a000,0x7e12f000
 STAGE1_BASE,STAGE1_LIMIT=0x7e128010,BASE
@@ -122,27 +116,25 @@ def check_camera_ui_glue(disassembly,symbols):
 
 
 def check_ui_hook_binding(disassembly,symbols):
-    """Fail the build unless both W13 stock hook sites are really bound.
+    """Fail the build unless the W13 stock key hook is really bound.
 
-    The message-loop key dispatch (0x7eab7b61) and the Disp_LayerCustom entry
-    (0x7e34e5ee) are the only places the delivered image reaches the real
-    controller and the real draw entry, so the veneers, their stock targets and
-    the "no file I/O on the hook path" property are pinned from the linked
-    image. The render veneer must reproduce the three stock prefix instructions
-    exactly, because the five-byte jump overwrites them.
+    The message-loop key dispatch (0x7eab7b61) is the only place the delivered
+    image reaches the real controller, so the veneer, its stock target and the
+    "no file I/O on the hook path" property are pinned from the linked image.
+    The self-drawn page render hook (Disp_LayerCustom) is retired and stays stock.
     """
-    needed=('_ep5_ui_owner_key','_ep5_ui_owner_render','_ep5_ui_owner_armed',
-            '_ep5_ui_owner_queued','_ep5_key_entry','_ep5_render_entry',
-            '_ep5_native_key_dispatch','_ep5_key_continue','_ep5_render_continue')
+    needed=('_ep5_ui_owner_key','_ep5_ui_owner_armed',
+            '_ep5_ui_owner_queued','_ep5_key_entry',
+            '_ep5_native_key_dispatch','_ep5_key_continue')
     for name in needed:
         if name not in symbols:
             raise ValueError('Stage1 is missing the W13 hook binding: '+name)
+    if '_ep5_render_entry' in symbols or '_ep5_render_continue' in symbols:
+        raise ValueError('Stage1 still carries the retired self-drawn render hook')
     if symbols['_ep5_native_key_dispatch']!=0x7eab7761:
         raise ValueError('the stock key dispatcher moved: %#x'%symbols['_ep5_native_key_dispatch'])
     if symbols['_ep5_key_continue']!=0x7eab7b66:
         raise ValueError('the key continuation moved: %#x'%symbols['_ep5_key_continue'])
-    if symbols['_ep5_render_continue']!=0x7e34e5f8:
-        raise ValueError('the render continuation moved: %#x'%symbols['_ep5_render_continue'])
     key_calls=calls_of(disassembly,'_ep5_key_entry')
     if key_calls!=['_ep5_ui_owner_key','_ep5_native_key_dispatch']:
         raise ValueError('the key veneer does not ask the owner and then replay the stock '
@@ -157,38 +149,17 @@ def check_ui_hook_binding(disassembly,symbols):
             'mov (28,sp),d1' not in key_texts[:owner_call]:
         raise ValueError('the key veneer does not reload event/parameter after save_all: %s'
                          %key_texts[:6])
-    render_calls=calls_of(disassembly,'_ep5_render_entry')
-    if render_calls!=['_ep5_ui_owner_render']:
-        raise ValueError('the render veneer does not go through the owner decision: %s'
-                         %(render_calls,))
-    # The render veneer resumes inside the stock body, so it must replay the
-    # stock prefix in order and jump to the body immediately after it.
-    body=body_lines(disassembly,'_ep5_render_entry') or []
-    texts=[]
-    for line in body:
-        match=re.match(r'^[0-9a-f]+:\t[0-9a-f ]+\t(.+)$',line)
-        if match: texts.append(re.sub(r'\s+',' ',match.group(1).strip()))
-    tail=texts[-4:] if len(texts)>=4 else texts
-    name=re.match(r'mov (\d+),a0$',tail[2]) if len(tail)==4 else None
-    if (len(tail)!=4 or tail[0]!='mov a0,(32,sp)' or tail[1]!='mov 1,d0'
-            or not name or int(name.group(1))!=0x7e4b6984
-            or not re.match(r'jmp 7e34e5f8 ',tail[3])):
-        raise ValueError('the render veneer does not replay the stock prefix: %s'%tail)
-    prefix=['mov a0,(32,sp)','mov 1,d0','mov %d,a0'%0x7e4b6984]
-    # Neither decision may reach the card: the write veneer blocks in FILEFGND.
+    # The key decision may not reach the card: the write veneer blocks in FILEFGND.
     forbidden=re.compile(r'(_ep5_file_|_ep5_native_file_|_ep5_boot_platform|'
                          r'_ep5_core_file_tick|_ep5_ui_owner_tick|_ep5_native_delay)')
-    for symbol in ('_ep5_ui_owner_key','_ep5_ui_owner_render'):
-        calls=calls_of(disassembly,symbol) or []
-        bad=[name for name in calls if forbidden.search(name)]
-        if bad:
-            raise ValueError('%s reaches a card/file entry: %s'%(symbol,', '.join(bad)))
+    calls=calls_of(disassembly,'_ep5_ui_owner_key') or []
+    bad=[name for name in calls if forbidden.search(name)]
+    if bad:
+        raise ValueError('_ep5_ui_owner_key reaches a card/file entry: %s'%', '.join(bad))
     return dict(key_site='0x7eab7b61',key_target='0x7eab7761',
                 key_continue='0x7eab7b66',key_calls=key_calls,
-                render_site='0x7e34e5ee',render_continue='0x7e34e5f8',
-                render_calls=render_calls,render_prefix=prefix,
+                render_site='stock',self_drawn_render_hook_removed=True,
                 ui_owner_key=symbols['_ep5_ui_owner_key'],
-                ui_owner_render=symbols['_ep5_ui_owner_render'],
                 no_file_io_on_hook_path=True)
 
 
@@ -289,7 +260,7 @@ def link_stage1(out):
     sources=[ROOT/'firmware'/name for name in ('core/native_veneers.S','core/stage1.c',
         'core/bootstrap.c','core/boot_policy.c','core/boot_status.c','core/ep5_rec_io.S',
         'ep5_art_finish.S','core/runtime.c','core/ui_owner.c','core/ui_art_bank.c','core/ui_stat.c')]
-    flags=[*PROFILE_FLAGS,'-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
+    flags=['-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
            '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
            '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']
     elf,flat=out/'stage1.elf',out/'stage1.flat'
@@ -316,8 +287,8 @@ def link_stage1(out):
 def build_stage1(out, stock, ui_static=None):
     """Produce a decoded research overlay, never an updater container.
 
-    The overlay carries two static regions next to the ten stock patch sites
-    (the W6 profile set plus the W13 camera-UI key/render hook sites): Stage1 at
+    The overlay carries two static regions next to the nine stock patch sites
+    (the W6 profile set plus the W13 camera-UI key hook site): Stage1 at
     0x7e128010 and, since W11, the camera-UI module at EP5_UI_BASE (the W10 safe
     region). `ui_static` may name an already built directory; by
     default the UI static image is built into `out/ui-static` with the same
@@ -334,8 +305,6 @@ def build_stage1(out, stock, ui_static=None):
         ui_static=out/'ui-static'
     else:
         ui=json.loads((Path(ui_static)/'ui-static.json').read_text())
-    if ui.get('art_enabled', False) != ART_ENABLED:
-        raise ValueError('UI and Stage1 foreground profiles differ')
     ui_raw=(Path(ui_static)/'ui-static.bin').read_bytes()
     if hashlib.sha256(ui_raw).hexdigest()!=ui['bin_sha256']:
         raise ValueError('UI static image does not match its manifest')
@@ -361,7 +330,7 @@ def build_stage1(out, stock, ui_static=None):
     for address,expected,label in stock_identity.PATCH_SITES[:7]:jump(address,expected,label)
     address,expected,label=stock_identity.PATCH_SITES[7]
     edit(address,bytes.fromhex(expected),bytes.fromhex('9501cbcbcbcb'),label)
-    # W13: the two camera-UI hook sites (key dispatch, Disp_LayerCustom entry).
+    # W13: the camera-UI key dispatch hook site (the render hook is retired).
     for address,expected,label in stock_identity.PATCH_SITES[8:]:jump(address,expected,label)
     cave=STAGE1_BASE-MAIN_BASE
     if stock[cave:cave+(0x7e130000-STAGE1_BASE)]!=b'\xff'*(0x7e130000-STAGE1_BASE):
@@ -403,7 +372,7 @@ def build_stage1(out, stock, ui_static=None):
         ui_aligned_references=len(references),ui_outside_arena=True,
         arena_bytes=ARENA_LIMIT-ARENA_BASE,abi_v1_layout_changed=False,
         unchanged_bytes_only_within_declared_edits=True,ui_region_within_boot_copy=0x7e110000<=UI_BASE<UI_LIMIT<=0x7e1c1800)
-    report=dict(pinhole_pair=PINHOLE_PAIR, art_enabled=ART_ENABLED, base=hex(STAGE1_BASE),initialized_bytes=initialized,memory_bytes=memory,
+    report=dict(base=hex(STAGE1_BASE),initialized_bytes=initialized,memory_bytes=memory,
         boot_probe_order=probe_order,camera_ui_glue=camera_ui_glue,
         ui_hook_binding=ui_hook_binding,
         symbols={k:hex(v) for k,v in symbols.items()},edits=edits,regions=regions,
@@ -428,7 +397,7 @@ def build_runtime(out):
         'core/startup.c','core/module_manager.c','core/photo_core.c','core/plugin_loader.c',
         'core/boot_policy.c','core/dma_guard.c','core/runtime.c','film.c',
         'core/camera_ui_service.c')]
-    flags=[*PROFILE_FLAGS,'-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
+    flags=['-std=c99','-Os','-mno-am33','-ffreestanding','-fno-builtin','-fno-pic','-fno-common',
            '-fno-tree-loop-distribute-patterns','-ffunction-sections','-fdata-sections',
            '-Wall','-Wextra','-Werror','-nostdlib','-Wl,--gc-sections,--no-undefined']
     elf,flat=out/'core.elf',out/'core.flat'
@@ -467,7 +436,7 @@ def build_runtime(out):
     files=[*sources,*sorted((ROOT/'firmware/core').glob('*.h')),ROOT/'firmware/core/native_runtime.ld',
            ROOT/'firmware/core/plugin_config.h',ROOT/'firmware/film.h',ROOT/'firmware/lut.h',
            ROOT/'plugins/lut/lut_plugin.h',ROOT/'tools/build_native_core.py']
-    report=dict(pinhole_pair=PINHOLE_PAIR, art_enabled=ART_ENABLED, load_base=hex(BASE),initialized_bytes=initialized,memory_bytes=memory,entry_offset=entry,
+    report=dict(load_base=hex(BASE),initialized_bytes=initialized,memory_bytes=memory,entry_offset=entry,
                 startup_scratch_bytes=scratch,camera_ui_service=api_words,
                 sha256=hashlib.sha256(payload).hexdigest(),package_bytes=len(payload),
                 slot_bytes=CORE_SLOT_BYTES,slot_headroom=CORE_SLOT_BYTES-memory,
@@ -482,55 +451,11 @@ def build_runtime(out):
     return report
 
 
-PAIR_FILES = ("stage1/stage1.elf", "stage1/stage1.flat", "ui/ui-static.elf", "ui/ui-static.bin",
-              "ui/ui-static.json", "core/core.elf", "core/CORE.BIN", "core/manifest.json",
-              "lut.elf", "lut.ep5p")
-
-
-def build_pair_targets(out):
-    """Offline link set. Never load MAIN, compose an overlay or touch a device."""
-    from tools.build_plugin import build_plugin
-    if not PINHOLE_PAIR or ART_ENABLED:
-        raise ValueError("requires EP5_PHOTO_PINHOLE_PAIR=1 and the default background UI")
-    out = Path(out).resolve()
-    out.mkdir(parents=True, exist_ok=False)
-    stage = out/"stage1"
-    stage.mkdir()
-    sources, _, symbols, probe, glue, hooks, initialized, memory, _ = link_stage1(stage)
-    if "_ep5_ui_owner_art_enter" in symbols or "_ep5_core_before_send" not in symbols:
-        raise ValueError("unexpected foreground or REC binding in pair Stage1")
-    ui = build_ui_static(out/"ui")
-    core = build_runtime(out/"core")
-    if ui["art_enabled"] or ui["entry"] != core["camera_ui_service"]["ui_entry"]:
-        raise ValueError("pair core requires the default static UI service")
-    plugin = build_plugin(ROOT/"plugins/lut/plugin.c", out/"lut.ep5p",
-                          [ROOT/"firmware/film.c", ROOT/"firmware/lut.c"])
-    if plugin["initialized_bytes"] + plugin["bss_bytes"] > 3072:
-        raise ValueError("LUT module exceeds arena")
-    inputs = {*sources, ROOT/"firmware/core/stage1.ld", ROOT/"tools/build_plugin.py",
-              ROOT/"plugins/lut/plugin.c", ROOT/"tools/compile_lut.py",
-              *[ROOT/n for n in (*ui["source_sha256"], *core["source_sha256"])],
-              *(ROOT/"firmware").glob("*.h"), *(ROOT/"plugins/ui").glob("*.h")}
-    report = dict(profile="pinhole-pair", flags=PROFILE_FLAGS, installable=False,
-                  physical_camera_test=False, stock_image_used=False,
-                  compiler=checked([X/"mn10300-elf-gcc","--version"]).splitlines()[0],
-                  stage1=dict(base=STAGE1_BASE, initialized=initialized, memory=memory,
-                              headroom=STAGE1_LIMIT-STAGE1_BASE-memory,
-                              boot_probe=probe, ui_glue=glue, hooks=hooks),
-                  ui_entry=ui["entry"], ui_context=ui["service_context"]["address"],
-                  files={n:hashlib.sha256((out/n).read_bytes()).hexdigest() for n in PAIR_FILES},
-                  source_sha256={p.relative_to(ROOT).as_posix():hashlib.sha256(p.read_bytes()).hexdigest()
-                                 for p in sorted(inputs)})
-    (out/"pair-targets.json").write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
-    return report
-
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--out',type=Path,required=True)
-    mode=p.add_mutually_exclusive_group()
-    mode.add_argument('--stage1-stock',type=Path)
-    mode.add_argument('--pair-targets',action='store_true',help='link offline Stage1, background UI, core and LUT only')
+    p.add_argument('--stage1-stock',type=Path)
     a=p.parse_args()
-    result=build_pair_targets(a.out) if a.pair_targets else (
-        build_stage1(a.out,a.stage1_stock) if a.stage1_stock else build_runtime(a.out))
+    result=(build_stage1(a.out,a.stage1_stock) if a.stage1_stock
+            else build_runtime(a.out))
     print(json.dumps(result,indent=2))

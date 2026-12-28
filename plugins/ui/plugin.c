@@ -10,7 +10,6 @@
  * owner must keep the arena resident from start until stop returns OK. */
 #include "ui_plugin.h"
 #include "../../firmware/core/camera_ui_api.h"
-#include "../../firmware/camera_ui_art.h"
 
 static struct {
     struct ep5_camera_ui ui;

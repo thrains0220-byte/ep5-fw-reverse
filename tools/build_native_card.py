@@ -1,4 +1,4 @@
-"""Build an offline EP5MODS candidate: LUT, pinhole pair, MONO, or grain-only Film.
+"""Build an offline EP5MODS candidate: LUT, MONO, combined or grain-only Film.
 
 LUT-family cards (`lut`, `lut-mono`, `mono-lut`) take already built `CORE.BIN`,
 `LUT.E5P` and an optional `MONO.E5P`; the 17³/33³ `L0000001.LUT` asset is compiled
@@ -13,7 +13,6 @@ and `plugins/film/build_variant.py`.
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import sys
@@ -22,7 +21,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from ep5studio.native_card import (  # noqa: E402
-    FILM_MODES, LUT_MODES, MODES, FilmConfig, publish_film_card, publish_lut_card, publish_pinhole_pair)
+    FILM_MODES, LUT_MODES, MODES, FilmConfig, publish_film_card, publish_lut_card)
 from ep5studio.wire import TABLE_BYTES_BY_SIDE, unpack_lut  # noqa: E402
 from tools.prepare_native_core_card import validate_core  # noqa: E402
 
@@ -68,25 +67,11 @@ def grain_film(out_parent, film_package, film_manifest):
 
 def build(args):
     mode = args.mode
-    if mode not in MODES and mode != "pinhole-pair":
+    if mode not in MODES:
         raise ValueError(f"未知模式：{mode}")
     core = Path(args.core).read_bytes()
     core_info = validate_core(core)
     manifest_path = Path(args.core).with_name("manifest.json")
-    if mode == "pinhole-pair":
-        if any((args.mono, args.asset, args.cube, args.side, args.film_package, args.film_manifest)) or not args.lut:
-            raise ValueError("双片只接受专用 CORE.BIN 和 LUT.E5P，使用固定的 Warm/Silver 数据")
-        if any(os.environ.get(k, "0") != "0" for k in ("EP5_CAMERA_UI_ART_ENABLE", "EP5_UI_ART_BANK_ENABLE")):
-            raise ValueError("双片与 ART 菜单或语言表改写互斥")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        from tools.build_plugin import package_elf
-        elf = Path(args.lut).with_suffix(".elf").read_bytes()
-        package, _ = package_elf(elf)
-        if package != Path(args.lut).read_bytes() or b"_ep5_film_apply\0" not in elf or b"_ep5_lut_sample16\0" not in elf:
-            raise ValueError("双片模式需要与 LUT 模块 ELF 一致的色表插件")
-        return publish_pinhole_pair(args.out, core, package, manifest)
-    if manifest_path.is_file() and json.loads(manifest_path.read_text(encoding="utf-8")).get("pinhole_pair"):
-        raise ValueError("双片核心需要 --mode pinhole-pair")
     mono = Path(args.mono).read_bytes() if args.mono else None
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -128,8 +113,8 @@ def build(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True, help="新卡包目录，必须不存在")
-    parser.add_argument("--mode", choices=(*MODES, "pinhole-pair"), default="lut",
-                        help="pinhole-pair requires matching core/manifest.json and --lut with sibling .elf; lut/lut-mono/mono-lut need --lut plus --cube/--asset; "
+    parser.add_argument("--mode", choices=MODES, default="lut",
+                        help="lut/lut-mono/mono-lut need --lut plus --cube/--asset; "
                              "mono/off are LUT-family cards without a colour table; "
                              "film/film-mono/mono-film always build the grain-only variant")
     parser.add_argument("--core", type=Path, required=True, help="已构建的 CORE.BIN")
