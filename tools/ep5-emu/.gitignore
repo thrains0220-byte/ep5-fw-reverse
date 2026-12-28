@@ -1,0 +1,12 @@
+# Local firmware images, unpacked blocks and trace dumps must never be committed.
+*.BIN
+*.bin
+*.ROM
+*.rom
+unpacked/
+out/
+traces/
+*.trace.json
+*.trace.txt
+__pycache__/
+*.pyc
