@@ -2,13 +2,19 @@
 
 Provenance and licence boundary
 -------------------------------
-This is an original Python subset interpreter for the MN103 integer instruction
-encoding used by the reset head and early boot.  Opcode semantics were written
-from public MN103/AM33 instruction facts and cross-checked against the MIT
-licensed ``flatpanda/om-emu`` decoder (commit
-``4b24000b0a17fde4a810952c3de4fd1ec046a77d``, ``emu/src/core/cpu.mjs``) as an
-architectural reference.  No source from GPL-3.0 ``cmdada/em10-fw`` (or any other
-GPL-3.0 project) is copied, linked, or executed by this package.
+This Python module is a port/adaptation of the MN103/AM33 decoder structure and
+instruction semantics of the MIT-licensed ``flatpanda/om-emu`` project::
+
+    upstream: https://github.com/flatpanda/om-emu
+    commit:   4b24000b0a17fde4a810952c3de4fd1ec046a77d
+    file:     emu/src/core/cpu.mjs
+    copyright (c) 2026 flatpanda; MIT licence (text in ../LICENSE-OM-EMU)
+
+The helper layout (``insn_length``, ``saved_regs``, ``condition``, ``_bit_op``,
+the ``step`` decode structure and opcode semantics) closely follows that MIT
+source; the Python translation and trace/emulator scaffolding are this project's
+work.  No source from GPL-3.0 ``cmdada/em10-fw`` (or any other GPL-3.0 project)
+is copied, linked, or executed by this package.
 
 Unsupported/AM33 extension opcodes stop the run with an explicit
 ``unsupported_instruction`` trace event rather than silently guessing.
@@ -100,7 +106,7 @@ def insn_length(op: int, p: int) -> int:
     if op in (0xCE, 0xCF):
         return 2
     if op == 0xDB:
-        return 5
+        return 1
     if op == 0xDC:
         return 5
     if op == 0xDD:
@@ -221,12 +227,12 @@ class MN103CPU:
             raw = value << count
             carry = 1 if (value >> (32 - count)) & 1 else 0
             result = raw & MASK32
-        elif kind == 1:  # lsr
-            carry = 1 if (value >> (count - 1)) & 1 else 0
+        elif kind == 1:  # lsr: C is the original value's bit 0 (MN103/AM33)
+            carry = value & 1
             result = value >> count
-        else:  # asr
+        else:  # asr: C is the original value's bit 0 (MN103/AM33)
             signed = s32(value)
-            carry = 1 if (value >> (count - 1)) & 1 else 0
+            carry = value & 1
             result = (signed >> count) & MASK32
         flags = (Z if result == 0 else 0) | (N if result & 0x80000000 else 0) | (C if carry else 0)
         self._set_psw_flags(flags)
@@ -321,6 +327,7 @@ class MN103CPU:
                     self._flags_logic(0)
                     mnemonic = "clr"
                 else:
+                    mnemonic = "mov_abs"
                     address = take_u16()
                     width = (0, 4, 1, 2)[op & 3]
                     if width == 4:
@@ -329,7 +336,6 @@ class MN103CPU:
                         self._st8(address, r[D0 + src])
                     else:
                         self._st16(address, r[D0 + src])
-                    mnemonic = "mov_abs"
             elif op <= 0x1F:
                 x = r[D0 + dst]
                 kind = (op - 0x10) >> 2
@@ -358,16 +364,14 @@ class MN103CPU:
                 r[D0 + dst] = u32(s16(take_u16()))
                 mnemonic = "mov_d_imm16"
             elif op <= 0x3B:
+                mnemonic = "mov_abs32_d" if op < 0x34 else "movbu_abs16_d" if op < 0x38 else "movhu_abs16_d"
                 address = take_u16()
                 if op < 0x34:
                     r[D0 + dst] = self._ld32(address)
-                    mnemonic = "mov_abs32_d"
                 elif op < 0x38:
                     r[D0 + dst] = self._ld8(address)
-                    mnemonic = "movbu_abs16_d"
                 else:
                     r[D0 + dst] = self._ld16(address)
-                    mnemonic = "movhu_abs16_d"
             elif op <= 0x3F:
                 r[A0 + dst] = r[SP]
                 mnemonic = "mov_sp_a"
@@ -379,9 +383,9 @@ class MN103CPU:
                     r[A0 + src] = u32(r[A0 + src] + 1)
                     mnemonic = "inc_a"
                 else:
+                    mnemonic = "mov_st_sp"
                     address = u32(r[SP] + take_u8())
                     self._st32(address, r[D0 + src] if dst == 2 else r[A0 + src])
-                    mnemonic = "mov_st_sp"
             elif op <= 0x53:
                 r[A0 + dst] = u32(r[A0 + dst] + 4)
                 mnemonic = "inc4"
@@ -389,19 +393,18 @@ class MN103CPU:
                 r[D0 + dst] = self._shift(r[D0 + dst], 2, 0)
                 mnemonic = "asl2"
             elif op <= 0x5F:
+                mnemonic = "mov_ld_sp_d" if op < 0x5C else "mov_ld_sp_a"
                 value = self._ld32(u32(r[SP] + take_u8()))
                 if op < 0x5C:
                     r[D0 + dst] = value
-                    mnemonic = "mov_ld_sp_d"
                 else:
                     r[A0 + dst] = value
-                    mnemonic = "mov_ld_sp_a"
             elif op <= 0x6F:
-                self._st32(r[A0 + dst], r[D0 + src])
                 mnemonic = "mov_st_a"
+                self._st32(r[A0 + dst], r[D0 + src])
             elif op <= 0x7F:
-                r[D0 + src] = self._ld32(r[A0 + dst])
                 mnemonic = "mov_ld_a"
+                r[D0 + src] = self._ld32(r[A0 + dst])
             elif op <= 0x8F:
                 if src == dst:
                     r[D0 + dst] = u32(s8(take_u8()))
@@ -441,6 +444,7 @@ class MN103CPU:
                 target = (pc + imm) & MASK32
                 mnemonic = "jmp"
             elif op in (0xCD, 0xDD):
+                mnemonic = "call"
                 w = 2 if op == 0xCD else 4
                 imm = take_u16() if w == 2 else take_u32()
                 if w == 2:
@@ -457,7 +461,6 @@ class MN103CPU:
                 r[MDR] = next_pc
                 jump = True
                 target = (pc + imm) & MASK32
-                mnemonic = "call"
             elif op in (0xCE, 0xCF):
                 mask = take_u8()
                 try:
@@ -483,15 +486,21 @@ class MN103CPU:
                 target = u32(r[LAR] - 4)
                 mnemonic = "jmp_lar"
             elif op == 0xDB:
-                r[LIR] = take_u32()
+                # setlb: 1-byte loop marker; LAR = pc + 5, LIR captures the next
+                # four bytes (no PC advance).
+                lir = 0
+                for i in range(4):
+                    lir |= self.bus.fetch((pc + 1 + i) & MASK32) << (8 * i)
+                r[LIR] = lir
                 r[LAR] = (pc + 5) & MASK32
-                mnemonic = "lir"
+                mnemonic = "setlb"
             elif op == 0xDC:
                 imm = take_u32()
                 jump = True
                 target = (pc + imm) & MASK32
                 mnemonic = "jmp_abs"
             elif op in (0xDE, 0xDF):
+                mnemonic = "retf" if op == 0xDE else "ret"
                 mask = take_u8()
                 sp = u32(r[SP] + take_u8())
                 if op == 0xDE:
@@ -504,7 +513,6 @@ class MN103CPU:
                     raise CPUFault(4, pc)
                 r[SP] = sp
                 jump = True
-                mnemonic = "retf" if op == 0xDE else "ret"
             elif op <= 0xEF:
                 r[D0 + dst] = self._flags_add(r[D0 + dst], r[D0 + src])
                 mnemonic = "add"
@@ -519,17 +527,17 @@ class MN103CPU:
                     self._st32(r[A0 + dst], r[A0 + src])
                     mnemonic = "mov_st_a_a"
                 elif kind == 0x40:
-                    r[D0 + src] = self._ld8(r[A0 + dst])
                     mnemonic = "movbu_ld_a"
+                    r[D0 + src] = self._ld8(r[A0 + dst])
                 elif kind == 0x50:
-                    self._st8(r[A0 + dst], r[D0 + src])
                     mnemonic = "movbu_st_a"
+                    self._st8(r[A0 + dst], r[D0 + src])
                 elif kind == 0x60:
-                    r[D0 + src] = self._ld16(r[A0 + dst])
                     mnemonic = "movhu_ld_a"
+                    r[D0 + src] = self._ld16(r[A0 + dst])
                 elif kind == 0x70:
-                    self._st16(r[A0 + dst], r[D0 + src])
                     mnemonic = "movhu_st_a"
+                    self._st16(r[A0 + dst], r[D0 + src])
                 elif kind in (0x80, 0x90):
                     self._bit_op(r[A0 + dst], r[D0 + src], 1 if kind == 0x80 else 2)
                     mnemonic = "bset" if kind == 0x80 else "bclr"
@@ -626,7 +634,7 @@ class MN103CPU:
                         raise CPUFault(1, pc)
                     r[D0 + dst] = self._flags_logic(~r[D0 + dst])
                     mnemonic = "not"
-                elif kind in (4, 5):
+                elif kind == 4:
                     a = s32(r[D0 + dst])
                     b = s32(r[D0 + src])
                     product = a * b
@@ -635,6 +643,15 @@ class MN103CPU:
                     lo = r[D0 + dst]
                     self._set_psw_flags((Z if lo == 0 else 0) | (N if lo & 0x80000000 else 0))
                     mnemonic = "mul"
+                elif kind == 5:
+                    a = r[D0 + dst] & MASK32
+                    b = r[D0 + src] & MASK32
+                    product = a * b
+                    r[D0 + dst] = product & MASK32
+                    r[MDR] = (product >> 32) & MASK32
+                    lo = r[D0 + dst]
+                    self._set_psw_flags((Z if lo == 0 else 0) | (N if lo & 0x80000000 else 0))
+                    mnemonic = "mulu"
                 elif kind == 6:
                     dividend = s32(r[D0 + dst]) + (s32(r[MDR]) << 32)
                     divisor = s32(r[D0 + src])
@@ -709,6 +726,7 @@ class MN103CPU:
                 else:
                     raise CPUFault(1, pc)
             elif op in (0xF3, 0xF4):
+                mnemonic = "indexed32" if op == 0xF3 else "indexed16"
                 src = (p >> 4) & 3
                 addr = u32(r[A0 + (p & 3)] + r[D0 + ((p >> 2) & 3)])
                 if op == 0xF3:
@@ -720,14 +738,12 @@ class MN103CPU:
                         r[A0 + src] = self._ld32(addr)
                     else:
                         self._st32(addr, r[A0 + src])
-                    mnemonic = "indexed32"
                 else:
                     width = 1 if p < 0x80 else 2
                     if not (p & 0x40):
                         r[D0 + src] = self._ld8(addr) if width == 1 else self._ld16(addr)
                     else:
                         (self._st8 if width == 1 else self._st16)(addr, r[D0 + src])
-                    mnemonic = "indexed16"
             elif op == 0xF5:
                 nn = p >> 4
                 m = (p >> 2) & 3
@@ -748,9 +764,17 @@ class MN103CPU:
                 nn = p >> 4
                 m = (p >> 2) & 3
                 n = p & 3
-                if nn in (0, 1):
-                    raise UnsupportedInstruction(pc, op, p, self.last_bytes)
-                if nn == 12 and m == n:
+                if nn == 0:
+                    a = s32(r[D0 + n])
+                    b = s32(r[D0 + m])
+                    product = a * b
+                    r[D0 + n] = u32(product)
+                    r[HI] = u32(product >> 32)
+                    mnemonic = "mul_hi"
+                elif nn == 1:
+                    r[D0 + n] = u32(r[D0 + n] * r[D0 + m])
+                    mnemonic = "mul_hi_lo"
+                elif nn == 12 and m == n:
                     r[D0 + n] = r[UC]
                     mnemonic = "mov_uc_d"
                 elif nn == 13 and m == n:
@@ -791,6 +815,7 @@ class MN103CPU:
                     if w < 4:
                         imm = imm & (0xFF if w == 1 else 0xFFFF)
                     if p < 0x80:
+                        mnemonic = "mov_st_imm_disp" if (p & 0x10) else "mov_ld_imm_disp"
                         addr = u32(r[A0 + dst] + simm)
                         mw = 4 if p < 0x40 else 1 if p < 0x60 else 2
                         if p & 0x10:
@@ -802,40 +827,40 @@ class MN103CPU:
                                 r[A0 + src] = val
                             else:
                                 r[D0 + src] = val
-                        mnemonic = "mov_imm_disp"
                     elif p < 0x90:
                         if op == 0xFC:
+                            mnemonic = "mov_st_abs"
                             k = p & 3
                             v = r[A0 + src] if k == 0 else r[D0 + src]
                             (self._st32 if k < 2 else self._st8 if k == 2 else self._st16)(imm, v)
-                            mnemonic = "mov_st_abs"
                         elif op == 0xFA and (p & 3) == 0:
-                            self._st32(imm, r[A0 + src])
                             mnemonic = "mov_st_abs"
+                            self._st32(imm, r[A0 + src])
                         else:
                             raise CPUFault(1, pc)
                     elif p < 0xA0:
+                        mnemonic = "mov_st_sp_imm"
                         k = p & 3
                         if op == 0xF8 and k < 2:
                             raise CPUFault(1, pc)
                         v = r[A0 + src] if k == 0 else r[D0 + src]
                         addr = u32(r[SP] + imm)
                         (self._st32 if k < 2 else self._st8 if k == 2 else self._st16)(addr, v)
-                        mnemonic = "mov_st_sp_imm"
                     elif p < 0xB0:
                         if op == 0xFC:
+                            mnemonic = "mov_ld_abs"
                             val = self._ld32(imm) if p < 0xA8 else self._ld8(imm) if p < 0xAC else self._ld16(imm)
                             if p < 0xA4:
                                 r[A0 + dst] = val
                             else:
                                 r[D0 + dst] = val
-                            mnemonic = "mov_ld_abs"
                         elif op == 0xFA and p <= 0xA3:
-                            r[A0 + dst] = self._ld32(imm)
                             mnemonic = "mov_ld_abs"
+                            r[A0 + dst] = self._ld32(imm)
                         else:
                             raise CPUFault(1, pc)
                     elif p < 0xC0:
+                        mnemonic = "mov_ld_sp_imm"
                         if op == 0xF8 and p < 0xB8:
                             raise CPUFault(1, pc)
                         addr = u32(r[SP] + imm)
@@ -844,7 +869,6 @@ class MN103CPU:
                             r[A0 + dst] = val
                         else:
                             r[D0 + dst] = val
-                        mnemonic = "mov_ld_sp_imm"
                     elif op == 0xF8:
                         if p <= 0xCB:
                             r[D0 + dst] = self._shift(r[D0 + dst], imm, (p - 0xC0) >> 2)
@@ -864,14 +888,14 @@ class MN103CPU:
                             self._flags_logic(r[D0 + dst] & imm)
                             mnemonic = "btst_imm"
                         elif 0xF0 <= p <= 0xF3:
+                            mnemonic = "mov_a_sp_disp"
                             value = self._ld32(u32(r[A0 + dst] + simm))
                             if value & 3:
                                 raise CPUFault(3, value)
                             r[SP] = value
-                            mnemonic = "mov_a_sp_disp"
                         elif 0xF4 <= p <= 0xF7:
-                            self._st32(u32(r[A0 + dst] + simm), r[SP])
                             mnemonic = "mov_sp_a_disp"
+                            self._st32(u32(r[A0 + dst] + simm), r[SP])
                         elif p == 0xFE:
                             r[SP] = u32(r[SP] + simm)
                             mnemonic = "add_sp_imm"
@@ -884,14 +908,16 @@ class MN103CPU:
                             r[D0 + dst] = self._flags_add(r[D0 + dst], simm)
                             mnemonic = "add_imm"
                         elif kind == 0xC8:
-                            r[D0 + dst] = self._flags_sub(r[D0 + dst], simm)
-                            mnemonic = "sub_imm"
+                            # CMP imm,Dn: flags only, destination is not written.
+                            self._flags_sub(r[D0 + dst], simm)
+                            mnemonic = "cmp_imm"
                         elif kind == 0xD0:
                             r[A0 + dst] = self._flags_add(r[A0 + dst], simm)
                             mnemonic = "add_a_imm"
                         elif kind == 0xD8:
-                            r[A0 + dst] = self._flags_sub(r[A0 + dst], imm)
-                            mnemonic = "sub_a_imm"
+                            # CMP imm,An: flags only, destination is not written.
+                            self._flags_sub(r[A0 + dst], imm)
+                            mnemonic = "cmp_a_imm"
                         elif kind == 0xE0:
                             r[D0 + dst] = self._flags_logic(r[D0 + dst] & imm)
                             mnemonic = "and_imm"
@@ -938,6 +964,7 @@ class MN103CPU:
                         else:
                             raise CPUFault(1, pc)
             elif op == 0xFE:
+                mnemonic = "bit_abs"
                 w = 2 if (p & 0x80) else 4
                 if (p & 0x7F) > 2:
                     raise CPUFault(1, pc)
@@ -947,7 +974,6 @@ class MN103CPU:
                 imm = take_u8()
                 k = p & 3
                 self._bit_op(addr, imm, 0 if k == 2 else 1 if k == 0 else 2)
-                mnemonic = "bit_abs"
             else:
                 raise UnsupportedInstruction(pc, op, p if pre else None, self.last_bytes)
         except (BusError, CPUFault, UnimplementedMMIO) as exc:
@@ -955,6 +981,8 @@ class MN103CPU:
                 self.r[FAULT] = exc.code
             elif isinstance(exc, BusError):
                 self.r[FAULT] = exc.code
+            if mnemonic != "unknown":
+                self.last_mnemonic = mnemonic
             self.insns += 1
             raise
         except UnsupportedInstruction:

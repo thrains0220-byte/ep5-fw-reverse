@@ -51,6 +51,20 @@ class MemoryBusTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
         self.assertEqual(self.bus.bus_faults[-1]["kind"], "rom_write")
 
+
+    def test_access_crossing_region_boundary_faults(self):
+        # Use a RAM region whose end is not 4-byte aligned so an aligned
+        # 4-byte access can start inside it and cross its end.
+        self.bus.add_ram("small-ram", 0x61000000, 0x1002)
+        with self.assertRaises(UnmappedAccess):
+            self.bus.read(0x61001000, 4)
+        with self.assertRaises(UnmappedAccess):
+            self.bus.write(0x61001000, 4, 0x12345678)
+        self.assertTrue(all("crosses" in f["message"] for f in self.bus.bus_faults[-2:]))
+        self.bus.add_rom("small-rom", 0x51000000, b"abc", size=0x102, fill=0xFF)
+        with self.assertRaises(UnmappedAccess):
+            self.bus.read(0x51000100, 4)
+
     def test_unmapped_access_fault(self):
         with self.assertRaises(UnmappedAccess):
             self.bus.read(0x52000000, 4)

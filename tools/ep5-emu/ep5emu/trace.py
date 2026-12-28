@@ -46,6 +46,9 @@ def format_text(trace: dict) -> str:
         f"reset: pc={reset['pc']} sp={reset['sp']} entry={reset['entry']} "
         f"vector_page={reset['vector_page']}"
     )
+    onchip = trace["memory_map"].get("onchip_ram")
+    if onchip:
+        lines.append(f"onchip ram: {onchip['base']} size=0x{onchip['size']:x}")
     run = trace["run"]
     stop = run["stop"]
     lines.append(
@@ -102,6 +105,17 @@ def format_text(trace: dict) -> str:
             f"  step={item['step']} pc={item['pc']} {item['kind']} {item['width']} "
             f"at 0x{item['address']:08x}"
         )
+    milestones = trace.get("milestones", {})
+    lines.append("milestones:")
+    for name, item in milestones.items():
+        lines.append(f"  {name}: step={item['step']} pc={item['pc']} sp={item['sp']}")
+    hle = trace.get("boot_sync_hle", {})
+    lines.append(f"boot_sync_hle: enabled={hle.get('enabled')} events={len(hle.get('events', []))}")
+    for event in hle.get("events", []):
+        lines.append(
+            f"  step={event['step']} pc={event['pc']} {event['action']} "
+            f"{event['address']} {event['before']} -> {event['after']}"
+        )
     faults = trace["bus_faults"]
     lines.append(f"bus/CPU faults: {len(faults)}")
     for item in faults[:16]:
@@ -113,6 +127,23 @@ def format_text(trace: dict) -> str:
             f"stub {name}: placeholder={stub['placeholder']} accesses={stub['accesses']} "
             f"reads={stub['reads']} writes={stub['writes']} base={stub['base']}"
         )
+    for name, device in trace.get("mmio_devices", {}).items():
+        if name in ("vsc", "osd"):
+            continue
+        lines.append(
+            f"device {name}: placeholder={device['placeholder']} accesses={device['accesses']} "
+            f"reads={device['reads']} writes={device['writes']} base={device['base']}"
+        )
+        if "handshake" in device:
+            handshake = device["handshake"]
+            lines.append(
+                f"  handshake {name}: status={handshake['status']} "
+                f"triggers={handshake['triggers']} status_sets={handshake['status_sets']} "
+                f"clear_writes={handshake['status_clear_writes']} "
+                f"clear_bits={handshake['status_clear_bits']} fifo_writes={handshake['fifo_writes']}"
+            )
+        if "command_writes" in device:
+            lines.append(f"  command_writes {name}: {device['command_writes']}")
     lines.append("notes:")
     for note in trace["notes"]:
         lines.append(f"  - {note}")

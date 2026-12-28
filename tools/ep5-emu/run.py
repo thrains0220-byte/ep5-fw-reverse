@@ -44,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="stop at first unimplemented MMIO (strict) or log/continue with 0 (permissive)",
     )
     parser.add_argument("--no-hash-check", action="store_true", help="allow non-matching image hashes")
+    parser.add_argument(
+        "--boot-sync-hle",
+        action="store_true",
+        help="enable explicit single-core stand-in for the missing second CPU boot barrier",
+    )
     parser.add_argument("--loader-only", action="store_true", help="parse/validate/map only, do not step CPU")
     parser.add_argument("--json-out", type=Path, help="write full JSON trace to this local path")
     parser.add_argument("--text-out", type=Path, help="write text summary to this local path")
@@ -67,7 +72,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
-        result = run_plan(plan, profile, max_steps=args.max_steps, mmio_mode=args.mmio)
+        result = run_plan(
+            plan, profile, max_steps=args.max_steps, mmio_mode=args.mmio,
+            boot_sync_hle=args.boot_sync_hle,
+        )
     except ValueError as exc:
         print(f"ep5-emu: argument error: {exc}", file=sys.stderr)
         return 2

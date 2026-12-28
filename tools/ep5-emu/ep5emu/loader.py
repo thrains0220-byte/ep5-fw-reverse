@@ -272,11 +272,17 @@ class LoaderProfile:
     main_sha256: str | None = None
     flash_base: int = 0x50000000
     flash_size: int = 0x02000000
+    flash_window_base: int | None = None
+    flash_window_size: int | None = None
     dram_base: int = 0x60000000
     dram_size: int = 0x20000000  # 512 MiB: covers 0x7e101020 runtime image + 0xa33ff000 stack alias
     low_ram_size: int = 0x40000
     sram_base: int = 0x8FF00000
     sram_size: int = 0x1000
+    onchip_base: int | None = None  # E-P5 on-chip/library RAM window (e.g. 0x47000000, 0x2000)
+    onchip_size: int = 0
+    # Read-only auxiliary windows (e.g. cache purge data reads at 0x28a00000/0x28a80000).
+    aux_read_windows: tuple[tuple[int, int], ...] = ()
     reset_pc: int = 0x50000000  # reset head executes at the flash view
     reset_sp: int = 0xA33FF000
     vector_page: int | None = 0x7E110000
@@ -291,12 +297,28 @@ E_P5_PROFILE = LoaderProfile(
     image_base=0x7E101020,
     container_sha256=E_P5_CONTAINER_SHA256,
     main_sha256=E_P5_MAIN_SHA256,
+    # E-P5 flash layout: block 0 payload starts at 0x402c0020; the reset head
+    # runs there and jumps to the runtime copy at 0x7e101115.  Other blocks
+    # have their own payload addresses (load_address + 0x20).
+    flash_base=0x402C0020,
+    flash_size=0x02000000,
+    flash_window_base=0x40000000,
+    flash_window_size=0x04400000,
     vector_page=0x7E110000,
     preloads=(
         (0xE000, 0x6F4, 0x60000FE0),
         (0x48DFE0, 0x1C3E4, 0x602A9B40),
     ),
     expected_entry=0x7E101115,
+    # Reset head 0x7e1010de..0x7e1010f0 sets SP = 0x47001000 + 0x800 - 4;
+    # E118/E122-class board maps its 8 KiB library/on-chip RAM at 0x47000000.
+    onchip_base=0x47000000,
+    onchip_size=0x2000,
+    # 0x7e14b661 cache_refresh reads 512 words at 0x28a00000 and 0x28a80000
+    # (static disassembly: mov 0x28a00000,a0 / mov 0x28a80000,a0 loops).
+    aux_read_windows=((0x28A00000, 0x800), (0x28A80000, 0x800)),
+    reset_pc=0x402C0020,
+    reset_sp=0xA33FF000,
     erased_flash_fill=0xFF,
 )
 
@@ -367,6 +389,8 @@ class MemoryPlan:
     erased_regions: tuple[ErasedRegion, ...]
     reset: ResetInfo
     container: Container
+    onchip_base: int | None = None
+    onchip_size: int = 0
 
     def summary(self) -> dict:
         return {
@@ -375,6 +399,9 @@ class MemoryPlan:
             "main": {"length": self.main_length, "sha256": self.main_sha256},
             "segments": [s.summary() for s in self.segments],
             "erased_regions": [e.summary() for e in self.erased_regions],
+            "onchip_ram": None
+            if self.onchip_base is None
+            else {"base": f"0x{self.onchip_base:08x}", "size": self.onchip_size},
             "reset": self.reset.summary(),
         }
 
@@ -428,7 +455,7 @@ def build_plan(
             base=profile.flash_base,
             data=payload,
             writable=False,
-            source=f"OE block 0 (flags=0x{main.flags:04x}) at flash alias",
+            source=f"OE block 0 (flags=0x{main.flags:04x}) payload in flash",
         ),
         Segment(
             name="runtime-main",
@@ -438,6 +465,22 @@ def build_plan(
             source=f"OE block 0 decoded payload copied to DRAM at 0x{profile.image_base:08x}",
         ),
     ]
+    if profile.flash_window_base is not None:
+        if profile.flash_base != container.blocks[0].load_address + 0x20:
+            raise LoaderError(
+                f"profile flash_base 0x{profile.flash_base:08x} does not match block 0 payload "
+                f"0x{container.blocks[0].load_address + 0x20:08x}"
+            )
+        for block in container.blocks[1:]:
+            segments.append(
+                Segment(
+                    name=f"flash-block-{block.index}",
+                    base=block.load_address + 0x20,
+                    data=block.payload,
+                    writable=False,
+                    source=f"OE block {block.index} (flags=0x{block.flags:04x}) payload in flash",
+                )
+            )
     for index, (offset, length, destination) in enumerate(profile.preloads):
         if offset < 0 or length < 0 or offset + length > len(payload):
             raise LoaderError(
@@ -456,16 +499,54 @@ def build_plan(
         )
 
     erased: list[ErasedRegion] = list(extra_erased)
-    tail = profile.flash_size - len(payload)
-    if tail > 0:
-        erased.append(
-            ErasedRegion(
-                name="flash-erased-static-tail",
-                base=profile.flash_base + len(payload),
-                size=tail,
-                fill=profile.erased_flash_fill,
+    if profile.flash_window_base is not None and profile.flash_window_size is not None:
+        window_lo = profile.flash_window_base
+        window_hi = profile.flash_window_base + profile.flash_window_size
+        intervals = []
+        for block in container.blocks:
+            lo = block.load_address + 0x20
+            hi = lo + len(block.payload)
+            if lo < window_lo or hi > window_hi:
+                raise LoaderError(
+                    f"OE block {block.index} payload 0x{lo:08x}..0x{hi:08x} is outside flash window "
+                    f"0x{window_lo:08x}..0x{window_hi:08x}"
+                )
+            intervals.append((lo, hi))
+        intervals.sort()
+        cursor = window_lo
+        gap_index = 0
+        for lo, hi in intervals:
+            if lo > cursor:
+                erased.append(
+                    ErasedRegion(
+                        name=f"flash-erased-gap-{gap_index}",
+                        base=cursor,
+                        size=lo - cursor,
+                        fill=profile.erased_flash_fill,
+                    )
+                )
+                gap_index += 1
+            cursor = max(cursor, hi)
+        if cursor < window_hi:
+            erased.append(
+                ErasedRegion(
+                    name=f"flash-erased-gap-{gap_index}",
+                    base=cursor,
+                    size=window_hi - cursor,
+                    fill=profile.erased_flash_fill,
+                )
             )
-        )
+    else:
+        tail = profile.flash_size - len(payload)
+        if tail > 0:
+            erased.append(
+                ErasedRegion(
+                    name="flash-erased-static-tail",
+                    base=profile.flash_base + len(payload),
+                    size=tail,
+                    fill=profile.erased_flash_fill,
+                )
+            )
 
     entry = detect_reset_entry(payload, profile.image_base)
     if profile.expected_entry is not None:
@@ -496,6 +577,8 @@ def build_plan(
         erased_regions=tuple(erased),
         reset=reset,
         container=container,
+        onchip_base=profile.onchip_base,
+        onchip_size=profile.onchip_size,
     )
 
 
@@ -523,13 +606,19 @@ def plan_to_dict(plan: MemoryPlan) -> dict:
 
 def profile_to_dict(profile: LoaderProfile) -> dict:
     payload = asdict(profile)
-    for key in ("image_base", "flash_base", "dram_base", "sram_base", "reset_pc", "reset_sp", "expected_entry"):
-        if payload[key] is not None:
+    for key in (
+        "image_base", "flash_base", "flash_window_base", "dram_base", "sram_base",
+        "onchip_base", "reset_pc", "reset_sp", "expected_entry",
+    ):
+        if payload.get(key) is not None:
             payload[key] = f"0x{payload[key]:08x}"
     if profile.vector_page is not None:
         payload["vector_page"] = f"0x{profile.vector_page:08x}"
     payload["preloads"] = [
         {"file_offset": f"0x{off:x}", "length": f"0x{length:x}", "destination": f"0x{dst:08x}"}
         for off, length, dst in profile.preloads
+    ]
+    payload["aux_read_windows"] = [
+        {"base": f"0x{base:08x}", "size": size} for base, size in profile.aux_read_windows
     ]
     return payload

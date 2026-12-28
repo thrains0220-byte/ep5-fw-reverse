@@ -5,14 +5,18 @@ This directory is an independent, self-contained POC owned by Track 3.
 ## What was used as reference
 
 - **`flatpanda/om-emu` (MIT), commit `4b24000b0a17fde4a810952c3de4fd1ec046a77d`**
-  - Used for **architecture and module-boundary alignment only**: `fw/olyfw.mjs` (container reader
-    concept), `core/mem.mjs` / `machine.mjs` (address map and access rules), `core/cpu.mjs`
-    (MN103 decode semantics cross-check), `dev/vsc.mjs` / `dev/engine.mjs` (display stub boundary),
-    `fw/sections.mjs` (erased/unloaded region concept).
-  - No upstream JavaScript file is vendored or executed by `tools/ep5-emu/`.
-  - The Python MN103 subset interpreter in `ep5emu/cpu.py` is an original implementation written
-    for this POC; it was cross-checked against the MIT decoder's semantics and the local MN103
-    `objdump` disassembly, and carries its own provenance note in the module docstring.
+  - Used as the architectural/module-boundary reference: `fw/olyfw.mjs` (container reader concept),
+    `core/mem.mjs` / `machine.mjs` (address map and access rules), `core/cpu.mjs` (MN103 decoder),
+    `dev/vsc.mjs` / `dev/engine.mjs` (display stub boundary), `fw/sections.mjs` (erased region concept).
+  - **`ep5emu/cpu.py` is a Python port/adaptation of `emu/src/core/cpu.mjs` (MIT), not merely a
+    semantic cross-check.** Its `insn_length`, `saved_regs`, `condition`, `_bit_op`, `step` decode
+    structure and opcode semantics closely follow that upstream source. Copyright (c) 2026
+    flatpanda; the MIT licence text and copyright notice are reproduced in
+    [`LICENSE-OM-EMU`](LICENSE-OM-EMU). The repository checkout at that commit contains no standalone
+    LICENSE file in its git tree, so the licence text is included here based on the project's
+    2026-12-29 Q6=A decision and upstream repository licence metadata.
+  - No upstream JavaScript file is vendored or executed by `tools/ep5-emu/`; only the Python
+    adaptation is present.
 - **`fishcu/oly_fw_analysis` / `oly_container` (Apache-2.0)**
   - Used as a documented cross-check for the Olympus OE container format (16-byte permutation +
     `^0xFF`, additive `u32` checksum). `ep5emu/loader.py` is an original Python implementation of
@@ -31,8 +35,10 @@ This directory is an independent, self-contained POC owned by Track 3.
   `cc59a4e13b3bf6c46405bd396975cb9c93a7634b7a4a36822259b1fc498b5cfd`, MAIN SHA-256
   `dfe255e4d5a43329712c1fdfd6861ee1f3ef54a268b6096628bf045d8cc590df`)
   - Read-only local input. Neither the container, decoded blocks, nor trace dumps are committed;
-    `tools/ep5-emu/.gitignore` protects `*.BIN`, `*.bin`, `unpacked/`, `out/`, `traces/` and
-    `*.trace.json` / `*.trace.txt`.
+    `tools/ep5-emu/.gitignore` uses case-insensitive character classes (`*.[Bb][Ii][Nn]`,
+    `*.[Rr][Oo][Mm]`, `*.[Tt][Rr][Aa][Cc][Ee].[Jj][Ss][Oo][Nn]`, `*.[Tt][Rr][Aa][Cc][Ee].[Tt][Xx][Tt]`)
+    and also lists bare `trace.json` / `trace.txt`, plus `unpacked/`, `out/`, `traces/`; tested with
+    real `git check-ignore --no-index`.
 
 ## Existing repository assets checked
 

@@ -59,7 +59,7 @@ def jmp_rel16(disp: int) -> bytes:
 def nop_padded(code: bytes, length: int = 0x40) -> bytes:
     if len(code) > length:
         raise ValueError("code exceeds synthetic payload length")
-    return code + b"\x00" * (length - len(code))
+    return code + NOP * (length - len(code))
 
 
 def generic_profile(*, image_base: int = 0x7E101020, preloads=(), flash_size: int = 0x1000) -> LoaderProfile:

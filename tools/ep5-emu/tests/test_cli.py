@@ -105,9 +105,37 @@ class CliTests(unittest.TestCase):
     def test_gitignore_protects_firmware_and_traces(self):
         gitignore = PACKAGE_ROOT / ".gitignore"
         self.assertTrue(gitignore.is_file())
-        text = gitignore.read_text(encoding="utf-8")
-        for pattern in ("*.BIN", "*.bin", "unpacked/", "out/", "traces/", "*.trace.json"):
-            self.assertIn(pattern, text)
+        repo_root = PACKAGE_ROOT.parents[1]
+        ignored = [
+            "tools/ep5-emu/trace.json",
+            "tools/ep5-emu/trace.txt",
+            "tools/ep5-emu/dump.bin",
+            "tools/ep5-emu/dump.BIN",
+            "tools/ep5-emu/dump.bIn",
+            "tools/ep5-emu/dump.ROM",
+            "tools/ep5-emu/dump.Rom",
+            "tools/ep5-emu/unpacked/main.bin",
+            "tools/ep5-emu/out/real.trace.json",
+            "tools/ep5-emu/traces/run.txt",
+        ]
+        for path in ignored:
+            with self.subTest(ignored=path):
+                proc = subprocess.run(
+                    ["git", "-C", str(repo_root), "check-ignore", "--no-index", "-q", path],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, f"{path} should be ignored: {proc.stderr}")
+        for path in ("tools/ep5-emu/run.py", "tools/ep5-emu/ep5emu/cpu.py", "tools/ep5-emu/tests/test_cli.py"):
+            with self.subTest(tracked=path):
+                proc = subprocess.run(
+                    ["git", "-C", str(repo_root), "check-ignore", "--no-index", "-q", path],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertNotEqual(proc.returncode, 0, f"{path} must not be ignored")
 
 
 if __name__ == "__main__":

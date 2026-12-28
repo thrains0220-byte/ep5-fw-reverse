@@ -19,7 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Iterable
 
-from .devices import StubDevice, VSCStub, OSDStub, label_address
+from .devices import StubDevice, VSCStub, OSDStub, IscDevice, Regs98e, Regs988, Regs989, Regs9aa, label_address
 
 PAGE_SIZE = 0x10000
 MMIO_BASE = 0x80000000
@@ -166,13 +166,16 @@ class RamRegion:
         offset = address - self.base
         if offset < 0 or offset + len(data) > self.size:
             raise ValueError("loaded segment lies outside RAM region")
-        for i in range(0, len(data), PAGE_SIZE):
-            chunk = data[i : i + PAGE_SIZE]
-            absolute = address + i
-            page = self._page((absolute - self.base) // PAGE_SIZE, True)
+        pos = 0
+        while pos < len(data):
+            absolute_offset = offset + pos
+            page_index = absolute_offset // PAGE_SIZE
+            start = absolute_offset % PAGE_SIZE
+            take = min(len(data) - pos, PAGE_SIZE - start)
+            page = self._page(page_index, True)
             assert page is not None
-            start = (absolute - self.base) % PAGE_SIZE
-            page[start : start + len(chunk)] = chunk
+            page[start : start + take] = data[pos : pos + take]
+            pos += take
 
     def load(self, data: bytes) -> None:
         self.load_at(self.base, data)
@@ -255,9 +258,9 @@ class MemoryBus:
         self.mmio_total = 0
         self.max_mmio_accesses = 20_000
         self.mmio_dropped = 0
-        self.stub_stats = [VSCStub(), OSDStub()]
-        self.register_stub(self.stub_stats[0])
-        self.register_stub(self.stub_stats[1])
+        self.stub_stats: list[StubDevice] = []
+        self.register_stub(VSCStub())
+        self.register_stub(OSDStub())
 
     # ---- region setup -------------------------------------------------
     def add_ram(self, name: str, base: int, size: int, *, fill: int | None = None, data: bytes | None = None) -> RamRegion:
@@ -273,6 +276,15 @@ class MemoryBus:
         alias = RamAlias(name, base, target.size, target, delta)
         self.ram_regions.append(alias)
         return alias
+
+    def poke(self, address: int, width: int, value: int) -> bool:
+        """Write RAM without logging (used by explicit model HLE hooks, not CPU)."""
+        address &= 0xFFFFFFFF
+        for region in self.ram_regions:
+            if region.base <= address and address + width <= region.base + region.size:
+                region.write(address, width, value)
+                return True
+        return False
 
     def peek(self, address: int, width: int) -> int | None:
         """Side-effect-free read for post-run stack/register reporting."""
@@ -300,32 +312,22 @@ class MemoryBus:
 
     def register_stub(self, stub: StubDevice) -> None:
         self.stubs.append(stub)
-
-    def add_plan(self, plan) -> None:
-        """Install a loader.MemoryPlan into this bus."""
-        profile = None
-        # Regions are supplied by Emulator with explicit profile bounds; the
-        # helper below is intentionally not profile-dependent.
-        for segment in plan.segments:
-            if segment.name == "flash-view-main":
-                # Full flash window is materialized by Emulator.add_flash_window.
-                continue
-            self.add_ram(segment.name, segment.base, segment.size, data=segment.data)
-        for erased in plan.erased_regions:
-            if erased.name == "flash-erased-static-tail":
-                continue
-            self.add_ram(erased.name, erased.base, erased.size, fill=erased.fill)
+        self.stub_stats.append(stub)
 
     # ---- region lookup ------------------------------------------------
-    def _find_ram(self, address: int):
+    def _find_ram(self, address: int, width: int = 1):
         for region in self.ram_regions:
             if region.base <= address < region.base + region.size:
+                if address + width > region.base + region.size:
+                    return ("cross", region)
                 return region
         return None
 
-    def _find_rom(self, address: int) -> RomRegion | None:
+    def _find_rom(self, address: int, width: int = 1):
         for region in self.rom_regions:
             if region.base <= address < region.base + region.size:
+                if address + width > region.base + region.size:
+                    return ("cross", region)
                 return region
         return None
 
@@ -341,8 +343,12 @@ class MemoryBus:
 
     # ---- logging helpers ----------------------------------------------
     def _set_context(self, step: int, pc: int) -> None:
+        delta = step - self.current_step
         self.current_step = step
         self.current_pc = pc
+        if delta > 0:
+            for stub in self.stubs:
+                stub.advance(delta)
 
     def _add_record(self, record: AccessRecord) -> None:
         self.record_count += 1
@@ -439,14 +445,20 @@ class MemoryBus:
         if width > 1 and (address & (width - 1)):
             self._record_alignment("read", width, address, pc)
             raise AlignmentTrap(address, width)
-        region = self._find_ram(address)
+        region = self._find_ram(address, width)
+        if isinstance(region, tuple):
+            self._record_fault("unmapped", width, address, 0, f"{width}-byte read crosses {region[1].name} boundary at 0x{address:08x}")
+            raise UnmappedAccess(address, width)
         if region is not None:
             value = region.read(address, width)
             self._add_record(
                 AccessRecord(self.record_count, self.current_step, pc, "read", width, address, value, region.name)
             )
             return value
-        rom = self._find_rom(address)
+        rom = self._find_rom(address, width)
+        if isinstance(rom, tuple):
+            self._record_fault("unmapped", width, address, 0, f"{width}-byte read crosses {rom[1].name} boundary at 0x{address:08x}")
+            raise UnmappedAccess(address, width)
         if rom is not None:
             value = rom.read(address, width)
             self._add_record(
@@ -472,14 +484,20 @@ class MemoryBus:
         if width > 1 and (address & (width - 1)):
             self._record_alignment("write", width, address, pc)
             raise AlignmentTrap(address, width)
-        region = self._find_ram(address)
+        region = self._find_ram(address, width)
+        if isinstance(region, tuple):
+            self._record_fault("unmapped", width, address, value, f"{width}-byte write crosses {region[1].name} boundary at 0x{address:08x}")
+            raise UnmappedAccess(address, width)
         if region is not None:
             region.write(address, width, value)
             self._add_record(
                 AccessRecord(self.record_count, self.current_step, pc, "write", width, address, value, region.name)
             )
             return
-        rom = self._find_rom(address)
+        rom = self._find_rom(address, width)
+        if isinstance(rom, tuple):
+            self._record_fault("unmapped", width, address, value, f"{width}-byte write crosses {rom[1].name} boundary at 0x{address:08x}")
+            raise UnmappedAccess(address, width)
         if rom is not None:
             self._record_fault("rom_write", width, address, value, f"rom write at 0x{address:08x}", region=rom.name)
             raise RomWriteFault(address, width, value)
@@ -603,6 +621,12 @@ class MemoryBus:
         return rows
 
     def stub_snapshots(self) -> dict:
+        return {stub.name: stub.snapshot() for stub in self.stub_stats}
+
+    def osd_vsc_snapshots(self) -> dict:
+        return {stub.name: stub.snapshot() for stub in self.stub_stats if stub.name in ("vsc", "osd")}
+
+    def device_snapshots(self) -> dict:
         return {stub.name: stub.snapshot() for stub in self.stub_stats}
 
     def stats(self) -> dict:
