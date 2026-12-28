@@ -35,7 +35,7 @@ E-P5 1.8 虽已跑通模型层插件基座与针孔双 LUT 离线包（`76689b1`
 - **热换数据契约（`EP5QLUT`）**：定长二进制包，含 magic、版本号、风格短名、3×3 混色矩阵（定点）、亮度曲线与 CRC32，无动态分配；读取仅发生在空闲任务，拍摄期间冻结当前选择并禁止写入 RAM 表。
 - **空间与主线清理**：以 `archive/pinhole-probe-76689b1` 冻结针孔探针，主线剥离互斥的针孔双片与自绘覆盖层代码。
 - **仿真与许可边界**：`tools/ep5-emu` 独立于 `firmware/`，按 MIT `flatpanda/om-emu` 分层设计（`loader` / `memory_bus` / `cpu` / `trace` + OSD/VSC stub）；严禁复制 `em10-fw` 等 GPL-3.0 代码，严禁把原厂 ROM/固件二进制提交进仓库。
-- **安全与证据分级**：严格区分 `model-verified`、`emu-verified`、`camera-verified`；在真机验收前保持 `installable=false`、`camera_ready=false`、`physical_camera_test=false`；所有打包交付的 README/先读说明必须与镜像实际行为逐条对齐。
+- **安全与证据分级**：严格区分 `model-verified`、`emu-verified`、`camera-verified`；在真机验收前保持 `installable=false`、`camera_ready=false`、`physical_camera_test=false`；所有打包交付的 `先读.txt` 关键措辞、`manifest.json` 三安全标志与镜像哈希必须由**打包脚本硬检查**自动核验，不一致直接构建失败。
 
 ## Testing Decisions
 
