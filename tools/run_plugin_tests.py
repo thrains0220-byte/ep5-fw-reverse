@@ -56,7 +56,7 @@ HOST_TESTS = ["tests.test_native_card_bridge", "tests.test_native_core_card",
               "tests.test_studio_preview", "tests.test_studio_cube",
               "tests.test_studio_app", "tests.test_evidence_package",
               "tests.test_stock_identity", "tests.test_card_package_gate",
-              "tests.test_qlut"]
+              "tests.test_qlut", "tests.test_package_setup_quasilut_v1"]
 C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
                 "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager",
                 "tests.test_boot_policy", "tests.test_boot_status", "tests.test_dma_guard",
@@ -81,7 +81,9 @@ TIER_SPECS = {
         "tools/stock_identity.py", "tools/verify_recovery_card.py",
         "tests/test_stock_identity.py", "tools/card_package.py", "tools/card_docs.py",
         "tests/test_card_package_gate.py", "ep5studio/qlut.py", "tests/test_qlut.py",
-        "tools/compile_qlut.py", "docs/EP5_QLUT_FORMAT.md"]},
+        "tools/compile_qlut.py", "docs/EP5_QLUT_FORMAT.md",
+        "tools/verify_v1_package_gate.py", "tools/package_setup_quasilut_v1.py",
+        "tests/test_package_setup_quasilut_v1.py", "tools/setup_menu_hook.py"]},
     "1": {"needs": "cc", "sources": [
         "firmware/core/plugin_config.h", "firmware/core/plugin_api.h",
         "firmware/core/photo_core.c", "firmware/core/startup.c", "firmware/film.c",
