@@ -48,6 +48,14 @@ int ep5_ui_owner_key(uint32_t event, uint32_t param);
 void ep5_ui_owner_capture(void);
 void ep5_ui_owner_release(uint32_t reason);
 void ep5_ui_owner_surface(const struct ep5_wheel_surface *surface);
+/* Ticket 06: native Setup menu entry (f12 callback a0 = stock menu object).
+ * Creates the real stock 0x7ed9b000 page object through 0x7eabe21a, stores it
+ * at menu_object + 88 and leaves stock rendering/key dispatch in charge; no
+ * file I/O. Release/capture clear the shared state before stock gets the key. */
+void ep5_setup_enter(const void *menu_object);
+/* Visibility predicate wrapper installed in table slot 0x7e8e3f30: returns 1
+ * for the appended id, forwards every stock id to 0x7e66e7f4. */
+int ep5_setup_visible(uint32_t item_id);
 /* Diagnostics for the model probe and the host fixture. */
 const struct ep5_camera_ui_ops *ep5_ui_owner_ops(void);
 uint32_t ep5_ui_owner_mount(void);

@@ -22,9 +22,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import card_docs, card_package, stock_identity
+from tools import card_docs, card_package, setup_menu_hook, stock_identity
 from tools.build_native_core_trial import compose
-from tools.film_update import build_update, _check_helper
+from tools.film_update import build_update, _check_helper, _edited_payload
 from tools.inspect_ep5 import STOCK_SHA256, check_stock
 
 
@@ -49,12 +49,19 @@ def compose_installer(build, stock_path):
             or hashlib.sha256(ui_bytes).hexdigest() != profile["ui"]["bin_sha256"]):
         raise ValueError("changed native overlay")
     edits = compose(main, overlay, stage1, ui_bytes, profile)
-    candidate = build_update(stock, edits)
+    language_edits, language_report = setup_menu_hook.language_edits(bytes(blocks[1].payload))
+    if profile.get("setup_hook", {}).get("language") != language_report:
+        raise ValueError("Setup language plan differs from the stage1 manifest")
+    candidate = build_update(stock, edits, language_edits=language_edits)
     parsed = oly_container.parse(candidate)
-    if (bytes(parsed[0].payload) != overlay or parsed[1:] != blocks[1:]
-            or oly_container.reconstruct(parsed) != candidate):
-        raise ValueError("independent container roundtrip failed")
-    return candidate, stock
+    expected_lang = bytes(_edited_payload(blocks[1].payload, language_edits))
+    if (bytes(parsed[0].payload) != overlay or bytes(parsed[1].payload) != expected_lang
+            or parsed[2:] != blocks[2:]
+            or any(b.header[:28] != b.trailer[:28] for b in parsed)
+            or oly_container.reconstruct(parsed) != candidate
+            or len(candidate) != len(stock)):
+        raise ValueError("independent container roundtrip/block/checksum gate failed")
+    return candidate, stock, language_report
 
 
 def pick_card(build, explicit):
@@ -79,7 +86,7 @@ def main():
     parser.add_argument("--json", type=Path, required=True)
     args = parser.parse_args()
 
-    installer, stock = compose_installer(args.build, args.stock)
+    installer, stock, language = compose_installer(args.build, args.stock)
     if hashlib.sha256(stock).hexdigest() != STOCK_SHA256:
         raise ValueError("recovery image is not the stock 1.8 image")
     card = pick_card(args.build, args.card)
@@ -98,6 +105,8 @@ def main():
         raise ValueError("written package differs from the in-memory package")
     controls = card_package.negative_control(members)
     summary = dict(ok=True, package=str(out),
+                   locale_row8=language,
+                   blocks_changed=["MAIN", "LANGUAGE01"], checksum_valid=True,
                    installer_bytes=len(installer),
                    installer_sha256=hashlib.sha256(installer).hexdigest(),
                    recovery_bytes=len(stock), recovery_sha256=hashlib.sha256(stock).hexdigest(),

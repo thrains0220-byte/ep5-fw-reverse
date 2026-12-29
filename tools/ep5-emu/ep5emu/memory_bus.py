@@ -297,6 +297,29 @@ class MemoryBus:
                 return region.read(address, width)
         return None
 
+    def write_bytes(self, address: int, data: bytes) -> None:
+        """Load raw bytes into RAM without logging (HLE/fixture patching)."""
+        address &= 0xFFFFFFFF
+        if not data:
+            return
+        region = self._find_ram(address, len(data))
+        if region is None or isinstance(region, tuple):
+            raise BusError("unmapped write", address, 1, 0)
+        load = getattr(region, "load_at", None)
+        if load is None:
+            raise BusError("non-contiguous write", address, 1, 0)
+        load(address, bytes(data))
+
+    def read_bytes(self, address: int, length: int) -> bytes:
+        """Side-effect-free RAM read for fixtures and function-level tests."""
+        address &= 0xFFFFFFFF
+        if length <= 0:
+            return b""
+        region = self._find_ram(address, length)
+        if region is None or isinstance(region, tuple):
+            raise BusError("unmapped read", address, 1, 0)
+        return bytes(region.read_byte(address + i) for i in range(length))
+
     def add_rom(
         self,
         name: str,

@@ -20,8 +20,13 @@
 #include "core/photo_core.h"
 #include "core/ui_owner.h"
 #include "core/ui_static.h"
+#include "core/setup_state.h"
 #include "camera_ui.h"
 #include "../../plugins/ui/ui_plugin.h"
+
+/* Host backing for the fixed-address Setup page state (firmware/core/setup_state.h).
+ * Target builds share the writable UI-tail cave at 0x7e127e6c instead. */
+struct ep5_setup_state ep5_setup_host_state;
 
 /* EP5_UI_HOST_TEST (ui_static.c) owns the module BSS span; the real module entry
  * stays `ep5_plugin_start` inside plugins/ui/plugin.c. */

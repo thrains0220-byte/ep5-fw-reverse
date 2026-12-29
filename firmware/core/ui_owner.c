@@ -7,6 +7,7 @@
 #include "stage1.h"
 #include "ui_stat.h"
 #include "../camera_ui.h"
+#include "setup_state.h"
 #include "../../plugins/ui/ui_plugin.h"
 
 /* The core hands the owner one activation block per idle tick. Two open card
@@ -235,9 +236,14 @@ static void ui_revoke(unsigned defer_close)
     uint32_t psw = ep5_boot_platform.lock();
     owner.armed = 0;
     owner.queued = 0;
+    /* Ticket 06: half-press/playback/power/capture clear the native Setup
+     * page state before stock receives the same event; the stock menu still
+     * receives the key and owns page teardown. */
+    EP5_SETUP_STATE->open = 0;
     ++owner.epoch;
     if (defer_close) owner.pending_close = 1;
     ep5_boot_platform.unlock(psw);
+    owner.dirty = 1;
 }
 
 void ep5_ui_owner_capture(void)
@@ -301,7 +307,8 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
 
 /* W13: the key hook calls the owner decision from its cave veneer
  * (native_veneers.S), so `.ui_hooks` + KEEP in stage1.ld keeps it in the
- * delivered image. The self-drawn page render hook is retired. */
+ * delivered image. Ticket 06 uses the stock 0x7ed9b000 page object and the
+ * stock menu key lifecycle; there is no self-drawn Setup page. */
 #define UI_HOOK __attribute__((section(".ui_hooks"),used))
 
 #define UI_VISIBLE() (owner.surface!=0)
@@ -344,9 +351,80 @@ UI_HOOK void ep5_ui_owner_event(uint32_t event, uint32_t param)
  *
  * No file I/O: the decision reads owner state and appends to the queue only. The
  * queue is drained by `ep5_ui_owner_tick()` on the FILEFGND task. */
+#ifndef EP5_UI_HOST_TEST
+/* Native stock bindings (assembly veneers bridge GCC and stock ABIs). */
+extern void *ep5_setup_factory(const void *, uint32_t);
+extern int ep5_setup_pop(void *);
+extern void ep5_setup_enter_impl(const void *);
+
+
+struct setup_page_object {
+    volatile uint32_t vtable;      /* +0x00 */
+    uint8_t pad0[48];
+    volatile uint32_t page;        /* +0x34 */
+    uint8_t pad1[4];
+    volatile uint16_t count;       /* +0x3c */
+    volatile uint16_t cursor;      /* +0x3e */
+    volatile uint32_t flags;       /* +0x40 */
+    volatile uint32_t items;       /* +0x44 */
+    volatile uint16_t first;       /* +0x48 */
+    volatile uint16_t last;        /* +0x4a */
+};
+
+void ep5_setup_enter_impl(const void *menu_object)
+{
+    volatile struct ep5_setup_state *st = EP5_SETUP_STATE;
+    uint8_t state = 0;
+    struct { uint32_t page, variant; } desc = {EP5_SETUP_PAGE_ID, 0};
+    if (owner.ops && owner.ctx) {
+        const struct ep5_camera_ui *ui = owner.ctx;
+        state = ui->cfg.master_off ? 3u : ui->cfg.film_on ? 2u :
+                (ui->cfg.lut_slot ? 1u : 0u);
+    }
+    struct setup_page_object *o = ep5_setup_factory(&desc, 4u);
+    if (!o || !menu_object) return;
+    volatile uint16_t *flags = (volatile uint16_t *)(uintptr_t)o->flags;
+    volatile uint16_t *items = (volatile uint16_t *)(uintptr_t)o->items;
+    items[0] = 0x0fa2u;
+    items[1] = 0x0fa3u;
+    items[2] = 0x0fa4u;
+    items[3] = 0x0fa5u;
+    flags[0] = 0;
+    flags[1] = 0;
+    flags[2] = 0;
+    flags[3] = 0;
+    *(volatile uint32_t *)((volatile uint8_t *)o + EP5_SETUP_OBJ_COUNT) =
+        4u | ((uint32_t)state << 16);
+    o->last = 3u;
+    o->vtable = EP5_SETUP_VTABLE_ADDR;
+    *(volatile void **)(uintptr_t)EP5_SETUP_MENU_OBJECT_ADDR = (void *)menu_object;
+    *(volatile uint32_t *)((volatile uint8_t *)menu_object + EP5_SETUP_MENU_SUBPAGE) =
+        (uint32_t)(uintptr_t)o;
+    *(volatile uint32_t *)st = 0x01010101u * state + 1u;
+}
+
+#endif
+
+#ifdef EP5_UI_HOST_TEST
+UI_HOOK int ep5_setup_visible(uint32_t item_id)
+{
+    return (item_id & 0xffffu) == EP5_SETUP_ITEM_ID;
+}
+#else
+UI_HOOK int ep5_setup_visible(uint32_t item_id)
+{
+    uint32_t id = item_id & 0xffffu;
+    if (id == EP5_SETUP_ITEM_ID) return 1;
+    int (*original)(uint32_t) = (int (*)(uint32_t))(uintptr_t)EP5_NATIVE_SETUP_VISIBLE_ADDR;
+    return original(id);
+}
+#endif
+
 int ep5_ui_owner_key(uint32_t event, uint32_t param)
 {
     uint32_t epoch = owner.epoch;
+    /* The Setup page is a real stock page object; stock key dispatch handles
+     * UP/DOWN/OK/BACK itself and calls our vtable hook for commit/pop. */
     /* Require a borrowed surface or an explicitly granted, published ART page. */
     if (!owner.armed || !owner.ops || !owner.ctx || !UI_VISIBLE()) return 0;
     if (!ui_key_event(event) && event != UI_EVENT_JOG && event != UI_EVENT_RING) return 0;

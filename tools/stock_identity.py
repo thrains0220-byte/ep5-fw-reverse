@@ -35,6 +35,21 @@ PATCH_SITES = (
     # self-drawn page path (Disp_LayerCustom stays stock).
     (0x7EAB7B61, "cd00fcf030", "_ep5_key_entry"),
 )
+# Ticket 06: Setup fixed-count menu table and visibility slot stock bytes.
+# These are data edits, not jump sites, and are verified before any overlay is
+# applied.  Single source of truth: tools/setup_menu_hook.py imports this table.
+SETUP_MENU_SITES = (
+    (0x7ED9A82A, "0700", "setup_variant0_count"),
+    (0x7ED9A82C, "32a5d97e", "setup_variant0_items"),
+    (0x7ED98C9C, "0482d97e", "setup_page_f12_table"),
+    (0x7ED98CA0, "0100", "setup_page_f12_count"),
+    (0x7EDB6A46, "0700", "setup_label_descriptor_count"),
+    (0x7EDB6A48, "685bdb7e", "setup_label_descriptor_labels"),
+    (0x7EDB6A4C, "f85edb7e", "setup_label_descriptor_help"),
+    (0x7E8E3F30, "f4e7667e", "setup_visibility_slot0"),
+)
+LANGUAGE_SHA256 = "3841b463195455554ebf0ec80ee7e15c53394e43a54fdc646457b2b7d5b718d8"
+LANGUAGE_BYTES = 22_937_536
 # Candidate code cave: freshly erased flash in the pinned image.
 CAVE_BASE = 0x7E128010
 CAVE_LIMIT = 0x7E130000
@@ -63,8 +78,12 @@ class StockIdentityError(RuntimeError):
         self.detail = detail
 
 
-def verify(data, profile=PROFILE, sites=PATCH_SITES):
-    """Verify a complete stock image; return the bound identity record."""
+def verify(data, profile=PROFILE, sites=PATCH_SITES, setup_sites=None):
+    """Verify a complete stock image; return the bound identity record.
+
+    `setup_sites` defaults to the pinned Ticket-06 Setup menu table sites only
+    for the exact production profile; synthetic profiles use their own sites.
+    """
     data = bytes(data)
     if len(data) != profile.bytes:
         raise StockIdentityError("EP5_STOCK_SIZE",
@@ -84,8 +103,10 @@ def verify(data, profile=PROFILE, sites=PATCH_SITES):
         raise StockIdentityError("EP5_STOCK_LOAD_ADDRESS",
                                  f"load base {profile.base:#010x} is not the pinned "
                                  f"{MAIN_BASE:#010x}")
+    if setup_sites is None:
+        setup_sites = SETUP_MENU_SITES if profile == PROFILE else ()
     checked = []
-    for address, expected, label in sites:
+    for address, expected, label in (*sites, *setup_sites):
         blob = bytes.fromhex(expected)
         if address < profile.base or address + len(blob) > profile.base + profile.bytes:
             raise StockIdentityError("EP5_STOCK_LOAD_ADDRESS",
@@ -109,8 +130,22 @@ def verify(data, profile=PROFILE, sites=PATCH_SITES):
     return dict(model=profile.model, version=profile.version,
                 profile_word=hex(profile.profile_word), base=hex(profile.base),
                 bytes=profile.bytes, sha256=digest, sites=checked,
+                setup_sites=len(setup_sites),
                 cave=dict(base=hex(cave_base), limit=hex(cave_limit), erased=True),
                 version_or_prefix_is_not_identity=True)
+
+
+def verify_language(data):
+    """Verify the pinned block-01 language payload before any language edit."""
+    data = bytes(data)
+    if len(data) != LANGUAGE_BYTES:
+        raise StockIdentityError("EP5_LANGUAGE_SIZE",
+                                 f"expected {LANGUAGE_BYTES} bytes, saw {len(data)}")
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != LANGUAGE_SHA256:
+        raise StockIdentityError("EP5_LANGUAGE_HASH",
+                                 f"language block hash {digest} != {LANGUAGE_SHA256}")
+    return dict(bytes=len(data), sha256=digest)
 
 
 def verify_file(path):

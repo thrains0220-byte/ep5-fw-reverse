@@ -419,3 +419,13 @@ Setup 页面条目、项记录、屏幕记录和可见性判定链均已按固�
   - `python tools/verify_picture_tone_selectors.py <candidate>` / `tests/native_picture_tone_probe.c`（亮度表选择/512 B 拷贝）
   - `python tools/verify_picture_matrix.py <candidate>` / `tests/native_picture_matrix_probe.c`（矩阵 Q8→Q7 复合、共享 CMIO 7 矩阵初始化）
   - `tools/inspect_art_slots.py`（块 01 语言行/语言表读取）
+
+### 5.4 Ticket 06 修订补注（原生多选子页，2026-01）
+
+审查发现的 `menu_object+88` 与绘制面阻塞已按原厂复用方案修正：
+
+- **子页对象**：`_ep5_setup_enter`（f12 回调，`a0=menu_object`）经 `0x7eabe21a(type=4, {page=0x36,variant=0})` 创建真实原厂 `0x7ed9b000` 页面对象，再改造成 4 个选项项 `0x0fa2..0x0fa5`，写入 `menu_object+88`；外层 f12 处理器 `0x7eabeffe` 将 `menu_object+76` 深度 `1→2`。对象字段 +60 数量 4、+62 光标、+64 可见标志、+68 项 ID、+72/+74 首尾项保持原厂页面对象布局。
+- **标签**：Setup 组 5 标签描述符 `0x7edb6a44` 计数 `7→12`、数组移到 cave；原 7 条保持，追加 `0x0fa1` 父项和 4 条选项标签。`LANGUAGE01` 行 8 借用空 ID 1459（`Quasi-LUT`）与 8/9/10/11（`Stock/Warm/Silver/Off`），只改指针和尾部文本，行长度/指针数不变。
+- **按键生命周期**：cave 中保存 `0x7ed9b000` 虚表副本，仅替换析构槽 `+0x28` 与事件槽 `+0x44`。UP/DOWN 走原厂 `0x7eac218d/0x7eac21c6`；OK（`0x900c/0x900e/0x9012`）读取页面光标并提交 `ep5_setup_state.{cursor,choice,state}`，返回原厂页面对象 OK 码 2；BACK（`0x9014/0x9016`）直接调用原厂弹出处理器 `0x7eabef79`，经原厂析构 `0x7eac1a6a` 释放数组并深度 `2→1`。`LEFT 0x9008` 仍走原厂菜单弹出路径。
+- **无自绘面**：删除 `firmware/setup_page.c` 与其 385 B cave 代码；`owner.surface` 保持 NULL 也可完整进入、导航、提交与退出。半按/回放/关机/捕捉只清共享状态，原厂键链继续拥有页面。
+- **容量（本地构建）**：Stage1 `8153/8176 B`（余 23 B）；静态 UI 区 `32532/32640 B`（余 108 B，原 11 B）；cave `528 B`（原 625 B 含代码）。OE 容器校验有效、44,826,624 B，仅改 `MAIN+LANGUAGE01`。

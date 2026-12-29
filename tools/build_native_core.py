@@ -12,7 +12,7 @@ import zlib
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from tools.check_mn103_lut import X,checked
-from tools import stock_identity
+from tools import stock_identity, setup_menu_hook
 from tools.build_ui_static import UI_BASE, UI_LIMIT, build_ui_static
 
 BASE,LIMIT=0x7e12a000,0x7e12f000
@@ -255,6 +255,68 @@ def v2_api_words(raw,symbols,label):
                 ui_tick=symbols.get('_ui_tick'),ui_entry=0x7e120080)
 
 
+def visible_calls_match(disassembly):
+    """The wrapper must forward every stock id to 0x7e66e7f4, directly or via
+    the linker absolute symbol."""
+    calls=calls_of(disassembly,'_ep5_setup_visible') or []
+    return calls==['_ep5_native_setup_visible'] or calls==['0x7e66e7f4']
+
+
+def check_setup_menu_hook(disassembly,symbols):
+    """Fail the build unless the Ticket-06 Setup hook symbols and shapes exist."""
+    required=('_ep5_setup_enter','_ep5_setup_visible','_ep5_setup_subpage_event',
+              '_ep5_setup_subpage_destroy','_ep5_setup_factory','_ep5_setup_pop',
+              '_ep5_ui_owner_key')
+    for name in required:
+        if name not in symbols:
+            raise ValueError('Stage1 is missing the Setup hook symbol: '+name)
+    for name in required[:3]:
+        address=symbols[name]
+        if not STAGE1_BASE<=address<STAGE1_LIMIT:
+            raise ValueError(f'{name} is outside the Stage1 window: %#x' %address)
+    forbidden=re.compile(r'(_ep5_file_|_ep5_native_file_|_ep5_boot_platform|'
+                         r'_ep5_core_file_tick|_ep5_ui_owner_tick|_ep5_native_delay)')
+    entry_calls=calls_of(disassembly,'_ep5_setup_enter') or []
+    bad=[name for name in entry_calls if forbidden.search(name)]
+    if bad:
+        raise ValueError('_ep5_setup_enter reaches a card/file entry: '+', '.join(bad))
+    impl_calls=calls_of(disassembly,'_ep5_setup_enter_impl') or []
+    bad=[name for name in impl_calls if forbidden.search(name)]
+    if bad:
+        raise ValueError('_ep5_setup_enter reaches a card/file entry: '+', '.join(bad))
+    factory_calls=calls_of(disassembly,'_ep5_setup_factory') or []
+    if '_ep5_native_setup_factory' not in factory_calls and '0x7eabe21a' not in factory_calls:
+        raise ValueError('_ep5_setup_factory does not call the stock page factory 0x7eabe21a')
+    destroy_body='\n'.join(body_lines(disassembly,'_ep5_setup_subpage_destroy') or [])
+    if not ('_ep5_native_setup_destroy' in destroy_body or '0x7eac1a6a' in destroy_body):
+        raise ValueError('Setup subpage destroy does not reach stock 0x7eac1a6a')
+    visible_body='\n'.join(body_lines(disassembly,'_ep5_setup_visible') or [])
+    stock_text=str(setup_menu_hook.STOCK_VISIBLE)
+    if not (visible_calls_match(disassembly) or stock_text in visible_body or
+            '%x' %setup_menu_hook.STOCK_VISIBLE in visible_body):
+        raise ValueError('_ep5_setup_visible does not forward to the stock predicate')
+    key_calls=calls_of(disassembly,'_ep5_ui_owner_key') or []
+    bad=[name for name in key_calls if forbidden.search(name)]
+    if bad:
+        raise ValueError('_ep5_ui_owner_key reaches a card/file entry: '+', '.join(bad))
+    visible_calls=calls_of(disassembly,'_ep5_setup_visible') or []
+    return dict(callback_symbol='_ep5_setup_enter',
+                callback_address=symbols['_ep5_setup_enter'],
+                visibility_symbol='_ep5_setup_visible',
+                visibility_address=symbols['_ep5_setup_visible'],
+                visibility_stock=setup_menu_hook.STOCK_VISIBLE,
+                subpage_event_symbol='_ep5_setup_subpage_event',
+                subpage_event_address=symbols['_ep5_setup_subpage_event'],
+                subpage_destroy_symbol='_ep5_setup_subpage_destroy',
+                subpage_destroy_address=symbols['_ep5_setup_subpage_destroy'],
+                factory_symbol='_ep5_setup_factory',
+                enter_calls=entry_calls,visible_calls=visible_calls,
+                no_file_io_on_setup_entry=True,item_id=setup_menu_hook.NEW_ITEM_ID,
+                label_lang_id=setup_menu_hook.LABEL_LANG_ID,
+                option_item_ids=[hex(x) for x in setup_menu_hook.OPTION_ITEM_IDS],
+                option_lang_ids=list(setup_menu_hook.OPTION_LANG_IDS))
+
+
 def link_stage1(out):
     """Link and check the target objects only. No stock image is opened here."""
     sources=[ROOT/'firmware'/name for name in ('core/native_veneers.S','core/stage1.c',
@@ -274,6 +336,7 @@ def link_stage1(out):
     probe_order=check_boot_probe_order(plain)
     camera_ui_glue=check_camera_ui_glue(plain,symbols)
     ui_hook_binding=check_ui_hook_binding(plain,symbols)
+    setup_hook=check_setup_menu_hook(plain,symbols)
     checked([X/'mn10300-elf-objcopy','-O','binary',elf,flat])
     initialized=symbols['_ep5_stage1_initialized_end']-STAGE1_BASE
     memory=symbols['_ep5_stage1_memory_end']-STAGE1_BASE
@@ -281,7 +344,8 @@ def link_stage1(out):
     raw=flat.read_bytes()
     if len(raw)>initialized:raise ValueError('unexpected stage1 flat span')
     raw+=bytes(memory-len(raw))
-    return sources,elf,symbols,probe_order,camera_ui_glue,ui_hook_binding,initialized,memory,raw
+    return (sources,elf,symbols,probe_order,camera_ui_glue,ui_hook_binding,setup_hook,
+            initialized,memory,raw)
 
 
 def build_stage1(out, stock, ui_static=None):
@@ -314,7 +378,16 @@ def build_stage1(out, stock, ui_static=None):
         raise ValueError('UI does not fit the safe region')
     if len(ui_raw)>UI_LIMIT-UI_BASE:
         raise ValueError('UI initialized image is larger than the safe region')
-    sources,elf,symbols,probe_order,camera_ui_glue,ui_hook_binding,initialized,memory,raw = link_stage1(out)
+    (sources,elf,symbols,probe_order,camera_ui_glue,ui_hook_binding,setup_hook,
+     initialized,memory,raw) = link_stage1(out)
+    setup_cave=setup_menu_hook.build_cave(original,symbols['_ep5_setup_enter'],
+                                          symbols['_ep5_setup_visible'],
+                                          symbols['_ep5_setup_subpage_event'],
+                                          symbols['_ep5_setup_subpage_destroy'])
+    if setup_menu_hook.CAVE_BASE != UI_BASE + ui['memory_bytes']:
+        raise ValueError('Setup cave base is not the end of the UI static image')
+    if len(setup_cave) > UI_LIMIT - setup_menu_hook.CAVE_BASE:
+        raise ValueError('Setup menu hook cave does not fit the UI safe region')
     edits=[];regions=[]
     def edit(address,expected,replacement,label,bucket=None):
         nonlocal stock
@@ -332,6 +405,11 @@ def build_stage1(out, stock, ui_static=None):
     edit(address,bytes.fromhex(expected),bytes.fromhex('9501cbcbcbcb'),label)
     # W13: the camera-UI key dispatch hook site (the render hook is retired).
     for address,expected,label in stock_identity.PATCH_SITES[8:]:jump(address,expected,label)
+    # Ticket 06: lossless Setup menu append. Every stock byte is checked before
+    # the table moves; the cave is written as a declared region below.
+    for address,expected,replacement,label in setup_menu_hook.main_edits(
+            original,symbols['_ep5_setup_enter'],symbols['_ep5_setup_visible']):
+        edit(address,expected,replacement,label)
     cave=STAGE1_BASE-MAIN_BASE
     if stock[cave:cave+(0x7e130000-STAGE1_BASE)]!=b'\xff'*(0x7e130000-STAGE1_BASE):
         raise ValueError('candidate code cave is occupied')
@@ -350,11 +428,13 @@ def build_stage1(out, stock, ui_static=None):
         raise ValueError('UI region upper edge lost its zero island')
     if UI_LIMIT>STAGE1_BASE:
         raise ValueError('UI region overlaps the Stage1 window')
-    references=aligned_words_into(stock,UI_BASE,UI_LIMIT)
+    references=aligned_words_into(original,UI_BASE,UI_LIMIT)
     if references:
         raise ValueError('the stock image points into the UI region at %#x' % (MAIN_BASE+references[0][0]))
     edit(UI_BASE,b'\xff'*len(ui_raw),ui_raw,'W11 UI static module (EP5_UI_BASE)',regions)
     edit(STAGE1_BASE,b'\xff'*len(raw),raw,'Stage1 initialized image and zeroed BSS',regions)
+    edit(setup_menu_hook.CAVE_BASE,b'\xff'*len(setup_cave),setup_cave,
+         'Ticket 06 Setup native subpage cave (tables, vtable, state)',regions)
     # Nothing outside the declared edits and regions may differ from stock.
     declared=bytearray(len(stock))
     for entry in (*edits,*regions):
@@ -371,10 +451,36 @@ def build_stage1(out, stock, ui_static=None):
         ui_lower_edge_is_stock_ret=True,ui_zero_island_intact=True,
         ui_aligned_references=len(references),ui_outside_arena=True,
         arena_bytes=ARENA_LIMIT-ARENA_BASE,abi_v1_layout_changed=False,
+        setup_cave_at_ui_end=setup_menu_hook.CAVE_BASE==UI_BASE+ui['memory_bytes'],
+        setup_cave_tail_bytes=len(setup_cave),
+        ui_static_region_used_bytes=ui['memory_bytes']+len(setup_cave),
+        ui_static_region_headroom_bytes=(UI_LIMIT-UI_BASE)-(ui['memory_bytes']+len(setup_cave)),
         unchanged_bytes_only_within_declared_edits=True,ui_region_within_boot_copy=0x7e110000<=UI_BASE<UI_LIMIT<=0x7e1c1800)
+    setup_hook=dict(setup_hook,
+        main_edits=[dict(address=hex(address),before=expected.hex(),after=replacement.hex(),
+                         label=label) for address,expected,replacement,label in
+                    setup_menu_hook.main_edits(original,symbols['_ep5_setup_enter'],
+                                               symbols['_ep5_setup_visible'])],
+        main_edit_bytes=sum(len(e[2]) for e in setup_menu_hook.main_edits(
+            original,symbols['_ep5_setup_enter'],symbols['_ep5_setup_visible'])),
+        variant0_count_old=7, variant0_count_new=8,
+        f12_count_old=1, f12_count_new=2,
+        label_descriptor_count_old=7, label_descriptor_count_new=8,
+        help_pointer='stock 0x7edb5ef8 (count 8 reads the next valid record at 0x7edb5fa0)',
+        cave_base=hex(setup_menu_hook.CAVE_BASE),
+        cave_limit=hex(setup_menu_hook.CAVE_LIMIT),
+        cave_bytes=len(setup_cave),
+        vtable_base=hex(setup_menu_hook.CAVE_BASE + setup_menu_hook.VTABLE_OFFSET),
+        vtable_stock=hex(setup_menu_hook.STOCK_SUBPAGE_VTABLE),
+        language=setup_menu_hook.language_plan(),
+        item_id=hex(setup_menu_hook.NEW_ITEM_ID),
+        option_item_ids=[hex(x) for x in setup_menu_hook.OPTION_ITEM_IDS],
+        option_lang_ids=list(setup_menu_hook.OPTION_LANG_IDS))
     report=dict(base=hex(STAGE1_BASE),initialized_bytes=initialized,memory_bytes=memory,
+        memory_limit_bytes=STAGE1_LIMIT-STAGE1_BASE,
+        memory_headroom_bytes=(STAGE1_LIMIT-STAGE1_BASE)-memory,
         boot_probe_order=probe_order,camera_ui_glue=camera_ui_glue,
-        ui_hook_binding=ui_hook_binding,
+        ui_hook_binding=ui_hook_binding,setup_hook=setup_hook,
         symbols={k:hex(v) for k,v in symbols.items()},edits=edits,regions=regions,
         ui=dict(base=hex(UI_BASE),limit=hex(UI_LIMIT),entry=hex(ui['entry']),
             initialized_bytes=ui['initialized_bytes'],bss_bytes=ui['bss_bytes'],
@@ -386,7 +492,8 @@ def build_stage1(out, stock, ui_static=None):
         stage1_sha256=hashlib.sha256(raw).hexdigest(),elf_sha256=hashlib.sha256(elf.read_bytes()).hexdigest(),
         installable=False,physical_camera_test=False,
         source_sha256={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in
-            [*sources,ROOT/'firmware/core/stage1.ld',*sorted((ROOT/'firmware/core').glob('*.h')),ROOT/'firmware/film.h',ROOT/'firmware/lut.h',Path(__file__),ROOT/'tools/build_ui_static.py']})
+            [*sources,ROOT/'firmware/core/stage1.ld',*sorted((ROOT/'firmware/core').glob('*.h')),ROOT/'firmware/film.h',ROOT/'firmware/lut.h',Path(__file__),ROOT/'tools/build_ui_static.py',
+             ROOT/'tools/setup_menu_hook.py']})
     (out/'manifest.json').write_text(json.dumps(report,indent=2)+'\n')
     return report
 

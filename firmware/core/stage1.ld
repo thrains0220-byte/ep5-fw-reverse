@@ -36,6 +36,12 @@ _ep5_native_queue_route = 0x7e132fde;
 _ep5_native_queue_read = 0x7e117c7c;
 _ep5_native_queue_read_remote = 0x7e13307e;
 _ep5_native_delay = 0x7e3f7f93;
+_ep5_native_setup_visible = 0x7e66e7f4;
+_ep5_native_setup_factory = 0x7eabe21a;
+_ep5_native_setup_destroy = 0x7eac1a6a;
+_ep5_native_setup_pop = 0x7eabef79;
+_ep5_setup_state = 0x7e127e6c;
+_ep5_setup_menu_object = 0x7e127df4;
 SECTIONS
 {
     .text 0x7e128010 : { KEEP(*(.text.entry)) KEEP(*(.ui_hooks)) *(.text .text.*) }
