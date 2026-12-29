@@ -28,9 +28,15 @@
 #define STOCK_BYTES 0x8000u
 #define ROWS 0x7edf7000u
 #define ROWS_BYTES 0x1000u
+/* Ticket 07b: the Stage1 status meter reads the CORE-owned QLUT hook block
+ * (magic/status/generation) when it emits the Q line. Map that fixed window as
+ * neutral erased bytes in this Stage1-only fixture. */
+#define COREHOOK 0x7e12a000u
+#define COREHOOK_BYTES 0x40u
 
 static uint8_t core[CORE_BYTES], stack[65536], low[LOW_BYTES], control[CONTROL_BYTES];
 static uint8_t factor[FACTOR_BYTES], stock[STOCK_BYTES], rows[ROWS_BYTES];
+static uint8_t corehook[COREHOOK_BYTES];
 static unsigned code_bytes, stopped;
 uint64_t emu_ns;
 
@@ -50,6 +56,7 @@ uint8_t *mem_host(uint32_t a, uint32_t n)
     if (within(a, n, FACTOR, FACTOR_BYTES)) return factor + a - FACTOR;
     if (within(a, n, STOCK, STOCK_BYTES)) return stock + a - STOCK;
     if (within(a, n, ROWS, ROWS_BYTES)) return rows + a - ROWS;
+    if (within(a, n, COREHOOK, COREHOOK_BYTES)) return corehook + a - COREHOOK;
     if (within(a, n, CONTROL, sizeof control)) return control + a - CONTROL;
     return NULL;
 }
@@ -70,6 +77,7 @@ void mem_wr(uint32_t a, uint32_t v, int n)
     if (!within(a, n, CORE, CORE_BYTES) && !within(a, n, STACK, sizeof stack) &&
         !within(a, n, LOW, LOW_BYTES) && !within(a, n, FACTOR, FACTOR_BYTES) &&
         !within(a, n, STOCK, STOCK_BYTES) && !within(a, n, ROWS, ROWS_BYTES) &&
+        !within(a, n, COREHOOK, COREHOOK_BYTES) &&
         !within(a, n, CONTROL, sizeof control))
         emu_abort(PC, "unqualified write %08x", a);
     p = mem_host(a, n);
@@ -113,6 +121,7 @@ int main(int argc, char **argv)
     if (!code_bytes || scenario > 17) return 2;
     memset(low, 0, sizeof low);
     memset(control, 0, sizeof control);
+    memset(corehook, 0xff, sizeof corehook);
     control[0] = (uint8_t)scenario;
 
     cpus[0].running = 1;

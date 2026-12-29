@@ -217,27 +217,34 @@ class Qlut:
     tone: tuple
     slot: int = 0
     flags: int = 0
-    sequence: int = 0
+    sequence: int = 1
     version: int = VERSION
     matrix_format: int = MATRIX_FORMAT_Q8
     tone_entries: int = 0
 
     def __post_init__(self):
+        if not isinstance(self.version, (int, np.integer)) or isinstance(self.version, bool):
+            raise ValueError("version must be an integer")
+        version = _integer(self.version, "version", VERSION, VERSION)
+        matrix_format = _integer(self.matrix_format, "matrix_format", MATRIX_FORMAT_Q8,
+                                 MATRIX_FORMAT_Q8)
+        tone_entries = _integer(self.tone_entries, "tone_entries", 0, 0)
+        flags = _integer(self.flags, "flags", 0, 0)
+        slot = _integer(self.slot, "slot", 0, MAX_SLOT)
+        sequence = _integer(self.sequence, "sequence", 1, 0xFFFFFFFF)
+        matrix = _coerce_matrix(self.matrix)
         if not isinstance(self.name, str):
             raise ValueError("short name must be a string")
         encode_name(self.name)
-        if self.version != VERSION:
-            raise ValueError(f"unsupported EP5QLUT version {self.version}")
-        if self.matrix_format != MATRIX_FORMAT_Q8:
-            raise ValueError("unsupported matrix format")
-        if self.tone_entries != 0:
-            raise ValueError("unsupported tone entry mode")
-        if self.flags != 0:
-            raise ValueError("V1 requires flags to be 0")
-        object.__setattr__(self, "slot", _integer(self.slot, "slot", 0, MAX_SLOT))
-        object.__setattr__(self, "sequence", _integer(self.sequence, "sequence", 0, 0xFFFFFFFF))
-        object.__setattr__(self, "matrix", _coerce_matrix(self.matrix))
-        object.__setattr__(self, "tone", _coerce_tone(self.tone))
+        tone = _coerce_tone(self.tone)
+        object.__setattr__(self, "version", version)
+        object.__setattr__(self, "matrix_format", matrix_format)
+        object.__setattr__(self, "tone_entries", tone_entries)
+        object.__setattr__(self, "flags", flags)
+        object.__setattr__(self, "slot", slot)
+        object.__setattr__(self, "sequence", sequence)
+        object.__setattr__(self, "matrix", matrix)
+        object.__setattr__(self, "tone", tone)
 
     @property
     def short_name(self):
@@ -265,7 +272,7 @@ class Qlut:
 EP5QLUT = Qlut
 
 
-def pack_qlut(name, matrix, tone, *, slot=0, flags=0, sequence=0):
+def pack_qlut(name, matrix, tone, *, slot=0, flags=0, sequence=1):
     """Validate fields and return one exact 576-byte EP5QLUT binary."""
     name_raw = encode_name(name)
     matrix_values = _coerce_matrix(matrix)
@@ -274,7 +281,7 @@ def pack_qlut(name, matrix, tone, *, slot=0, flags=0, sequence=0):
     flags = _integer(flags, "flags", 0, 0xFF)
     if flags != 0:
         raise ValueError("V1 requires flags to be 0")
-    sequence = _integer(sequence, "sequence", 0, 0xFFFFFFFF)
+    sequence = _integer(sequence, "sequence", 1, 0xFFFFFFFF)
     # Slot layout: [0x20..0x31] 18 B matrix, [0x32..0x3F] 14 B name.
     payload = _MATRIX.pack(*matrix_values) + name_raw + _TONE.pack(*tone_values)
     if len(payload) != PAYLOAD_BYTES:
@@ -312,17 +319,19 @@ def unpack_qlut(data):
     if flags != 0:
         raise ValueError("EP5QLUT flags require reboot or use reserved bits")
     if matrix_format != MATRIX_FORMAT_Q8:
-        raise ValueError(f"unsupported matrix format {matrix_format}")
+        raise ValueError(f"unsupported matrix format (matrix_format={matrix_format})")
     if tone_entries != 0:
-        raise ValueError(f"unsupported tone entry mode {tone_entries}")
+        raise ValueError(f"unsupported tone entry mode (tone_entries={tone_entries})")
     if not 0 <= slot <= MAX_SLOT:
         raise ValueError(f"slot {slot} outside 0..{MAX_SLOT}")
+    if sequence == 0:
+        raise ValueError("sequence 0 is the unloaded/invalid sentinel")
     expected_payload_crc = zlib.crc32(raw[PAYLOAD_OFFSET:]) & 0xFFFFFFFF
     if payload_crc != expected_payload_crc:
         raise ValueError("payload CRC32 mismatch")
-    matrix = _MATRIX.unpack(raw[MATRIX_OFFSET:MATRIX_OFFSET + MATRIX_Q8_BYTES])
+    matrix = _coerce_matrix(raw[MATRIX_OFFSET:MATRIX_OFFSET + MATRIX_Q8_BYTES])
     name = decode_name(raw[NAME_OFFSET:NAME_OFFSET + NAME_BYTES])
-    tone = _TONE.unpack(raw[TONE_OFFSET:TONE_OFFSET + TONE_BYTES])
+    tone = _coerce_tone(raw[TONE_OFFSET:TONE_OFFSET + TONE_BYTES])
     return Qlut(name, matrix, tone, slot=slot, flags=flags, sequence=sequence,
                 version=version, matrix_format=matrix_format, tone_entries=tone_entries)
 
@@ -352,14 +361,14 @@ def preview_qlut(rgb, matrix, tone=None):
 
     ``matrix`` accepts a Qlut, 18-byte Q8 payload or nine coefficients;
     ``tone`` accepts a Qlut, 512-byte table or 256 entries and may be omitted
-    when ``matrix`` itself is a :class:`Qlut`.
+    when ``matrix`` itself is a :class:`Qlut`. An explicit matrix is never
+    replaced by a Qlut passed in the ``tone`` position.
     """
     if isinstance(matrix, Qlut):
         if tone is None:
             tone = matrix.tone
         matrix = matrix.matrix
-    elif isinstance(tone, Qlut):
-        matrix = tone.matrix
+    if isinstance(tone, Qlut):
         tone = tone.tone
     if tone is None:
         raise ValueError("tone curve is required when matrix is not a Qlut")
@@ -460,7 +469,7 @@ def _fit_matrix_q8(cube, tone):
     return tuple(int(v) for v in coeff.reshape(-1))
 
 
-def fit_qlut(cube, name, *, slot=0, sequence=0, flags=0):
+def fit_qlut(cube, name, *, slot=0, sequence=1, flags=0):
     """Fit a normalized sRGB .cube to an EP5QLUT record and error report.
 
     Returns ``(qlut, report)`` where ``qlut`` is a validated :class:`Qlut`.
@@ -551,7 +560,7 @@ def fit_qlut(cube, name, *, slot=0, sequence=0, flags=0):
     return qlut, report
 
 
-def compile_cube(source, name=None, *, slot=0, sequence=0, flags=0):
+def compile_cube(source, name=None, *, slot=0, sequence=1, flags=0):
     """Compile a .cube text/bytes/Cube into ``(binary, report)``."""
     from ep5studio.cube import parse_cube
     if isinstance(source, Cube):

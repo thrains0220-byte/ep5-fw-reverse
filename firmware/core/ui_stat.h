@@ -19,8 +19,13 @@
  *   U <flags> <mount> <plugins> <pair>
  *       pair    previous completed pair sync (activation bits 8..15), else zero
  *       flags   ep5_ui_activation.flags (1 = published, 2 = running, 4 = failed)
- *   K <bank> <base_ok> <ids> <patched> <restored>
- *       retired ART-row bank repoint observation; stays zero on the mainline
+ *   Q <status> <choice> <active> <slot> <seq_hi> <seq_lo>
+ *       Ticket 07b CORE EP5QLUT hot-swap status: 0000 stock, 0002 active,
+ *       0003 off, 0010 open, 0011 I/O, 0012 length, 0013 magic, 0014 version,
+ *       0015 header, 0016 header CRC, 0017 fields, 0018 payload CRC,
+ *       0019 matrix, 001a name, 001b tone, 001c sequence/stale; before CORE
+ *       is entered the raw erased block reads ffff in every field. The retired
+ *       K line (ART-row bank repoint) is no longer emitted.
  */
 #ifndef EP5_CORE_UI_STAT_H
 #define EP5_CORE_UI_STAT_H

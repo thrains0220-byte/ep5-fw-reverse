@@ -55,13 +55,14 @@ CPU_REVISION = "6adb3bef36239859ae3fcd94b0dbb7db6de6ffa1"
 HOST_TESTS = ["tests.test_native_card_bridge", "tests.test_native_core_card",
               "tests.test_studio_preview", "tests.test_studio_cube",
               "tests.test_studio_app", "tests.test_evidence_package",
-              "tests.test_stock_identity", "tests.test_card_package_gate"]
+              "tests.test_stock_identity", "tests.test_card_package_gate",
+              "tests.test_qlut"]
 C_HOST_TESTS = ["tests.test_plugin_config", "tests.test_photo_core_contract",
                 "tests.test_film_fx", "tests.test_core_startup", "tests.test_module_manager",
                 "tests.test_boot_policy", "tests.test_boot_status", "tests.test_dma_guard",
                 "tests.test_lut_plugin_contract", "tests.test_plugin_contract",
                 "tests.test_lut_camera_menu", "tests.test_camera_ui", "tests.test_ui_plugin",
-                "tests.test_ui_static", "tests.test_ui_service"]
+                "tests.test_ui_static", "tests.test_ui_service", "tests.test_qlut_loader"]
 GUI_TESTS = ["tests.test_studio_gui"]
 
 GUI_PROBE = ("import tkinter\n"
@@ -79,7 +80,8 @@ TIER_SPECS = {
         "tests/test_studio_preview.py", "tests/test_evidence_package.py",
         "tools/stock_identity.py", "tools/verify_recovery_card.py",
         "tests/test_stock_identity.py", "tools/card_package.py", "tools/card_docs.py",
-        "tests/test_card_package_gate.py"]},
+        "tests/test_card_package_gate.py", "ep5studio/qlut.py", "tests/test_qlut.py",
+        "tools/compile_qlut.py", "docs/EP5_QLUT_FORMAT.md"]},
     "1": {"needs": "cc", "sources": [
         "firmware/core/plugin_config.h", "firmware/core/plugin_api.h",
         "firmware/core/photo_core.c", "firmware/core/startup.c", "firmware/film.c",
@@ -112,7 +114,9 @@ TIER_SPECS = {
         "firmware/core/native_api.h", "firmware/core/photo_core.c", "firmware/core/photo_core.h",
         "tests/test_ui_service.py", "tests/fixtures/ui_service_host.c",
         "tests/test_ui_memory_audit.py", "tools/audit_ui_memory.py",
-        "tests/fixtures/ui_memory_manifest.json"]},
+        "tests/fixtures/ui_memory_manifest.json",
+        "firmware/core/qlut_loader.c", "firmware/core/qlut_loader.h",
+        "tests/test_qlut_loader.py", "tests/fixtures/qlut_loader_host.c"]},
     "2": {"needs": "mn103", "sources": [
         "plugins/film/plugin.c", "plugins/film/grain_plugin.c", "plugins/film/build_variant.py",
         "plugins/film/verify_target.py", "plugins/film/target_fixture.c", "plugins/lut/plugin.c",
@@ -137,6 +141,7 @@ TIER_SPECS = {
         "firmware/lut_wheel_draw.c"]},
     "3": {"needs": "mn103", "sources": [
         "firmware/core/stage1.c", "firmware/core/bootstrap.c", "firmware/core/native_runtime.c",
+        "firmware/core/qlut_loader.c", "firmware/core/qlut_loader.h",
         "firmware/core/startup.c", "firmware/core/photo_core.c", "firmware/core/ep5_rec.c",
         "firmware/core/boot_policy.c", "firmware/core/dma_guard.c",
         "firmware/core/photo_mode.h", "firmware/core/native_api.h",

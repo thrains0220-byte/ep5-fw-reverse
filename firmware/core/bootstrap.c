@@ -8,7 +8,9 @@ static void fail(struct ep5_bootstrap *s)
 {s->ops=0;s->phase=s->file?EP5_CORE_BAD_CLOSE:EP5_CORE_BAD;}
 static int header(struct ep5_bootstrap *s)
 {
-    const uint8_t *p=s->header;
+    /* The 64-byte header is validated in the destination buffer before the
+     * body overwrites it; no separate 64-byte BSS copy is needed. */
+    const uint8_t *p=(const uint8_t *)s->platform.destination;
     if(word(p)!=EP5_CORE_IMAGE_MAGIC||word(p+4)!=64||word(p+8)!=EP5_BOOT_ABI||
        word(p+12)!=EP5_PROFILE_E108_18||word(p+16)!=s->platform.execution_base||
        ~update(0xffffffffu,p,60)!=word(p+60))return 0;
@@ -68,7 +70,7 @@ enum ep5_boot_phase ep5_bootstrap_tick(struct ep5_bootstrap *s)
     case EP5_CORE_REWIND:
         if(api->seek(s->file,0,2))fail(s);else{s->used=0;s->phase=EP5_CORE_HEADER;}break;
     case EP5_CORE_HEADER:
-        value=api->read(s->header+s->used,1,64u-s->used,s->file);
+        value=api->read(s->platform.destination+s->used,1,64u-s->used,s->file);
         if(value<=0||(uint32_t)value>64u-s->used)fail(s);
         else if((s->used+=(uint32_t)value)==64) {
             if(!header(s))fail(s);else{s->used=0;s->crc=0xffffffffu;s->phase=EP5_CORE_BODY;}

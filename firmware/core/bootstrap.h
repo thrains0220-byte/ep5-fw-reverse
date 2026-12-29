@@ -17,7 +17,6 @@ struct ep5_bootstrap {
     struct ep5_bootstrap_platform platform;
     const struct ep5_native_ops *volatile ops;
     void *file;
-    uint8_t header[64];
     uint32_t phase,file_bytes,used,initialized,memory,entry,crc,expected_crc;
 };
 /* Cold startup only. In-progress/active core memory is never hot-overwritten.

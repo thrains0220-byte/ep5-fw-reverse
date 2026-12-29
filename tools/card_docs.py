@@ -80,6 +80,7 @@ def read_me(installer_sha256, recovery_sha256):
         "   tick 再改回。刚触发过释放就进列表，可能短暂看到原厂文字。\n"
         "4. 卡根会多一个诊断文件 X:\\EP5UI.STAT（Stage1 只在 FILEFGND 文件任务里用已证\n"
         "   write 入口写；按键/绘制回调不做文件 IO）。它每次只在状态变化时写，固定三行\n"
+        "   C/U/Q（Q 行是 SD EP5QLUT 热换状态码）\n"
         "   （<序号> <字母> 十六进制字段）：\n"
         "     C <phase> <file_bytes> <crc_ok> <entry> <init> <mem>  ← CORE 载入结果\n"
         "     U <flags> <mount> <plugins> <ticks>                   ← UI 服务激活\n"
@@ -87,7 +88,7 @@ def read_me(installer_sha256, recovery_sha256):
         "   文件不存在＝Stage1 没跑到 FILEFGND tick；只有 C 没有 U＝CORE 起来了但 UI 服务\n"
         "   没注册；K 行 n 不是 000a 或 p=0000＝bank 没就绪/重指失败；K 行 p=0001 而 ART 仍\n"
         "   是原厂内容＝列表不是用该 id 取文字或界面没重画。\n"
-        "5. 本包不包含页面发布/隐藏的逐次记录；只有上面三行固定状态。\n"
+        "5. 本包不包含页面发布/隐藏的逐次记录；只有上面三行固定状态（C/U/Q）。\n"
         "\n"
         "五、出问题怎么办\n"
         "--------------------------------------------------------\n"
@@ -144,7 +145,7 @@ def container_read_me(image_sha256, recovery=False):
             "过去了，更新灯会常亮不闪；删掉重来。\n\n"
             "安装：关机插卡，按住 OK 开电源进入原厂 SD 更新；灯常亮期间不可断电。\n"
             "看效果：开机后直接进原厂 ART 设置页，前 5 行应为 LUT风格 / Film胶片 / 插件 / Off / 状态。\n"
-            "诊断：卡根 C:\\EP5UI.STAT 有三行固定十六进制状态（C/U/K），读法见 READ-ME.txt 第四节。\n"
+            "诊断：卡根 C:\\EP5UI.STAT 有三行固定十六进制状态（C/U/Q），读法见 READ-ME.txt 第四节。\n"
             "完整步骤见解压后的 READ-SD-UPDATE.txt 与 READ-ME.txt。\n"
         )
     else:

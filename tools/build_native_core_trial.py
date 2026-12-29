@@ -13,7 +13,7 @@ from tools.inspect_ep5 import CPU_BASE,STOCK_SHA256,check_stock
 from tools import card_docs, stock_identity, setup_menu_hook
 
 CARD_FILE='DCOLYMP/E1089999.BIN'
-ADDRESSES={address for address,_,_ in stock_identity.PATCH_SITES} | set(setup_menu_hook.main_edit_addresses())
+ADDRESSES={address for address,_,_ in stock_identity.PATCH_SITES} | set(setup_menu_hook.main_edit_addresses()) | {address for address,_,_ in stock_identity.QLUT_SITES}
 UI_BASE=0x7e120080
 UI_LIMIT=0x7e128000
 STAGE1_BASE=0x7e128010
@@ -140,7 +140,7 @@ def build(stock_path,build_path,out,source_archive=None):
                 static_in_image=True,active=True,
                 activation='W12: the packaged core publishes EP5_CORE_CAMERA_UI and Stage1 starts the static entry on the file task',
                 visible=False,
-                visible_blocker='W19: Stage1 repoints the language-bank entries of the five stock ART row ids at our labels and the UI service publishes its own five-row page to slot 58 once at start; no camera has shown yet that the stock ART list reads either, so the pack cannot claim the rows are drawn. C:\\EP5UI.STAT carries three fixed hex lines (C/U/K) written from the FILEFGND tick for the next trial'),
+                visible_blocker='W19: Stage1 repoints the language-bank entries of the five stock ART row ids at our labels and the UI service publishes its own five-row page to slot 58 once at start; no camera has shown yet that the stock ART list reads either, so the pack cannot claim the rows are drawn. C:\\EP5UI.STAT carries three fixed hex lines (C/U/Q) written from the FILEFGND tick for the next trial'),
             'core_sha256':full['core']['sha256'],'changed_blocks':['MAIN','LANGUAGE01'],'unchanged_blocks':[2,3],'setup_language':language_report,
             'decoded_main_matches_cpu_test':True,'archives':[trial,recovery]}
     (out/'manifest.json').write_text(json.dumps(result,indent=2)+'\n')

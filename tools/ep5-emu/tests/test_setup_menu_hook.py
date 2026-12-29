@@ -51,6 +51,8 @@ def find_candidate_build() -> Path | None:
     env = os.environ.get("EP5_CANDIDATE_BUILD")
     candidates = [Path(env)] if env else []
     candidates += [
+        REPO_ROOT / "build/ticket07b",
+        REPO_ROOT / "build/ticket07b-try",
         REPO_ROOT / "build/ticket06",
         REPO_ROOT / "build/ticket06-try",
     ]
@@ -514,6 +516,7 @@ class DeliveredNativeSubpageTests(unittest.TestCase):
         self.assertEqual(sh["factory_symbol"], "_ep5_setup_factory")
         self.assertEqual(sh["item_id"], hex(hook.NEW_ITEM_ID))
         self.assertEqual(sh["option_item_ids"], [hex(x) for x in hook.OPTION_ITEM_IDS])
+        self.assertEqual(sh["label_descriptor_count_new"], 12)
         self.assertEqual(sh["language"], hook.language_plan())
         self.assertEqual(sh["cave_base"], hex(hook.CAVE_BASE))
         self.assertEqual(sh["cave_bytes"], hook.CAVE_BYTES)
@@ -527,6 +530,61 @@ class DeliveredNativeSubpageTests(unittest.TestCase):
         self.assertGreaterEqual(self.manifest["assertions"]["ui_static_region_headroom_bytes"], 0)
         self.assertTrue(all(flag is False for flag in (
             self.manifest["installable"], self.manifest["physical_camera_test"])))
+    def test_enter_open_byte_is_one_for_every_initial_state(self):
+        ctx_addr = 0x60030000
+        for state, setup in ((1, "lut"), (2, "film"), (3, "off")):
+            harness, _calls = self.candidate_harness()
+            menu = self.make_setup_menu(harness)
+            owner = self.symbol("_owner")
+            if owner >= 0x7E000000 and not 0x7E101020 <= owner < 0x7E101020 + 15728576:
+                owner -= 0x40000000  # uncached symbol alias -> cached DRAM view
+            harness.write_u32(owner, 0x60031000)  # non-null ops
+            harness.write_u32(owner + 8, ctx_addr)  # ctx
+            harness.write(ctx_addr, bytes(0x1000))
+            if setup == "film":
+                harness.write(ctx_addr + 3729, b"\x01")
+            elif setup == "lut":
+                harness.write_u16(ctx_addr + 3734, 1)
+            else:
+                harness.write(ctx_addr + 3728, b"\x01")
+            stop = harness.call(self.symbol("_ep5_setup_enter_impl"), regs={"d0": menu})
+            self.assertEqual(stop.reason, "returned", stop)
+            self.assertEqual(stop.alignment_traps, [])
+            self.assertEqual(stop.bus_faults, [])
+            self.assertEqual(harness.read(self.state_addr, 4),
+                             bytes([1, state, state, state]))
+
+    def test_subpage_0x900e_returns_stock_3_and_does_not_commit(self):
+        harness, _calls = self.candidate_harness()
+        menu = self.make_setup_menu(harness)
+        for _ in range(7):
+            self.menu_event(harness, menu, 0x9006)
+        self.menu_event(harness, menu, 0x900A)
+        sub = harness.read_u32(menu + 88)
+        self.assertNotEqual(sub, 0)
+        self.assertEqual(harness.read_u16(sub + 62), 0)
+        harness.write_u16(sub + 62, 2)
+        before = harness.read(self.state_addr, 4)
+        stop = harness.call(self.symbol("_ep5_setup_subpage_event"),
+                            regs={"a0": sub, "d0": 0x900E})
+        self.assertEqual(stop.reason, "returned", stop)
+        self.assertEqual(stop.alignment_traps, [])
+        self.assertEqual(stop.bus_faults, [])
+        self.assertEqual(stop.registers[0], 3, "0x900e keeps the stock event return code 3")
+        self.assertEqual(harness.read(self.state_addr, 4), before,
+                         "0x900e must not commit the cursor")
+
+    def test_subpage_first_slot_is_forced_zero(self):
+        harness, _calls = self.candidate_harness()
+        menu = self.make_setup_menu(harness)
+        for _ in range(7):
+            self.menu_event(harness, menu, 0x9006)
+        self.menu_event(harness, menu, 0x900A)
+        sub = harness.read_u32(menu + 88)
+        self.assertNotEqual(sub, 0)
+        self.assertEqual(harness.read_u16(sub + 72), 0)
+        self.assertEqual(harness.read_u16(sub + 74), 3)
+
 
     def test_visibility_wrapper_enables_new_item_and_forwards_stock_ids(self):
         harness, _calls = self.candidate_harness()

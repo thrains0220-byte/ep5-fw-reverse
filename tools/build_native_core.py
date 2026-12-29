@@ -317,6 +317,79 @@ def check_setup_menu_hook(disassembly,symbols):
                 option_lang_ids=list(setup_menu_hook.OPTION_LANG_IDS))
 
 
+def check_qlut_stage1_hook(disassembly,symbols):
+    """Fail the build unless the two thin Ticket-07b QLUT veneers exist."""
+    required=('_ep5_qlut_tone_entry','_ep5_qlut_matrix_entry',
+              '_ep5_core_qlut_matrix')
+    for name in required:
+        if name not in symbols:
+            raise ValueError('Stage1 is missing the QLUT hook symbol: '+name)
+        if not STAGE1_BASE<=symbols[name]<STAGE1_LIMIT:
+            raise ValueError(f'{name} is outside the Stage1 window: %#x'%symbols[name])
+    forbidden=re.compile(r'(_ep5_file_|_ep5_native_file_|_ep5_boot_platform|'
+                         r'_ep5_core_file_tick|_ep5_ui_owner_tick|_ep5_native_delay)')
+    for hook in ('_ep5_qlut_tone_entry','_ep5_qlut_matrix_entry'):
+        calls=calls_of(disassembly,hook) or []
+        bad=[name for name in calls if forbidden.search(name)]
+        if bad:
+            raise ValueError(f'{hook} reaches a card/file entry: '+', '.join(bad))
+    tone_calls=calls_of(disassembly,'_ep5_qlut_tone_entry') or []
+    if tone_calls!=['_ep5_native_tone_select']:
+        raise ValueError('Tone QLUT veneer does not replay the stock selector: %s'%(tone_calls,))
+    tone_body='\n'.join(body_lines(disassembly,'_ep5_qlut_tone_entry') or [])
+    if not any(token in tone_body for token in ('0x7e12a00c','7e12a00c','2115149836')):
+        raise ValueError('Tone QLUT veneer does not read the CORE tone pointer block')
+    matrix_calls=calls_of(disassembly,'_ep5_qlut_matrix_entry') or []
+    if matrix_calls!=['_ep5_core_qlut_matrix']:
+        raise ValueError('Matrix QLUT veneer does not call CORE: %s'%(matrix_calls,))
+    return dict(tone_veneer_symbol='_ep5_qlut_tone_entry',
+                tone_veneer_address=symbols['_ep5_qlut_tone_entry'],
+                matrix_veneer_symbol='_ep5_qlut_matrix_entry',
+                matrix_veneer_address=symbols['_ep5_qlut_matrix_entry'],
+                tone_pointer_block='0x7e12a00c',
+                matrix_core_bridge=symbols['_ep5_core_qlut_matrix'],
+                tone_calls=tone_calls,matrix_calls=matrix_calls,
+                no_file_io_on_qlut_consumer_hooks=True,
+                matrix_cache_address='0x7e12a010',tone_selector_continue='0x7e23267b',
+                matrix_continue='0x7e23044d')
+
+
+def check_core_qlut_hook(disassembly,symbols,raw):
+    """Fail the build unless CORE owns the QLUT parser, controller and hook block."""
+    required=('_ep5_qlut_validate','_ep5_qlut_init','_ep5_qlut_file_tick',
+              '_ep5_qlut_capture','_ep5_qlut_tone_hook','_ep5_qlut_matrix_hook')
+    for name in required:
+        address=symbols.get(name)
+        if address is None or not BASE<=address<LIMIT:
+            raise ValueError('CORE is missing the QLUT symbol: '+name)
+    if len(raw)<64:
+        raise ValueError('CORE image lost the fixed QLUT hook block')
+    magic,tone,matrix,reserved=struct.unpack_from('<4I',raw,0)
+    if magic!=0x31485145 or tone!=symbols['_ep5_qlut_tone_hook'] or             matrix!=symbols['_ep5_qlut_matrix_hook'] or reserved!=0:
+        raise ValueError('CORE QLUT hook block header is malformed: %#x/%#x/%#x/%#x'
+                         %(magic,tone,matrix,reserved))
+    cache=raw[0x10:0x22]
+    if cache!=bytes.fromhex('1101f2fffdfff9ff0a01fdfff9fff2ff1501'):
+        raise ValueError('CORE QLUT matrix cache does not start with the stock matrix')
+    file_calls=calls_of(disassembly,'_file_tick') or []
+    if '_ep5_qlut_file_tick' not in file_calls:
+        raise ValueError('CORE file_tick never drives the QLUT idle hot-swap: %s'%file_calls)
+    for caller in ('_before_send','_released'):
+        calls=calls_of(disassembly,caller) or []
+        if caller=='_before_send' and '_ep5_qlut_capture' not in calls:
+            raise ValueError('CORE before_send does not freeze QLUT: %s'%calls)
+        if caller=='_released' and '_ep5_qlut_capture' not in calls:
+            raise ValueError('CORE released does not clear the QLUT freeze: %s'%calls)
+    return dict(hook_block_base='0x7e12a000',hook_magic='0x31485145',
+                tone_hook_address=tone,matrix_hook_address=matrix,
+                matrix_cache_address='0x7e12a010',matrix_cache_initial_stock=cache.hex(),
+                status_base='0x7e12a024',file_tick_calls=file_calls,
+                parser_address=symbols['_ep5_qlut_validate'],
+                controller_address=symbols['_ep5_qlut_file_tick'],
+                init_address=symbols['_ep5_qlut_init'],
+                capture_fence_address=symbols['_ep5_qlut_capture'])
+
+
 def link_stage1(out):
     """Link and check the target objects only. No stock image is opened here."""
     sources=[ROOT/'firmware'/name for name in ('core/native_veneers.S','core/stage1.c',
@@ -337,6 +410,7 @@ def link_stage1(out):
     camera_ui_glue=check_camera_ui_glue(plain,symbols)
     ui_hook_binding=check_ui_hook_binding(plain,symbols)
     setup_hook=check_setup_menu_hook(plain,symbols)
+    qlut_hook=check_qlut_stage1_hook(plain,symbols)
     checked([X/'mn10300-elf-objcopy','-O','binary',elf,flat])
     initialized=symbols['_ep5_stage1_initialized_end']-STAGE1_BASE
     memory=symbols['_ep5_stage1_memory_end']-STAGE1_BASE
@@ -345,7 +419,7 @@ def link_stage1(out):
     if len(raw)>initialized:raise ValueError('unexpected stage1 flat span')
     raw+=bytes(memory-len(raw))
     return (sources,elf,symbols,probe_order,camera_ui_glue,ui_hook_binding,setup_hook,
-            initialized,memory,raw)
+            qlut_hook,initialized,memory,raw)
 
 
 def build_stage1(out, stock, ui_static=None):
@@ -379,7 +453,7 @@ def build_stage1(out, stock, ui_static=None):
     if len(ui_raw)>UI_LIMIT-UI_BASE:
         raise ValueError('UI initialized image is larger than the safe region')
     (sources,elf,symbols,probe_order,camera_ui_glue,ui_hook_binding,setup_hook,
-     initialized,memory,raw) = link_stage1(out)
+     qlut_hook,initialized,memory,raw) = link_stage1(out)
     setup_cave=setup_menu_hook.build_cave(original,symbols['_ep5_setup_enter'],
                                           symbols['_ep5_setup_visible'],
                                           symbols['_ep5_setup_subpage_event'],
@@ -410,6 +484,18 @@ def build_stage1(out, stock, ui_static=None):
     for address,expected,replacement,label in setup_menu_hook.main_edits(
             original,symbols['_ep5_setup_enter'],symbols['_ep5_setup_visible']):
         edit(address,expected,replacement,label)
+    # Ticket 07b: QLUT consumer hook sites and the two matrix ROM literals
+    # redirected to the CORE-owned fixed matrix cache at 0x7e12a010.
+    qlut_sites=stock_identity.QLUT_SITES
+    for (address,expected,label),symbol in (
+            (qlut_sites[0],'_ep5_qlut_tone_entry'),
+            (qlut_sites[1],'_ep5_qlut_matrix_entry')):
+        target=symbols[symbol]
+        edit(address,bytes.fromhex(expected),
+             b'\xdc'+struct.pack('<i',target-address)+b'\xcb'*(len(bytes.fromhex(expected))-5),
+             label)
+    for address,expected,label in qlut_sites[2:]:
+        edit(address,bytes.fromhex(expected),struct.pack('<I',0x7e12a010),label)
     cave=STAGE1_BASE-MAIN_BASE
     if stock[cave:cave+(0x7e130000-STAGE1_BASE)]!=b'\xff'*(0x7e130000-STAGE1_BASE):
         raise ValueError('candidate code cave is occupied')
@@ -465,8 +551,8 @@ def build_stage1(out, stock, ui_static=None):
             original,symbols['_ep5_setup_enter'],symbols['_ep5_setup_visible'])),
         variant0_count_old=7, variant0_count_new=8,
         f12_count_old=1, f12_count_new=2,
-        label_descriptor_count_old=7, label_descriptor_count_new=8,
-        help_pointer='stock 0x7edb5ef8 (count 8 reads the next valid record at 0x7edb5fa0)',
+        label_descriptor_count_old=7, label_descriptor_count_new=12,
+        help_pointer='stock 0x7edb5ef8 (count 12 reads five adjacent valid records)',
         cave_base=hex(setup_menu_hook.CAVE_BASE),
         cave_limit=hex(setup_menu_hook.CAVE_LIMIT),
         cave_bytes=len(setup_cave),
@@ -480,7 +566,7 @@ def build_stage1(out, stock, ui_static=None):
         memory_limit_bytes=STAGE1_LIMIT-STAGE1_BASE,
         memory_headroom_bytes=(STAGE1_LIMIT-STAGE1_BASE)-memory,
         boot_probe_order=probe_order,camera_ui_glue=camera_ui_glue,
-        ui_hook_binding=ui_hook_binding,setup_hook=setup_hook,
+        ui_hook_binding=ui_hook_binding,setup_hook=setup_hook,qlut_hook=qlut_hook,
         symbols={k:hex(v) for k,v in symbols.items()},edits=edits,regions=regions,
         ui=dict(base=hex(UI_BASE),limit=hex(UI_LIMIT),entry=hex(ui['entry']),
             initialized_bytes=ui['initialized_bytes'],bss_bytes=ui['bss_bytes'],
@@ -500,7 +586,7 @@ def build_stage1(out, stock, ui_static=None):
 
 def build_runtime(out):
     out=Path(out);out.mkdir(parents=True,exist_ok=False)
-    sources=[ROOT/'firmware'/name for name in ('core/native_runtime.c','core/ep5_rec.c',
+    sources=[ROOT/'firmware'/name for name in ('core/native_runtime.c','core/qlut_loader.c','core/ep5_rec.c',
         'core/startup.c','core/module_manager.c','core/photo_core.c','core/plugin_loader.c',
         'core/boot_policy.c','core/dma_guard.c','core/runtime.c','film.c',
         'core/camera_ui_service.c')]
@@ -523,6 +609,7 @@ def build_runtime(out):
     raw=flat.read_bytes()
     if len(raw)>initialized:raise ValueError('unexpected flat image span')
     raw+=bytes(initialized-len(raw))
+    qlut_hook=check_core_qlut_hook(plain,symbols,raw)
     head=[0x31433545,64,1,0x45108180,BASE,initialized,memory,entry,zlib.crc32(raw),0,0,0,0,0,0,0]
     header=struct.pack('<16I',*head);head[-1]=zlib.crc32(header[:60]);header=struct.pack('<16I',*head)
     payload=header+raw;(out/'CORE.BIN').write_bytes(payload)
@@ -544,7 +631,8 @@ def build_runtime(out):
            ROOT/'firmware/core/plugin_config.h',ROOT/'firmware/film.h',ROOT/'firmware/lut.h',
            ROOT/'plugins/lut/lut_plugin.h',ROOT/'tools/build_native_core.py']
     report=dict(load_base=hex(BASE),initialized_bytes=initialized,memory_bytes=memory,entry_offset=entry,
-                startup_scratch_bytes=scratch,camera_ui_service=api_words,
+                startup_scratch_bytes=scratch,camera_ui_service=api_words,qlut_hook=qlut_hook,
+                symbols={k:hex(v) for k,v in symbols.items()},
                 sha256=hashlib.sha256(payload).hexdigest(),package_bytes=len(payload),
                 slot_bytes=CORE_SLOT_BYTES,slot_headroom=CORE_SLOT_BYTES-memory,
                 core_bin_limit_bytes=CORE_SLOT_BYTES,arena_bytes=ARENA_LIMIT-ARENA_BASE,

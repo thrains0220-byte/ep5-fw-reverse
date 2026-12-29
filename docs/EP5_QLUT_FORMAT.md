@@ -16,7 +16,7 @@
 | `0x11` | 1 | `flags` | u8 | V1 必须为 `0`；bit0 语义保留为 `REQUIRES_REBOOT`，任何非零值拒收 |
 | `0x12` | 1 | `matrix_format` | u8 | 必须为 `1`（Q8 3×3 signed i16 行主序） |
 | `0x13` | 1 | `tone_entries` | u8 | 必须为 `0`（固定 256 点） |
-| `0x14` | 4 | `sequence` | u32 | 生成序号；调用方用于拒绝旧缓冲交换 |
+| `0x14` | 4 | `sequence` | u32 | 生成序号，必须非 0；`sequence == 0` 为未加载/无效哨兵；调用方按槽位代次栅栏拒绝旧缓冲交换（见 §2.1） |
 | `0x18` | 4 | `payload_crc32` | u32 | 标准 CRC-32（IEEE / ISO-HDLC，`zlib.crc32`）覆盖 `0x20..0x23F` 共 544 B |
 | `0x1C` | 4 | `header_crc32` | u32 | 标准 CRC-32 覆盖 `0x00..0x1B` 共 28 B，不含自身 |
 | `0x20` | 18 | `matrix[9]` | 9×i16 | Q8 行主序；每行和被强制要求等于 `256`；系数必须在 signed 16-bit |
@@ -35,13 +35,19 @@
 3. `version == 1`；
 4. `header_bytes == 32`、`total_bytes == 576`；
 5. `header_crc32` 与 `0x00..0x1B` 的 CRC32 一致；
-6. `flags == 0`、`matrix_format == 1`、`tone_entries == 0`、`slot <= 13`；
+6. `flags == 0`、`matrix_format == 1`、`tone_entries == 0`、`slot <= 13`、`sequence != 0`；
 7. `payload_crc32` 与 `0x20..0x23F` 的 CRC32 一致；
 8. 矩阵 9 个 i16 合法且每行和 `256`；
 9. `name` 槽：找到首个 NUL 后其余必须全 0；非空正文必须可严格 UTF-8 解码；
 10. 亮度表 256 项均在 `0..1023`、非降序、首 `0` 末 `1023`。
 
-负面用例覆盖：非 576 B 长度、错误 magic、错误 version、header/payload CRC 不匹配、非法/超长/空短名、flags/matrix_format/tone_entries/slot 非法、矩阵行和错误、亮度表非单调/越界/端点错误、`.cube` 值 NaN/Inf/越界。
+负面用例覆盖：非 576 B 长度、错误 magic、错误 version、header/payload CRC 不匹配、非法/超长/空短名、flags/matrix_format/tone_entries/slot/sequence 非法、矩阵行和错误、亮度表非单调/越界/端点错误、`.cube` 值 NaN/Inf/越界。
+
+### 2.1 `sequence` 代次栅栏语义
+
+- **0 哨兵**：`sequence == 0` 是未加载/无效的 sentinel，编码器和解析器都拒收；CORE 只把 `sequence != 0` 的成功解析结果发布为活动表。
+- **u32 回绕（u32 wrap）**：代次比较采用 32 位序列号算术（RFC 1982 半程）：`newer(a, b) := (int32_t)(a - b) > 0`。因此 `0xffffffff -> 0x00000001` 视为新代次而 `0x00000001 -> 0xffffffff` 视为旧代次；恰好相差 `2^31` 视为不可比较并拒绝。发布给同一槽位的候选必须 `newer` 或与已接受代次相等（相等仅幂等重读）；严格更旧的候选被拒收并 fail-closed 回原厂。
+- **slot-scoped**：代次栅栏作用域是 `slot` 字段（`0..13`）局部而非全局。CORE 按槽位记录已接受的最高 `sequence`；选择不同 `slot` 的文件（例如 Warm=`Q0000001.QLT` 与 Silver=`Q0000002.QLT`）互不阻塞，可在菜单里来回切换；同一 `slot` 的旧文件不能覆盖新文件。每次启动槽位状态从“未加载”开始。
 
 ## 3. 定点矩阵与 Q7 归一化规则
 
@@ -72,7 +78,7 @@
 python -X utf8 tools/compile_qlut.py compile input.cube --out out.qlut \
     [--name WARM] [--slot N] [--sequence N] [--report report.json]
 python -X utf8 tools/compile_qlut.py validate out.qlut
-python -X utf8 tools/compile_qlut.py presets --output-dir <dir>
+python -X utf8 tools/compile_qlut.py presets --output-dir <dir> [--sd-83]
 ```
 
 `compile` 与 `validate` 均向 stdout 输出 JSON 报告；`compile` 写入后回读解包校验。`presets` 在目标目录生成三组 576 B 文件及 `manifest.json`（含每组的短名、slot、sequence、双 CRC/文件 CRC/SHA-256、矩阵 Q8/Q7、拟合误差报告及两两差异摘要）+ 对应 `.cube` 源文本：
@@ -83,4 +89,36 @@ python -X utf8 tools/compile_qlut.py presets --output-dir <dir>
 | `WARM` | `WARM` | `WARM` | 暖负片：保灰暖色混色矩阵 + 中调轻抬亮度曲线 |
 | `SILVER` | `SILVER` | `SILVER` | 高反差黑白：橙滤镜权重去色 + 高反差 S 曲线 |
 
-三组均通过 `unpack_qlut` 严格校验且二进制/矩阵/曲线两两可区分。产物为纯数据，不涉及相机操作、刷机或固件修改。
+三组均通过 `unpack_qlut` 严格校验且二进制/矩阵/曲线两两可区分。`presets --sd-83` 额外生成大写 8.3 SD 导出：`EP5LUT/Q0000001.QLT`（WARM）与 `EP5LUT/Q0000002.QLT`（SILVER），并在 manifest 的 `sd_83` 与对应条目的 `sd_file` 中记录路径，供 Ticket 08 卡包直接复用。产物为纯数据，不涉及相机操作、刷机或固件修改。
+
+
+## 6. CORE 空闲热换、SD 资产与 `EP5UI.STAT` 状态码（Ticket 07b）
+
+- **SD 资产（大小写 8.3 大写路径，由 `tools/compile_qlut.py presets --sd-83` 直接生成）**：
+  - `C:\EP5LUT\Q0000001.QLT` → Setup `choice 1 (Warm)`；默认预设为 `WARM`（slot=1, sequence=2）。
+  - `C:\EP5LUT\Q0000002.QLT` → Setup `choice 2 (Silver)`；默认预设为 `SILVER`（slot=2, sequence=3）。
+  - `choice 0 (Stock)` 与 `choice 3 (Off)` 禁用 `EP5QLUT` 并恢复原厂 ROM 值，不读卡。
+- **CORE 固定钩子块 `0x7e12a000`**：`+0x00` magic `0x31485145`、`+0x04` tone hook 地址、`+0x08` matrix hook 地址、`+0x0c` 活动曲线指针（0=stock）、`+0x10` 18 B 消费者 Q8 矩阵 cache（初始为原厂矩阵）、`+0x24` 状态字段、`+0x38` generation 计数。
+- **执行约束**：读取与校验只在 FILEFGND 空闲 tick（`ep5_qlut_file_tick`）执行；`ep5_qlut_capture(1)` 或 busy tick 期间零文件 I/O、零活动表切换；代次栅栏按 §2.1 的 0 哨兵/u32 回绕/槽位作用域执行。
+- **`EP5UI.STAT` 行**：三行固定十六进制状态 `C/U/Q`（退役的 ART-row `K` 行不再输出）。Q 行格式：
+  `<seq> Q <status> <choice> <active> <slot> <seq_hi> <seq_lo>`
+- **状态码（Q 行 `<status>`，CORE 固定块同值）**：
+
+| 码 | 语义 |
+|---|---|
+| `0000` | Stock（choice 0，无覆盖） |
+| `0002` | Active（已验证 QLUT 已发布） |
+| `0003` | Off（choice 3，恢复原厂） |
+| `0010` | 打开文件失败 |
+| `0011` | 文件 I/O 失败 |
+| `0012` | 长度不是 576 B（短/长） |
+| `0013` | magic 错误 |
+| `0014` | version 错误 |
+| `0015` | header_bytes/total_bytes 错误 |
+| `0016` | header CRC32 错 |
+| `0017` | flags/matrix_format/tone_entries/slot 非法 |
+| `0018` | payload CRC32 错 |
+| `0019` | 矩阵行和/范围错误 |
+| `001a` | 短名 NUL 填充或 UTF-8 错误 |
+| `001b` | 亮度曲线越界/非单调/端点错误 |
+| `001c` | `sequence == 0` 哨兵或旧代次/回绕栅栏拒绝 |

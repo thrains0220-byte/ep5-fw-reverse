@@ -4,7 +4,7 @@
 Subcommands:
   compile <cube> --out <file.qlut> [--name NAME] [--slot N] [--sequence N] [--report JSON]
   validate <file.qlut|file.lut> [--json]
-  presets --output-dir <dir> [--sequence-start N]
+  presets --output-dir <dir> [--sequence-start N] [--sd-83]
 
 The starter presets are project-original procedural display-sRGB looks:
 STOCK/OFF (identity baseline), WARM (warm negative) and SILVER (high-contrast
@@ -133,7 +133,10 @@ def compile_file(cube_path, out_path, *, name=None, slot=0, sequence=1, report_p
     return report
 
 
-def generate_presets(output_dir, *, sequence_start=1):
+SD_83_NAMES = {"WARM": "EP5LUT/Q0000001.QLT", "SILVER": "EP5LUT/Q0000002.QLT"}
+
+
+def generate_presets(output_dir, *, sequence_start=1, sd_83=False):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     entries, binaries, qluts = [], [], []
@@ -183,6 +186,20 @@ def generate_presets(output_dir, *, sequence_start=1):
         })
         binaries.append(binary)
         qluts.append(decoded)
+    sd_map = {}
+    if sd_83:
+        for entry, binary in zip(entries, binaries):
+            relative = SD_83_NAMES.get(entry["id"])
+            if not relative:
+                continue
+            path = output_dir / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                stream.write(binary)
+            if path.read_bytes() != binary:
+                raise ValueError(f"SD 8.3 export readback differs: {relative}")
+            entry["sd_file"] = relative
+            sd_map[entry["id"]] = relative
     pairs = []
     for (i, a), (j, b) in itertools.combinations(enumerate(entries), 2):
         diff_bytes = sum(x != y for x, y in zip(binaries[i], binaries[j]))
@@ -202,6 +219,7 @@ def generate_presets(output_dir, *, sequence_start=1):
         "header_bytes": HEADER_BYTES,
         "generated_by": "tools/compile_qlut.py",
         "sequence_start": sequence_start,
+        "sd_83": sd_map,
         "verification": {
             "all_valid": all(entry["bytes"] == TOTAL_BYTES for entry in entries),
             "all_readback_verified": True,
@@ -250,6 +268,9 @@ def build_parser():
     presets_cmd = sub.add_parser("presets", help="generate 3 validated starter presets + manifest")
     presets_cmd.add_argument("--output-dir", "--out-dir", dest="output_dir", type=Path, required=True)
     presets_cmd.add_argument("--sequence-start", type=int, default=1)
+    presets_cmd.add_argument("--sd-83", action="store_true",
+                             help="also export uppercase 8.3 EP5LUT/Q0000001.QLT (WARM) and "
+                                  "EP5LUT/Q0000002.QLT (SILVER)")
     return parser
 
 
@@ -264,7 +285,8 @@ def main():
             report = validate_file(args.file)
             print(json.dumps(report, indent=2, ensure_ascii=False))
         elif args.command == "presets":
-            manifest = generate_presets(args.output_dir, sequence_start=args.sequence_start)
+            manifest = generate_presets(args.output_dir, sequence_start=args.sequence_start,
+                                        sd_83=args.sd_83)
             print(json.dumps(manifest, indent=2, ensure_ascii=False))
     except (OSError, ValueError, TypeError) as exc:
         parser = build_parser()

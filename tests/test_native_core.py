@@ -53,10 +53,9 @@ class NativeCoreIntegrationTests(unittest.TestCase):
         self.assertFalse(report['installable']);self.assertFalse(report['physical_camera_test'])
         edits=report['stage1']['edits']
         labels=[entry['label'] for entry in edits]
-        # The eight W6 profile sites plus the W13 key hook site and the seven
-        # Ticket-06 Setup data edits; the retired Disp_LayerCustom render hook
-        # stays stock. Each edit is proven to carry its exact stock bytes first.
-        self.assertEqual(len(edits),16)
+        # The nine W6/W13 sites, seven Ticket-06 Setup edits and four Ticket-07b
+        # QLUT consumer edits; the retired Disp_LayerCustom render hook stays stock.
+        self.assertEqual(len(edits),20)
         self.assertIn('_ep5_key_entry',labels)
         self.assertNotIn('_ep5_render_entry',labels)
         self.assertIn('Setup variant0 count 7->8', labels)
@@ -66,6 +65,18 @@ class NativeCoreIntegrationTests(unittest.TestCase):
         self.assertIn('Setup label descriptor count 7->12', labels)
         self.assertIn('Setup label array -> cave', labels)
         self.assertIn('Setup visibility slot0 -> Stage1 wrapper', labels)
+        self.assertIn('qlut_tone_selector_call', labels)
+        self.assertIn('qlut_matrix_consumer_entry', labels)
+        self.assertIn('qlut_matrix_rom_first_literal', labels)
+        self.assertIn('qlut_matrix_rom_second_literal', labels)
+        qlut=report['stage1']['qlut_hook']
+        self.assertEqual(qlut['tone_pointer_block'], '0x7e12a00c')
+        self.assertEqual(qlut['matrix_core_bridge'], int(report['stage1']['symbols']['_ep5_core_qlut_matrix'], 16))
+        self.assertEqual(report['core']['qlut_hook']['hook_magic'], '0x31485145')
+        self.assertEqual(report['core']['qlut_hook']['matrix_cache_address'], '0x7e12a010')
+        self.assertIn('_ep5_qlut_file_tick', report['core']['qlut_hook']['file_tick_calls'])
+        self.assertIn('_ep5_qlut_validate', report['core']['symbols'])
+        self.assertIn('_ep5_qlut_init', report['core']['symbols'])
         regions = [entry['label'] for entry in report['stage1']['regions']]
         self.assertIn('Ticket 06 Setup native subpage cave (tables, vtable, state)', regions)
         self.assertGreater(report['stage1']['memory_bytes'],0)

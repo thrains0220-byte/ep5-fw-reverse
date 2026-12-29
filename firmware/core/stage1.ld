@@ -42,6 +42,12 @@ _ep5_native_setup_destroy = 0x7eac1a6a;
 _ep5_native_setup_pop = 0x7eabef79;
 _ep5_setup_state = 0x7e127e6c;
 _ep5_setup_menu_object = 0x7e127df4;
+/* Ticket 07b: stock tone/matrix consumer hook continuations and CORE hook
+ * block pointers fixed at the head of the CORE slot. */
+_ep5_native_tone_select = 0x7e23267b;
+_ep5_qlut_tone_continue = 0x7e2342ec;
+_ep5_qlut_matrix_continue = 0x7e23044d;
+_ep5_core_qlut_matrix_table = 0x7e12a008;
 SECTIONS
 {
     .text 0x7e128010 : { KEEP(*(.text.entry)) KEEP(*(.ui_hooks)) *(.text .text.*) }

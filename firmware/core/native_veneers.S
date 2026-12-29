@@ -456,7 +456,7 @@ _ep5_setup_subpage_event:
     cmp 0x900c,d0
     beq .Lsetup_commit
     cmp 0x900e,d0
-    beq .Lsetup_commit
+    beq .Lsetup_ret3
     cmp 0x9012,d0
     beq .Lsetup_commit
     cmp 0x9014,d0
@@ -474,6 +474,9 @@ _ep5_setup_subpage_event:
     movbu d0,(3,a0)            /* service state selection */
     mov 2,d0                   /* stock page object OK return code */
     ret [],0
+.Lsetup_ret3:
+    mov 3,d0                   /* stock 0x900e return code, no commit */
+    ret [],0
 .Lsetup_back:
     mov _ep5_setup_menu_object,a0
     mov (a0),d0
@@ -486,6 +489,50 @@ _ep5_setup_subpage_destroy:
     clr d0
     movbu d0,(a1)
     jmp _ep5_native_setup_destroy
+
+    /* Ticket 07b: thin Tone (0x7e2341c7 selector call -> A+724) and Matrix
+     * (0x7e230447 entry -> caller +160/+88/+6908) hooks. Both preserve the
+     * original stock call frame and fall back byte-for-byte to stock when no
+     * core hook is published. */
+    .global _ep5_qlut_tone_entry
+_ep5_qlut_tone_entry:
+    /* CORE publishes the active 512-byte curve pointer at the fixed hook
+     * block; erased 0xFF (core absent) and 0 (stock/off/fail) replay stock. */
+    add -4,sp
+    mov a0,(0,sp)
+    mov 0x7e12a00c,a3
+    mov (a3),a0
+    cmp -1,a0
+    beq .Ltone_stock
+    cmp 0,a0
+    beq .Ltone_stock
+    add 4,sp
+    jmp _ep5_qlut_tone_continue
+.Ltone_stock:
+    mov (0,sp),a0
+    add 4,sp
+    call _ep5_native_tone_select,[d2,d3],12
+    jmp _ep5_qlut_tone_continue
+    .global _ep5_qlut_matrix_entry
+_ep5_qlut_matrix_entry:
+    /* mdr rides in callee-saved d2; the stock body initializes d2/d3 before
+     * use, so only d0/a0/a1 and the call's return PC need preservation. */
+    add -16,sp                 /* (0,sp) is the call return slot */
+    mov d0,(4,sp)
+    mov a0,(8,sp)
+    mov a1,(12,sp)
+    mov mdr,d2
+    call _ep5_core_qlut_matrix,[],0
+    mov d2,mdr
+    mov (4,sp),d0
+    mov (8,sp),a0
+    mov (12,sp),a1
+    add 16,sp
+    mov d0,(12,sp)             /* replay the six replaced prologue bytes */
+    mov a1,(16,sp)
+    mov a0,(8,sp)
+    jmp _ep5_qlut_matrix_continue
+
     .section .rodata
 _ep5_pool_tag:
     .asciz "EP5CORE"

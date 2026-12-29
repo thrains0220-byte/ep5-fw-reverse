@@ -395,12 +395,18 @@ void ep5_setup_enter_impl(const void *menu_object)
     flags[3] = 0;
     *(volatile uint32_t *)((volatile uint8_t *)o + EP5_SETUP_OBJ_COUNT) =
         4u | ((uint32_t)state << 16);
+    o->first = 0u;
     o->last = 3u;
     o->vtable = EP5_SETUP_VTABLE_ADDR;
     *(volatile void **)(uintptr_t)EP5_SETUP_MENU_OBJECT_ADDR = (void *)menu_object;
     *(volatile uint32_t *)((volatile uint8_t *)menu_object + EP5_SETUP_MENU_SUBPAGE) =
         (uint32_t)(uintptr_t)o;
-    *(volatile uint32_t *)st = 0x01010101u * state + 1u;
+    /* The open byte is always 1, including when the initial committed state is
+     * non-zero; cursor/choice start on that selection. */
+    st->open = 1u;
+    st->cursor = state;
+    st->choice = state;
+    st->state = state;
 }
 
 #endif

@@ -1,7 +1,10 @@
 ENTRY(_ep5_core_start)
 SECTIONS
 {
-    .text 0x7e12a000 : { KEEP(*(.text.entry)) *(.text .text.*) }
+    /* Ticket 07b fixed CORE hook block: magic, tone/matrix hook pointers,
+     * 18-byte consumer matrix cache and published QLUT status fields. */
+    .core_hooks 0x7e12a000 : { KEEP(*(.core_hooks)) }
+    .text 0x7e12a040 : { KEEP(*(.text.entry)) *(.text .text.*) }
     .rodata : { *(.rodata .rodata.*) }
     _ep5_core_data_load = ALIGN(.,4);
     .data (_ep5_core_data_load+0x40000000) : AT(_ep5_core_data_load) {

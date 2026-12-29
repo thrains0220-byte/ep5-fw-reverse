@@ -10,6 +10,7 @@
 #include "photo_mode.h"
 #include "dma_guard.h"
 #include "camera_ui_service.h"
+#include "qlut_loader.h"
 #include "../camera_ui.h"
 #include "../../plugins/lut/lut_plugin.h"
 
@@ -344,6 +345,11 @@ static void file_tick(void)
      * above only acts once the platform calls ep5_core_boot_notice(); the shipped
      * image has no production caller yet (docs/EP5_BOOT_POLICY.md section 3). */
     if(!ep5_boot_policy_addons(&state.policy))return;
+    /* Ticket 07b: the CORE-owned QLUT idle hot-swap runs on the FILEFGND task,
+     * reads the shared Setup choice and never opens a file while a capture or
+     * REC transaction owns the frame. */
+    ep5_qlut_file_tick(state.reader!=0 || state.rec.phase!=EP5_REC_IDLE ||
+                       state.guard.state!=EP5_BUF_FREE);
     if(state.startup.phase==EP5_BOOT_FAILED||state.startup.phase==EP5_BOOT_MISSING) {
         if(++state.retry==256) {
             state.retry=0;
@@ -408,8 +414,9 @@ static void before_send(uint8_t *packet,const uint8_t *context,uint8_t request[1
     if(core&&!state.reader&&!state.ui_busy)state.reader=core;else core=0;
     boot->unlock(psw);
     if(!core)return;
+    ep5_qlut_capture(1);
     if(!reserve_photo(core,(uintptr_t)context,request)) {
-        leave_reader();return;
+        ep5_qlut_capture(0);leave_reader();return;
     }
     packet[6]=packet[7]=0;
     for(unsigned i=80;i<=91;++i)packet[i]=0;
@@ -515,6 +522,7 @@ static void released(void)
     if(state.rec.phase!=EP5_REC_IDLE && ep5_rec_release(&state.rec,state.rec.context)==EP5_CORE_OK) {
         state.frame=0;state.geometry=0;leave_reader();
     }
+    ep5_qlut_capture(0);
 }
 static void list(uint8_t *body)
 {
@@ -565,5 +573,6 @@ const struct ep5_native_ops *ep5_core_start(const struct ep5_boot_api *api)
      * watchdog holds before it loaded this core. */
     if(!ep5_boot_policy_open(&state.policy,1,0)){api->release(scratch);return 0;}
     ep5_startup_media(&state.startup,1);
+    ep5_qlut_init(api);
     return &ops;
 }

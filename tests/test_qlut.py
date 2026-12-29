@@ -409,5 +409,84 @@ class QlutBinaryTests(unittest.TestCase):
         self.assertNotEqual(warm_cube().values.tobytes(), silver_cube().values.tobytes())
 
 
+    def test_preview_uses_explicit_matrix_when_tone_is_a_qlut(self):
+        tone_qlut = pack_qlut("CURVE", valid_matrix(), valid_tone(), sequence=1)
+        tone_obj = unpack_qlut(tone_qlut)
+        explicit = (223, 17, 16, -11, 273, -6, -8, -19, 283)
+        rgb = np.array([[0.10, 0.20, 0.70], [0.55, 0.50, 0.45], [0.90, 0.10, 0.10]])
+        expected = preview_qlut(rgb, explicit, tone_obj.tone)
+        actual = preview_qlut(rgb, explicit, tone_obj)
+        np.testing.assert_array_equal(actual, expected)
+        self.assertFalse(np.allclose(preview_qlut(rgb, tone_obj.matrix, tone_obj.tone),
+                                     preview_qlut(rgb, explicit, tone_obj.tone)))
+
+    def test_qlut_rejects_bool_and_float_integer_fields(self):
+        matrix, tone = valid_matrix(), valid_tone()
+        for field in ("slot", "sequence", "flags", "version", "matrix_format", "tone_entries"):
+            for value in (True, False, 1.0, 0.0):
+                with self.assertRaisesRegex(ValueError, field):
+                    Qlut("FIELD", matrix, tone, **{field: value})
+        for field in ("slot", "flags", "sequence"):
+            for value in (True, 1.0):
+                kwargs = {field: value}
+                with self.assertRaisesRegex(ValueError, field):
+                    pack_qlut("FIELD", matrix, tone, **kwargs)
+
+    def test_validation_order_matches_the_format_document(self):
+        base = pack_qlut("ORDER", valid_matrix(), valid_tone(), sequence=1)
+        bad = bytearray(base)
+        struct.pack_into("<h", bad, 0x20, 255)
+        bad[0x32:0x40] = bytes(14)
+        with self.assertRaisesRegex(ValueError, "row 0 must sum to 256"):
+            unpack_qlut(resign_payload(bad))
+        bad = bytearray(base)
+        bad[0x32:0x40] = bytes(14)
+        with self.assertRaisesRegex(ValueError, "not be empty"):
+            unpack_qlut(with_tone(bad, 10, 900))
+        with self.assertRaisesRegex(ValueError, "nondecreasing"):
+            unpack_qlut(with_tone(base, 10, 900))
+
+    def test_sequence_zero_is_the_unloaded_sentinel(self):
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            pack_qlut("ZERO", valid_matrix(), valid_tone(), sequence=0)
+        base = pack_qlut("ONE", valid_matrix(), valid_tone(), sequence=1)
+        bad = bytearray(base)
+        struct.pack_into("<I", bad, 0x14, 0)
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            unpack_qlut(resign_header(bad))
+
+    def test_format_document_pins_sequence_fence_semantics(self):
+        text = (ROOT / "docs/EP5_QLUT_FORMAT.md").read_text(encoding="utf-8")
+        for needle in ("sequence == 0", "sentinel", "u32", "wrap", "slot-scoped"):
+            self.assertIn(needle, text)
+
+    def test_presets_sd_83_export_produces_uppercase_8_3_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "sd-presets"
+            process = subprocess.run(
+                [sys.executable, "-X", "utf8", str(ROOT / "tools/compile_qlut.py"),
+                 "presets", "--output-dir", str(out_dir), "--sd-83"],
+                cwd=ROOT, capture_output=True, text=True, timeout=180)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            manifest = json.loads(process.stdout)
+            pairs = {"WARM": "EP5LUT/Q0000001.QLT", "SILVER": "EP5LUT/Q0000002.QLT"}
+            self.assertEqual(manifest["sd_83"], pairs)
+            for role, relative in pairs.items():
+                path = out_dir / relative
+                self.assertTrue(path.is_file(), relative)
+                self.assertEqual(path.name, relative.split("/")[-1])
+                self.assertRegex(path.name, r"^[A-Z0-9]{1,8}\.[A-Z0-9]{3}$")
+                entry = next(item for item in manifest["presets"] if item["id"] == role)
+                self.assertEqual(path.read_bytes(), (out_dir / entry["file"]).read_bytes())
+                self.assertEqual(entry.get("sd_file"), relative)
+                decoded = unpack_qlut(path.read_bytes())
+                self.assertEqual(decoded.name, role)
+
+    def test_qlut_is_part_of_tier_zero(self):
+        source = (ROOT / "tools/run_plugin_tests.py").read_text(encoding="utf-8")
+        self.assertIn('"tests.test_qlut"', source)
+
+
+
 if __name__ == "__main__":
     unittest.main()

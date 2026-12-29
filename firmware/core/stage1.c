@@ -143,6 +143,23 @@ uint32_t ep5_core_before_release(void)
 {const struct ep5_native_ops *o=bootstrap.ops;return o?o->before_release():0;}
 void ep5_core_released(void)
 {const struct ep5_native_ops *o=bootstrap.ops;if(o)o->released();}
+
+/* Ticket 07b thin Stage1 bridges into the CORE BIN QLUT hooks. The hook table
+ * at the head of the CORE slot is only called after bootstrap published ops;
+ * without a core the stock matrix cache is still restored from the original
+ * ROM slot so the patched consumer keeps exact stock behavior. */
+extern const uint32_t ep5_core_qlut_matrix_table;
+void ep5_core_qlut_matrix(void)
+{
+    if(bootstrap.ops) {
+        ((void (*)(void))(uintptr_t)ep5_core_qlut_matrix_table)();
+        return;
+    }
+    volatile const int16_t *source=(volatile const int16_t *)(uintptr_t)0x7e456eecu;
+    volatile int16_t *target=(volatile int16_t *)(uintptr_t)0x7e12a010u;
+    for(unsigned i=0;i<9u;++i)target[i]=source[i];
+}
+
 void ep5_core_list(uint8_t *body)
 {const struct ep5_native_ops *o=bootstrap.ops;if(o)o->list(body);}
 uint32_t ep5_core_caller_status(uint8_t *context,uint32_t status)

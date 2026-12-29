@@ -183,7 +183,9 @@ def main():
     check("ui_hook_sites_patched",
           labels == {"_ep5_art_entry", "_ep5_param_entry", "_ep5_wait_entry",
                      "_ep5_release_entry", "_ep5_art_list_entry", "_ep5_caller_entry",
-                     "_ep5_file_entry", "FILEFGND bounded wait", "_ep5_key_entry"},
+                     "_ep5_file_entry", "FILEFGND bounded wait", "_ep5_key_entry",
+                     "qlut_tone_selector_call", "qlut_matrix_consumer_entry",
+                     "qlut_matrix_rom_first_literal", "qlut_matrix_rom_second_literal"},
           "the W6 profile sites, FILEFGND bounded wait and the W13 key hook are the "
           "declared stock edits (labels: %s)" % ", ".join(sorted(labels)))
 
@@ -336,7 +338,7 @@ def main():
           and "ep5_boot_platform.write(" in stat_source
           and "ep5_boot_platform.open(stat_path, stat_wb)" in stat_source
           and (stage1.get("ui_hook_binding") or {}).get("no_file_io_on_hook_path") is True,
-          "Stage1 carries the meter, writes C:\\EP5UI.STAT (3 fixed 48-byte lines) through the "
+          "Stage1 carries the meter, writes C:\\EP5UI.STAT (3 fixed lines C/U/Q) through the "
           "boot platform in the file tick only, and the hook path performs no file I/O")
 
     # W19 deployment gate: the delivery must be a card, not a zip shell.

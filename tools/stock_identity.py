@@ -35,6 +35,14 @@ PATCH_SITES = (
     # self-drawn page path (Disp_LayerCustom stays stock).
     (0x7EAB7B61, "cd00fcf030", "_ep5_key_entry"),
 )
+# Ticket 07b: stock tone/matrix consumer hook points and the two ROM matrix
+# literals redirected to the CORE-owned fixed consumer matrix cache.
+QLUT_SITES = (
+    (0x7E2342E7, "cd94e3c00c", "qlut_tone_selector_call"),
+    (0x7E230447, "420c47104308", "qlut_matrix_consumer_entry"),
+    (0x7E230500, "da6e457e", "qlut_matrix_rom_first_literal"),
+    (0x7E23050B, "ec6e457e", "qlut_matrix_rom_second_literal"),
+)
 # Ticket 06: Setup fixed-count menu table and visibility slot stock bytes.
 # These are data edits, not jump sites, and are verified before any overlay is
 # applied.  Single source of truth: tools/setup_menu_hook.py imports this table.
@@ -78,7 +86,7 @@ class StockIdentityError(RuntimeError):
         self.detail = detail
 
 
-def verify(data, profile=PROFILE, sites=PATCH_SITES, setup_sites=None):
+def verify(data, profile=PROFILE, sites=PATCH_SITES, setup_sites=None, qlut_sites=None):
     """Verify a complete stock image; return the bound identity record.
 
     `setup_sites` defaults to the pinned Ticket-06 Setup menu table sites only
@@ -105,8 +113,10 @@ def verify(data, profile=PROFILE, sites=PATCH_SITES, setup_sites=None):
                                  f"{MAIN_BASE:#010x}")
     if setup_sites is None:
         setup_sites = SETUP_MENU_SITES if profile == PROFILE else ()
+    if qlut_sites is None:
+        qlut_sites = QLUT_SITES if profile == PROFILE else ()
     checked = []
-    for address, expected, label in (*sites, *setup_sites):
+    for address, expected, label in (*sites, *setup_sites, *qlut_sites):
         blob = bytes.fromhex(expected)
         if address < profile.base or address + len(blob) > profile.base + profile.bytes:
             raise StockIdentityError("EP5_STOCK_LOAD_ADDRESS",
@@ -130,7 +140,7 @@ def verify(data, profile=PROFILE, sites=PATCH_SITES, setup_sites=None):
     return dict(model=profile.model, version=profile.version,
                 profile_word=hex(profile.profile_word), base=hex(profile.base),
                 bytes=profile.bytes, sha256=digest, sites=checked,
-                setup_sites=len(setup_sites),
+                setup_sites=len(setup_sites), qlut_sites=len(qlut_sites),
                 cave=dict(base=hex(cave_base), limit=hex(cave_limit), erased=True),
                 version_or_prefix_is_not_identity=True)
 
