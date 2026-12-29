@@ -36,6 +36,7 @@ _ep5_native_queue_route = 0x7e132fde;
 _ep5_native_queue_read = 0x7e117c7c;
 _ep5_native_queue_read_remote = 0x7e13307e;
 _ep5_native_delay = 0x7e3f7f93;
+_ep5_native_setup_visible = 0x7e66e7f4;
 SECTIONS
 {
     .text 0x7e128010 : { KEEP(*(.text.entry)) KEEP(*(.ui_hooks)) *(.text .text.*) }

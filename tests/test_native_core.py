@@ -53,14 +53,28 @@ class NativeCoreIntegrationTests(unittest.TestCase):
         self.assertFalse(report['installable']);self.assertFalse(report['physical_camera_test'])
         edits=report['stage1']['edits']
         labels=[entry['label'] for entry in edits]
-        # The eight W6 profile sites plus the W13 key hook site; the retired
-        # Disp_LayerCustom render hook stays stock. Each edit is proven to carry
-        # its exact stock bytes before patching.
-        self.assertEqual(len(edits),9)
+        # The eight W6 profile sites plus the W13 key hook site and the seven
+        # Ticket-06 Setup data edits; the retired Disp_LayerCustom render hook
+        # stays stock. Each edit is proven to carry its exact stock bytes first.
+        self.assertEqual(len(edits),16)
         self.assertIn('_ep5_key_entry',labels)
         self.assertNotIn('_ep5_render_entry',labels)
+        self.assertIn('Setup variant0 count 7->8', labels)
+        self.assertIn('Setup variant0 items -> cave', labels)
+        self.assertIn('Setup page f12 table -> cave', labels)
+        self.assertIn('Setup page f12 count 1->2', labels)
+        self.assertIn('Setup label descriptor count 7->8', labels)
+        self.assertIn('Setup label array -> cave', labels)
+        self.assertIn('Setup visibility slot0 -> Stage1 wrapper', labels)
+        regions = [entry['label'] for entry in report['stage1']['regions']]
+        self.assertIn('Ticket 06 Setup menu hook cave (tables, state, page code)', regions)
         self.assertGreater(report['stage1']['memory_bytes'],0)
         self.assertLessEqual(report['stage1']['memory_bytes'],0x1ff0)
+        setup = report['stage1']['setup_hook']
+        self.assertEqual(setup['item_id'], '0xfa1')
+        self.assertEqual(setup['label_lang_id'], 1459)
+        self.assertEqual(report['setup_menu_language']['identity']['sha256'],
+                         report['setup_menu_language']['plan']['language_sha256'])
         self.assertLessEqual(report['core']['memory_bytes'],0x5000)
         self.assertEqual(report['card']['mode'],'lut-mono')
         self.assertEqual(report['card']['plugin_arena_bytes'],4096)

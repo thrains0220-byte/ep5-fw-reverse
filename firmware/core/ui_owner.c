@@ -7,6 +7,7 @@
 #include "stage1.h"
 #include "ui_stat.h"
 #include "../camera_ui.h"
+#include "setup_state.h"
 #include "../../plugins/ui/ui_plugin.h"
 
 /* The core hands the owner one activation block per idle tick. Two open card
@@ -189,6 +190,13 @@ static int ui_draw_page(void)
     return drawn;
 }
 
+static int setup_draw(void)
+{
+    int (*draw)(const struct ep5_wheel_surface *) =
+        (int (*)(const struct ep5_wheel_surface *))(uintptr_t)EP5_SETUP_DRAW_ADDR;
+    return draw(owner.surface);
+}
+
 /* Apply queued controller events, then redraw. File task context only. */
 static void ui_apply(void)
 {
@@ -224,6 +232,10 @@ static void ui_apply(void)
     }
     owner.queued = 0;
     if (!owner.dirty) return;
+    if (EP5_SETUP_STATE->open) {
+        (void)setup_draw();
+        return;
+    }
     if (!ui_foreground()) return; /* stock still owns the screen */
     (void)ui_draw_page();
 }
@@ -235,9 +247,13 @@ static void ui_revoke(unsigned defer_close)
     uint32_t psw = ep5_boot_platform.lock();
     owner.armed = 0;
     owner.queued = 0;
+    /* Ticket 06: half-press/playback/power/capture close the Setup page before
+     * stock receives the same event; every later key passes through. */
+    EP5_SETUP_STATE->open = 0;
     ++owner.epoch;
     if (defer_close) owner.pending_close = 1;
     ep5_boot_platform.unlock(psw);
+    owner.dirty = 1;
 }
 
 void ep5_ui_owner_capture(void)
@@ -259,6 +275,7 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
     if (!ops || !ops->ui_tick || !ops->ui_tick(&activation)) {
         owner.armed = 0;
         owner.queued = 0;
+        if (EP5_SETUP_STATE->open && owner.dirty) (void)setup_draw();
         return;
     }
     ep5_ui_stat_activation(activation.flags, activation.mount, activation.plugins);
@@ -269,6 +286,7 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
          * they are dropped rather than replayed after the capture ends. */
         owner.armed = 0;
         owner.queued = 0;
+        if (EP5_SETUP_STATE->open && owner.dirty) (void)setup_draw();
         return;
     }
     /* A notification during ui_tick invalidates even a successful idle
@@ -344,9 +362,59 @@ UI_HOOK void ep5_ui_owner_event(uint32_t event, uint32_t param)
  *
  * No file I/O: the decision reads owner state and appends to the queue only. The
  * queue is drained by `ep5_ui_owner_tick()` on the FILEFGND task. */
+UI_HOOK void ep5_setup_enter(const void *menu_object)
+{
+    (void)menu_object;
+    volatile struct ep5_setup_state *st = EP5_SETUP_STATE;
+    uint8_t state = 0;
+    if (owner.ops && owner.ctx) {
+        const struct ep5_camera_ui *ui = owner.ctx;
+        state = ui->cfg.master_off ? 3u : ui->cfg.film_on ? 2u :
+                ui->cfg.lut_slot ? 1u : 0u;
+    }
+    st->open = 1;
+    st->cursor = 0;
+    st->choice = 0;
+    st->state = state;
+    owner.queued = 0;
+    owner.dirty = 1;
+}
+
+#ifdef EP5_UI_HOST_TEST
+UI_HOOK int ep5_setup_visible(uint32_t item_id)
+{
+    return (item_id & 0xffffu) == EP5_SETUP_ITEM_ID;
+}
+#else
+UI_HOOK int ep5_setup_visible(uint32_t item_id)
+{
+    uint32_t id = item_id & 0xffffu;
+    if (id == EP5_SETUP_ITEM_ID) return 1;
+    int (*original)(uint32_t) = (int (*)(uint32_t))(uintptr_t)EP5_NATIVE_SETUP_VISIBLE_ADDR;
+    return original(id);
+}
+#endif
+
 int ep5_ui_owner_key(uint32_t event, uint32_t param)
 {
     uint32_t epoch = owner.epoch;
+    volatile struct ep5_setup_state *st = EP5_SETUP_STATE;
+    if (st->open) {
+        if (!UI_VISIBLE()) return 0;
+        if (event == 0x9004u) st->cursor = (uint8_t)((st->cursor + 3u) & 3u);
+        else if (event == 0x9006u) st->cursor = (uint8_t)((st->cursor + 1u) & 3u);
+        else if (event == 0x900cu || event == 0x900eu || event == 0x9012u)
+            st->choice = st->cursor;
+        else if (event == 0x9014u || event == 0x9016u) {
+            st->open = 0;
+            owner.queued = 0;
+            owner.dirty = 1;
+            return 0; /* Back closes our page; stock handles the key. */
+        } else return 0;
+        owner.events++;
+        owner.dirty = 1;
+        return 1;
+    }
     /* Require a borrowed surface or an explicitly granted, published ART page. */
     if (!owner.armed || !owner.ops || !owner.ctx || !UI_VISIBLE()) return 0;
     if (!ui_key_event(event) && event != UI_EVENT_JOG && event != UI_EVENT_RING) return 0;

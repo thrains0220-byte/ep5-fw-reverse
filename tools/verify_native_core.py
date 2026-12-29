@@ -12,7 +12,8 @@ from tools.build_native_core import build_runtime,build_stage1
 from tools.build_plugin import build_plugin
 from tools.check_mn103_lut import X,checked
 from tools.native_probe import build_probe,MAIN_SHA256,REVISION
-from tools.stock_identity import verify_file as verify_stock_identity
+from tools.stock_identity import verify_file as verify_stock_identity, verify_language
+from tools import setup_menu_hook
 from tools.compile_lut import warm_negative
 from ep5studio.wire import pack_lut
 from tools.prepare_native_core_card import prepare
@@ -51,6 +52,11 @@ def verify(out,full=False,reuse=False):
                             (out/'core/CORE.BIN',core['sha256']),(out/'core/core.elf',core['elf_sha256'])):
             if hashlib.sha256(path.read_bytes()).hexdigest()!=digest:raise ValueError('changed built binary: '+str(path))
     else:stage1=build_stage1(out/'stage1',image);core=build_runtime(out/'core')
+    language_path=ROOT/'data/ep5-decoded/01_0101_427c0020.decoded.bin'
+    language_identity=verify_language(language_path.read_bytes())
+    language_edits,language_report=setup_menu_hook.language_edits(language_path.read_bytes())
+    if stage1['setup_hook']['language']!=language_report:
+        raise ValueError('Stage1 Setup language plan differs from the verified block 01 row')
     lut=out/'lut.ep5p';mono=out/'mono.ep5p'
     if reuse:
         built=json.loads((out/'plugin-builds.json').read_text())
@@ -109,6 +115,10 @@ def verify(out,full=False,reuse=False):
         cpu_source_revision=REVISION,main_sha256=MAIN_SHA256,
         stock_identity=identity,
         stage1=stage1,core=core,plugins=[lut_build,mono_build],card=card_report,cases=cases,
+        setup_menu_language=dict(identity=language_identity,plan=language_report,
+            edits=[dict(offset=hex(offset),before=old.hex(),after=new.hex())
+                   for offset,old,new in language_edits],
+            edit_bytes=sum(len(new) for _,_,new in language_edits)),
         models=['SD contents and file data services','poll timeout and scheduling','ISP completion and full-size YUYV frame',
                 'B3 delivery; original B3 routing/queue is verified separately','JPEG codec and pool allocation'],
         not_proven=['physical RAM residency and coherency','full-size ISP pixel packing, range and CPU ownership','hardware recovery'],
