@@ -1,25 +1,40 @@
-/* Ticket 06 shared fixed-address Setup page state (UI safe-region tail cave).
- * The stock boot copy writes these image bytes into RAM; the image holds 0 so
- * Stage1 and the fixed-address draw blob share it without linker symbols. */
+/* Ticket 06 shared fixed-address Setup page state and native stock subpage
+ * bindings. The stock boot copy writes these image bytes into RAM; the image
+ * holds 0 so Stage1 and the fixed-address cave share them without linker
+ * symbols. The page object is a real stock 0x7ed9b000 page object created by
+ * stock factory 0x7eabe21a; no self-drawn surface page exists. */
 #ifndef EP5_CORE_SETUP_STATE_H
 #define EP5_CORE_SETUP_STATE_H
 #include <stdint.h>
 
 #define EP5_SETUP_ITEM_ID 0x0fa1u
-/* Stage1 callback/visibility targets:
- *   _ep5_setup_enter   (f12 record callback, Stage1 symbol)
- *   _ep5_setup_visible (visibility slot0 wrapper, Stage1 symbol) */
+#define EP5_SETUP_OPTION_IDS ((const uint16_t[]){0x0fa2u, 0x0fa3u, 0x0fa4u, 0x0fa5u})
+#define EP5_SETUP_OPTION_COUNT 4u
+#define EP5_SETUP_PAGE_ID 0x36u
+#define EP5_SETUP_PAGE_VARIANT 0u
+
+/* Cave fixed-address data (see tools/setup_menu_hook.py). */
 #define EP5_SETUP_STATE_ADDR 0x7e127e6cu
-#define EP5_SETUP_DRAW_ADDR 0x7e127e74u
-#define EP5_SETUP_DRAW_LIMIT 0x7e128000u
+#define EP5_SETUP_VTABLE_ADDR 0x7e127dacu
+#define EP5_SETUP_MENU_OBJECT_ADDR 0x7e127df4u
+/* Stock 0x7ed9b000 page object layout. */
+#define EP5_SETUP_OBJ_VTABLE 0x00u
+#define EP5_SETUP_OBJ_PAGE 0x34u
+#define EP5_SETUP_OBJ_COUNT 0x3cu
+#define EP5_SETUP_OBJ_CURSOR 0x3eu
+#define EP5_SETUP_OBJ_FLAGS 0x40u
+#define EP5_SETUP_OBJ_ITEMS 0x44u
+#define EP5_SETUP_OBJ_FIRST 0x48u
+#define EP5_SETUP_OBJ_LAST 0x4au
+#define EP5_SETUP_MENU_DEPTH 0x4cu
+#define EP5_SETUP_MENU_SUBPAGE 0x58u
 #define EP5_NATIVE_SETUP_VISIBLE_ADDR 0x7e66e7f4u
-#define EP5_SETUP_DRAW_FIT_BYTES (EP5_SETUP_DRAW_LIMIT - EP5_SETUP_DRAW_ADDR)
 
 struct ep5_setup_state {
-    uint8_t open;    /* 1 while the independent EP5 style page owns the keys */
-    uint8_t cursor;  /* 0..3 placeholder style focus */
-    uint8_t choice;  /* 0..3 last selected placeholder */
-    uint8_t state;   /* 0 stock, 1 LUT, 2 Film, 3 Off (from the UI service) */
+    uint8_t open;    /* 1 while the stock Setup subpage owns the key chain */
+    uint8_t cursor;  /* 0..3 stock page cursor, synced on commit */
+    uint8_t choice;  /* 0..3 last committed option (0..3) */
+    uint8_t state;   /* 0 stock, 1 LUT, 2 Film, 3 Off */
 };
 #ifdef EP5_UI_HOST_TEST
 extern struct ep5_setup_state ep5_setup_host_state;
@@ -27,6 +42,5 @@ extern struct ep5_setup_state ep5_setup_host_state;
 #else
 #define EP5_SETUP_STATE ((volatile struct ep5_setup_state *)(uintptr_t)EP5_SETUP_STATE_ADDR)
 #endif
-typedef char ep5_setup_state_fits_cave[(EP5_SETUP_STATE_ADDR + 4u <= EP5_SETUP_DRAW_ADDR) ? 1 : -1];
-typedef char ep5_setup_code_fits_region[(EP5_SETUP_DRAW_LIMIT == 0x7e128000u) ? 1 : -1];
+typedef char ep5_setup_state_fits_cave[(EP5_SETUP_STATE_ADDR + 4u == 0x7e127e70u) ? 1 : -1];
 #endif

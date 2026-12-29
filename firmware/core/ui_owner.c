@@ -190,13 +190,6 @@ static int ui_draw_page(void)
     return drawn;
 }
 
-static int setup_draw(void)
-{
-    int (*draw)(const struct ep5_wheel_surface *) =
-        (int (*)(const struct ep5_wheel_surface *))(uintptr_t)EP5_SETUP_DRAW_ADDR;
-    return draw(owner.surface);
-}
-
 /* Apply queued controller events, then redraw. File task context only. */
 static void ui_apply(void)
 {
@@ -232,10 +225,6 @@ static void ui_apply(void)
     }
     owner.queued = 0;
     if (!owner.dirty) return;
-    if (EP5_SETUP_STATE->open) {
-        (void)setup_draw();
-        return;
-    }
     if (!ui_foreground()) return; /* stock still owns the screen */
     (void)ui_draw_page();
 }
@@ -247,8 +236,9 @@ static void ui_revoke(unsigned defer_close)
     uint32_t psw = ep5_boot_platform.lock();
     owner.armed = 0;
     owner.queued = 0;
-    /* Ticket 06: half-press/playback/power/capture close the Setup page before
-     * stock receives the same event; every later key passes through. */
+    /* Ticket 06: half-press/playback/power/capture clear the native Setup
+     * page state before stock receives the same event; the stock menu still
+     * receives the key and owns page teardown. */
     EP5_SETUP_STATE->open = 0;
     ++owner.epoch;
     if (defer_close) owner.pending_close = 1;
@@ -275,7 +265,6 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
     if (!ops || !ops->ui_tick || !ops->ui_tick(&activation)) {
         owner.armed = 0;
         owner.queued = 0;
-        if (EP5_SETUP_STATE->open && owner.dirty) (void)setup_draw();
         return;
     }
     ep5_ui_stat_activation(activation.flags, activation.mount, activation.plugins);
@@ -286,7 +275,6 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
          * they are dropped rather than replayed after the capture ends. */
         owner.armed = 0;
         owner.queued = 0;
-        if (EP5_SETUP_STATE->open && owner.dirty) (void)setup_draw();
         return;
     }
     /* A notification during ui_tick invalidates even a successful idle
@@ -319,7 +307,8 @@ void ep5_ui_owner_tick(const struct ep5_native_ops *ops)
 
 /* W13: the key hook calls the owner decision from its cave veneer
  * (native_veneers.S), so `.ui_hooks` + KEEP in stage1.ld keeps it in the
- * delivered image. The self-drawn page render hook is retired. */
+ * delivered image. Ticket 06 uses the stock 0x7ed9b000 page object and the
+ * stock menu key lifecycle; there is no self-drawn Setup page. */
 #define UI_HOOK __attribute__((section(".ui_hooks"),used))
 
 #define UI_VISIBLE() (owner.surface!=0)
@@ -362,23 +351,59 @@ UI_HOOK void ep5_ui_owner_event(uint32_t event, uint32_t param)
  *
  * No file I/O: the decision reads owner state and appends to the queue only. The
  * queue is drained by `ep5_ui_owner_tick()` on the FILEFGND task. */
-UI_HOOK void ep5_setup_enter(const void *menu_object)
+#ifndef EP5_UI_HOST_TEST
+/* Native stock bindings (assembly veneers bridge GCC and stock ABIs). */
+extern void *ep5_setup_factory(const void *, uint32_t);
+extern int ep5_setup_pop(void *);
+extern void ep5_setup_enter_impl(const void *);
+
+
+struct setup_page_object {
+    volatile uint32_t vtable;      /* +0x00 */
+    uint8_t pad0[48];
+    volatile uint32_t page;        /* +0x34 */
+    uint8_t pad1[4];
+    volatile uint16_t count;       /* +0x3c */
+    volatile uint16_t cursor;      /* +0x3e */
+    volatile uint32_t flags;       /* +0x40 */
+    volatile uint32_t items;       /* +0x44 */
+    volatile uint16_t first;       /* +0x48 */
+    volatile uint16_t last;        /* +0x4a */
+};
+
+void ep5_setup_enter_impl(const void *menu_object)
 {
-    (void)menu_object;
     volatile struct ep5_setup_state *st = EP5_SETUP_STATE;
     uint8_t state = 0;
+    struct { uint32_t page, variant; } desc = {EP5_SETUP_PAGE_ID, 0};
     if (owner.ops && owner.ctx) {
         const struct ep5_camera_ui *ui = owner.ctx;
         state = ui->cfg.master_off ? 3u : ui->cfg.film_on ? 2u :
-                ui->cfg.lut_slot ? 1u : 0u;
+                (ui->cfg.lut_slot ? 1u : 0u);
     }
-    st->open = 1;
-    st->cursor = 0;
-    st->choice = 0;
-    st->state = state;
-    owner.queued = 0;
-    owner.dirty = 1;
+    struct setup_page_object *o = ep5_setup_factory(&desc, 4u);
+    if (!o || !menu_object) return;
+    volatile uint16_t *flags = (volatile uint16_t *)(uintptr_t)o->flags;
+    volatile uint16_t *items = (volatile uint16_t *)(uintptr_t)o->items;
+    items[0] = 0x0fa2u;
+    items[1] = 0x0fa3u;
+    items[2] = 0x0fa4u;
+    items[3] = 0x0fa5u;
+    flags[0] = 0;
+    flags[1] = 0;
+    flags[2] = 0;
+    flags[3] = 0;
+    *(volatile uint32_t *)((volatile uint8_t *)o + EP5_SETUP_OBJ_COUNT) =
+        4u | ((uint32_t)state << 16);
+    o->last = 3u;
+    o->vtable = EP5_SETUP_VTABLE_ADDR;
+    *(volatile void **)(uintptr_t)EP5_SETUP_MENU_OBJECT_ADDR = (void *)menu_object;
+    *(volatile uint32_t *)((volatile uint8_t *)menu_object + EP5_SETUP_MENU_SUBPAGE) =
+        (uint32_t)(uintptr_t)o;
+    *(volatile uint32_t *)st = 0x01010101u * state + 1u;
 }
+
+#endif
 
 #ifdef EP5_UI_HOST_TEST
 UI_HOOK int ep5_setup_visible(uint32_t item_id)
@@ -398,23 +423,8 @@ UI_HOOK int ep5_setup_visible(uint32_t item_id)
 int ep5_ui_owner_key(uint32_t event, uint32_t param)
 {
     uint32_t epoch = owner.epoch;
-    volatile struct ep5_setup_state *st = EP5_SETUP_STATE;
-    if (st->open) {
-        if (!UI_VISIBLE()) return 0;
-        if (event == 0x9004u) st->cursor = (uint8_t)((st->cursor + 3u) & 3u);
-        else if (event == 0x9006u) st->cursor = (uint8_t)((st->cursor + 1u) & 3u);
-        else if (event == 0x900cu || event == 0x900eu || event == 0x9012u)
-            st->choice = st->cursor;
-        else if (event == 0x9014u || event == 0x9016u) {
-            st->open = 0;
-            owner.queued = 0;
-            owner.dirty = 1;
-            return 0; /* Back closes our page; stock handles the key. */
-        } else return 0;
-        owner.events++;
-        owner.dirty = 1;
-        return 1;
-    }
+    /* The Setup page is a real stock page object; stock key dispatch handles
+     * UP/DOWN/OK/BACK itself and calls our vtable hook for commit/pop. */
     /* Require a borrowed surface or an explicitly granted, published ART page. */
     if (!owner.armed || !owner.ops || !owner.ctx || !UI_VISIBLE()) return 0;
     if (!ui_key_event(event) && event != UI_EVENT_JOG && event != UI_EVENT_RING) return 0;

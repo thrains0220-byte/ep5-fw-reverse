@@ -417,6 +417,75 @@ _ep5_instruction_sync:
     mov (36,sp),a3
     add 48,sp
     ret [],0
+
+    /* Ticket 06 stock-ABI bridges. Stock firmware uses pointer args in A0..,
+     * scalar args in D0.. and pointer returns in A0; the Stage1 GCC objects use
+     * D0.. for all ordinary args and pointer returns. These veneers are the
+     * only conversion boundary around the real stock factory/page lifecycle. */
+    .global _ep5_setup_factory
+_ep5_setup_factory:
+    /* GCC: d0=descriptor pointer, d1=type -> stock: a0=descriptor, d0=type.
+     * Factory is entered via stock `call ...,[d2,a2],12` and returns object in a0. */
+    add -12,sp
+    mov d0,a0
+    mov d1,d0
+    call _ep5_native_setup_factory,[d2,a2],12
+    mov a0,d0
+    add 12,sp
+    ret [],0
+    .global _ep5_setup_pop
+_ep5_setup_pop:
+    /* GCC: d0=menu object -> stock pop handler: a0=menu object, scalar result d0. */
+    add -12,sp
+    mov d0,a0
+    call _ep5_native_setup_pop,[],0
+    add 12,sp
+    ret [],0
+    .global _ep5_setup_enter
+_ep5_setup_enter:
+    /* Stock f12 callback: a0=menu object. Stage1 impl wants pointer in d0. */
+    add -8,sp
+    mov a0,d0
+    call _ep5_setup_enter_impl,[],0
+    add 8,sp
+    ret [],0
+    .global _ep5_setup_subpage_event
+_ep5_setup_subpage_event:
+    /* Stock vtable event slot: a0=object, d0=event. Only caller-saved D0/D1/A0
+     * are touched, so stock D2/D3/A2/A3 state survives the call. */
+    cmp 0x900c,d0
+    beq .Lsetup_commit
+    cmp 0x900e,d0
+    beq .Lsetup_commit
+    cmp 0x9012,d0
+    beq .Lsetup_commit
+    cmp 0x9014,d0
+    beq .Lsetup_back
+    cmp 0x9016,d0
+    beq .Lsetup_back
+    clr d0
+    ret [],0
+.Lsetup_commit:
+    movhu (62,a0),d1           /* stock page object cursor field */
+    mov _ep5_setup_state,a0
+    mov d1,d0
+    movbu d0,(1,a0)            /* cursor */
+    movbu d0,(2,a0)            /* committed choice */
+    movbu d0,(3,a0)            /* service state selection */
+    mov 2,d0                   /* stock page object OK return code */
+    ret [],0
+.Lsetup_back:
+    mov _ep5_setup_menu_object,a0
+    mov (a0),d0
+    jmp _ep5_setup_pop
+    .global _ep5_setup_subpage_destroy
+_ep5_setup_subpage_destroy:
+    /* Stock vtable destructor: a0=object; clear state then tail-call the
+     * stock destructor (which frees the arrays and returns NULL in a0). */
+    mov _ep5_setup_state,a1
+    clr d0
+    movbu d0,(a1)
+    jmp _ep5_native_setup_destroy
     .section .rodata
 _ep5_pool_tag:
     .asciz "EP5CORE"

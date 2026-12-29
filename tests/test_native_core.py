@@ -63,11 +63,11 @@ class NativeCoreIntegrationTests(unittest.TestCase):
         self.assertIn('Setup variant0 items -> cave', labels)
         self.assertIn('Setup page f12 table -> cave', labels)
         self.assertIn('Setup page f12 count 1->2', labels)
-        self.assertIn('Setup label descriptor count 7->8', labels)
+        self.assertIn('Setup label descriptor count 7->12', labels)
         self.assertIn('Setup label array -> cave', labels)
         self.assertIn('Setup visibility slot0 -> Stage1 wrapper', labels)
         regions = [entry['label'] for entry in report['stage1']['regions']]
-        self.assertIn('Ticket 06 Setup menu hook cave (tables, state, page code)', regions)
+        self.assertIn('Ticket 06 Setup native subpage cave (tables, vtable, state)', regions)
         self.assertGreater(report['stage1']['memory_bytes'],0)
         self.assertLessEqual(report['stage1']['memory_bytes'],0x1ff0)
         setup = report['stage1']['setup_hook']

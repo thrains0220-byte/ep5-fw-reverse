@@ -1,33 +1,41 @@
 """Ticket 06: lossless Setup-menu append hook for the pinned E-P5 1.8 image.
 
 This module is the single source of truth for the Setup menu table edits, the
-small data cave they point at and the two language-row-8 strings the new entry
-uses.  Both the firmware overlay builder (tools/build_native_core.py), the OE
-container composer (tools/verify_card_package.py) and the local function-level
-ep5-emu tests read the addresses and bytes from here.
+fixed cave data they point at, and the borrowed language-row-8 strings. Both
+the firmware overlay builder (tools/build_native_core.py), the OE container
+composer (tools/verify_card_package.py) and the local function-level ep5-emu
+tests read the addresses and bytes from here.
 
 Design (all addresses are CPU addresses in the decoded MAIN image):
 
   * Setup variant 0 â€” the only statically reachable variant, table entry at
     0x7ed9a828 â€” gets item_count 7 -> 8 at 0x7ed9a82a and its item_ids pointer
-    repointed from 0x7ed9a532 to the 8-item cave array at 0x7e127d40.
-  * Page entry 0x7ed98c90 keeps its 36 B record: the f12 special table pointer
-    at 0x7ed98c9c moves to the cave's 2x12 B table and count at 0x7ed98ca0 goes
-    1 -> 2, preserving the stock Rec View record and appending one record whose
-    callback is _ep5_setup_enter.
-  * The Setup label/help descriptor at 0x7edb6a44 (the sixth 28 B entry of
-    0x7edb69b8) gets count 7 -> 8 and both arrays moved into the cave: 8 x 24 B
-    labels and 8 x 24 B help records.  Original 7 records are copied byte for
-    byte; the 8th record keys the new item id to borrowed empty language slots.
+    repointed from 0x7ed9a532 to the 8-item cave array at 0x7e127d84.
+  * Screen descriptor 0x7ed98c90 keeps its 36 B record: the f12 special table
+    pointer at 0x7ed98c9c moves to the cave's 2x12 B table and count at
+    0x7ed98ca0 goes 1 -> 2, preserving the stock Rec View record and appending
+    one record whose callback is _ep5_setup_enter.
+  * The Setup label descriptor at 0x7edb6a44 (the sixth 28 B entry of
+    0x7edb69b8) gets count 7 -> 12 and its label array moves into the cave:
+    12 x 24 B records. The original 7 records are copied byte for byte; the
+    parent 0x0fa1 plus four stock page option ids 0x0fa2..0x0fa5 are appended
+    with borrowed empty row-8 language slots. The stock help pointer stays
+    untouched.
   * 0x7e8e3f30 slot0 (stock visibility predicate 0x7e66e7f4) points at the
     Stage1 wrapper _ep5_setup_visible so the new id is enabled while every
     stock id still forwards to the original predicate.
-  * Language block 01 row 8: two of the documented 40 empty ids (1459 label,
-    1458 help) get their string pointer entries repointed into the row's zero
-    filled tail (row offsets 0x1ca48..).  No table length, row header or pointer
-    count changes and the original bytes there are verified zero first.
+  * The cave also holds a copy of the real stock Setup page object vtable
+    0x7ed9b000 with only the destructor and key-event slots replaced by Stage1
+    hooks, plus the writable ep5_setup_state. _ep5_setup_enter creates a real
+    stock page object through the stock factory 0x7eabe21a, patches it to the
+    four option item ids, and stores it at menu_object + 88. No self-drawn
+    surface page exists; stock rendering and key lifecycle stay in charge.
+  * Language block 01 row 8: five borrowed empty ids (1459 parent label plus
+    8, 9, 10, 11 option labels) get their pointer entries repointed into the
+    row's zero-filled tail. No table length, row header or pointer count
+    changes and the original bytes there are verified zero first.
 
-Evidence level: model-verified / emu-verified only.  No camera was executed.
+Evidence level: model-verified / emu-verified only. No camera was executed.
 """
 
 from __future__ import annotations
@@ -67,10 +75,16 @@ STOCK_VARIANT_TABLE = 0x7ED9A828
 STOCK_TOP_TABLE = 0x7ED9A898
 
 # --- the appended entry and borrowed language slots ------------------------
-# 0x0FA1 is not present in any stock Setup item table and is used only here.
+# 0x0FA1 is the appended Setup menu item. Its native stock subpage uses four
+# stock page items 0x0FA2..0x0FA5 (rendered through the same Setup page label
+# descriptor table and stock page object vtable) so the option labels live in
+# LANGUAGE01 row 8 borrowed empty slots just like the parent label.
 NEW_ITEM_ID = 0x0FA1
 LABEL_LANG_ID = 1459
 LABEL_TEXT = "Quasi-LUT"
+OPTION_ITEM_IDS = (0x0FA2, 0x0FA3, 0x0FA4, 0x0FA5)
+OPTION_LANG_IDS = (8, 9, 10, 11)
+OPTION_TEXTS = ("Stock", "Warm", "Silver", "Off")
 LABEL_POINTER = 0xBFF44784  # row 8 string directory address inside the row
 LANGUAGE_BASE = 0xBFF2A200   # row-local pointer base recorded in the row
 LANGUAGE_TAIL_OFFSET = 0x1CA48  # first recommended aligned zero-fill byte
@@ -82,24 +96,26 @@ LANGUAGE_ROW_BYTES = 0x1CC00
 # at 0x7e128000, leaving 636 B that is still inside both the UI safe window and
 # the stock boot-copy block.  Layout (fixed addresses, no linker symbols):
 #   +0x00  16 B  8-item u16 array (7 stock + new id)
-#   +0x10  24 B  2 x 12 B f12 records (stock Rec View + new callback record)
-#   +0x28 192 B  8 x 24 B label records (7 stock copies + new label)
-#   +0xE8   4 B  writable ep5_setup_state {open, cursor, choice, 0}
-#   +0xF0  ..    setup_page code/rodata blob linked at 0x7e127e74
+#   +0x10  24 B  2 x 12 B f12 records (stock Rec View + new enter callback)
+#   +0x28  72 B  copy of stock Setup page vtable with Stage1 destroy/event hooks
+#   +0xE8   4 B  writable ep5_setup_state {open, cursor, choice, state}
+#   +0xF0 288 B  12 x 24 B label records (7 stock + parent + 4 option labels)
 CAVE_BASE = 0x7E127D84
 CAVE_LIMIT = 0x7E128000
 ITEMS_OFFSET = 0x00
 ITEMS_BYTES = 16          # 8 x u16
 F12_OFFSET = 0x10
 F12_BYTES = 24            # 2 x 12 B records
-LABELS_OFFSET = 0x28
-LABELS_BYTES = 192        # 8 x 24 B records
+VTABLE_OFFSET = 0x28
+VTABLE_BYTES = 72         # stock 0x7ed9b000 object vtable (through +0x44)
+STOCK_SUBPAGE_VTABLE = 0x7ED9B000
+DESTRUCTOR_SLOT = 0x28
+EVENT_SLOT = 0x44
 STATE_OFFSET = 0xE8
 STATE_BYTES = 4
-CODE_OFFSET = 0xF0
-CODE_BASE = CAVE_BASE + CODE_OFFSET
-CODE_LIMIT = 0x7E128000
-CAVE_BYTES = CODE_OFFSET  # fixed data+pads before the optional code blob
+LABELS_OFFSET = 0xF0
+LABELS_BYTES = 288        # 12 x 24 B records
+CAVE_BYTES = LABELS_OFFSET + LABELS_BYTES  # fixed, no cave code blob
 
 RECORD = struct.Struct("<II14sH")  # {u32 key; u32 lang_id; 14 zero; u16 kind}
 
@@ -157,35 +173,40 @@ def check_main(stock: bytes):
 
 
 def build_cave(stock: bytes, callback_address: int, visibility_address: int,
-               code: bytes = b"") -> bytes:
-    """Assemble the cave tail: item/f12/label data, state and optional code.
+               event_address: int, destroy_address: int) -> bytes:
+    """Assemble the cave tail: item/f12/vtable/label data and writable state.
 
-    The stock Setup help pointer stays untouched; descriptor count becomes 8,
-    so one extra 24 B record at 0x7edb5ef8+8*24 (0x7edb5fa0) is read while
-    scanning; that is a valid in-image record whose key cannot match, so the
-    original seven help records are preserved and the new item resolves to no
-    help text (decided fail-safe, no new help string is needed).
+    The stock Setup help pointer stays untouched; descriptor count becomes 12,
+    so one extra 24 B record at 0x7edb5ef8+12*24 is read while scanning; that
+    is a valid in-image record whose key cannot match, so the original seven
+    help records are preserved and the new items resolve to no help text.
     """
     check_main(stock)
-    if not callback_address or not visibility_address:
-        raise SetupHookError("callback and visibility addresses are required")
-    if len(code) > CODE_LIMIT - CODE_BASE:
-        raise SetupHookError(f"Setup page code blob does not fit: {len(code)} B")
+    if not callback_address or not visibility_address or not event_address or not destroy_address:
+        raise SetupHookError("callback, visibility, event and destroy addresses are required")
     base = stock_identity.MAIN_BASE
     items = struct.pack("<8H", *STOCK_SETUP_ITEMS, NEW_ITEM_ID)
     f12 = struct.pack("<IHHI", *STOCK_F12_RECORD)
     f12 += struct.pack("<IHHI", 0, NEW_ITEM_ID, 0, callback_address)
     stock_labels = stock[STOCK_LABEL_ADDR - base:STOCK_LABEL_ADDR - base + 7 * 24]
-    new_label = RECORD.pack(NEW_ITEM_ID, LABEL_LANG_ID, b"\x00" * 14, 4)
-    labels = stock_labels + new_label
+    labels = stock_labels
+    labels += RECORD.pack(NEW_ITEM_ID, LABEL_LANG_ID, b"\x00" * 14, 4)
+    for item_id, lang_id in zip(OPTION_ITEM_IDS, OPTION_LANG_IDS):
+        labels += RECORD.pack(item_id, lang_id, b"\x00" * 14, 4)
     if len(labels) != LABELS_BYTES:
         raise SetupHookError("label array size mismatch")
-    cave = bytearray(CODE_OFFSET + len(code))
+    vt_off = STOCK_SUBPAGE_VTABLE - base
+    vtable = bytearray(stock[vt_off:vt_off + VTABLE_BYTES])
+    if len(vtable) != VTABLE_BYTES:
+        raise SetupHookError("stock subpage vtable is outside MAIN")
+    struct.pack_into("<I", vtable, DESTRUCTOR_SLOT, destroy_address)
+    struct.pack_into("<I", vtable, EVENT_SLOT, event_address)
+    cave = bytearray(CAVE_BYTES)
     cave[ITEMS_OFFSET:ITEMS_OFFSET + ITEMS_BYTES] = items
     cave[F12_OFFSET:F12_OFFSET + F12_BYTES] = f12
+    cave[VTABLE_OFFSET:VTABLE_OFFSET + VTABLE_BYTES] = vtable
     cave[LABELS_OFFSET:LABELS_OFFSET + LABELS_BYTES] = labels
     # state at +0xE8 stays zero in the image (boot copy makes it writable RAM)
-    cave[CODE_OFFSET:CODE_OFFSET + len(code)] = code
     return bytes(cave)
 
 
@@ -218,7 +239,7 @@ def main_edits(stock: bytes, callback_address: int, visibility_address: int):
         replace(PAGE_F12_PTR[0], struct.pack("<I", 0x7ED98204), struct.pack("<I", cave + F12_OFFSET),
                 "Setup page f12 table -> cave"),
         replace(PAGE_F12_COUNT[0], b"\x01\x00", struct.pack("<H", 2), "Setup page f12 count 1->2"),
-        replace(LABEL_COUNT[0], b"\x07\x00", struct.pack("<H", 8), "Setup label descriptor count 7->8"),
+        replace(LABEL_COUNT[0], b"\x07\x00", struct.pack("<H", 12), "Setup label descriptor count 7->12"),
         replace(LABEL_PTR[0], struct.pack("<I", STOCK_LABEL_ADDR), struct.pack("<I", cave + LABELS_OFFSET),
                 "Setup label array -> cave"),
         replace(VISIBILITY_SLOT[0], struct.pack("<I", STOCK_VISIBLE),
@@ -228,32 +249,38 @@ def main_edits(stock: bytes, callback_address: int, visibility_address: int):
 
 
 def language_plan():
-    """Static layout of the two borrowed row-8 entries (no stock read)."""
+    """Static layout of the borrowed row-8 entries (no stock read)."""
     base_off = LANGUAGE_ROW_FILE_OFFSET
     dir_off = base_off + (0xBFF44784 - LANGUAGE_BASE)
-    label_off = base_off + LANGUAGE_TAIL_OFFSET
-    label_len = (len(LABEL_TEXT) + 1) * 2
-    if label_off + label_len > base_off + LANGUAGE_ROW_BYTES:
-        raise SetupHookError("borrowed language string exceeds row tail")
+    entries = []
+    text_off = base_off + LANGUAGE_TAIL_OFFSET
+    specs = [("label", LABEL_LANG_ID, LABEL_TEXT)]
+    specs += [("option_label", lang_id, text)
+              for lang_id, text in zip(OPTION_LANG_IDS, OPTION_TEXTS)]
+    for kind, lang_id, text in specs:
+        length = (len(text) + 1) * 2
+        if text_off + length > base_off + LANGUAGE_ROW_BYTES:
+            raise SetupHookError("borrowed language string exceeds row tail")
+        entries.append(dict(kind=kind, lang_id=lang_id, text=text,
+                            pointer_offset=hex(dir_off + 4 * lang_id),
+                            text_offset=hex(text_off), bytes=length))
+        text_off += length
     return dict(
         row=LANGUAGE_ROW, row_file_offset=hex(base_off),
         pointer_directory_offset=hex(dir_off),
-        entries=[
-            dict(kind="label", lang_id=LABEL_LANG_ID, text=LABEL_TEXT,
-                 pointer_offset=hex(dir_off + 4 * LABEL_LANG_ID),
-                 text_offset=hex(label_off), bytes=label_len),
-        ],
+        entries=entries,
         pointer_count_unchanged=LANGUAGE_PTR_COUNT, row_length_unchanged=True,
         tail_was_zero_filled=True, language_sha256=LANGUAGE_SHA256,
     )
 
 
 def language_edits(stock_lang: bytes):
-    """Return (edits, report) for the two borrowed row-8 language entries.
+    """Return (edits, report) for the borrowed row-8 language entries.
 
     `edits` is the (file offset, old bytes, new bytes) list consumed by
-    tools.film_update.build_update(..., language_edits=edits).  Both pointer
-    entries and both texts are verified against the stock block first.
+    tools.film_update.build_update(..., language_edits=edits).  Pointer entries
+    and texts are verified against the stock block first; row length, directory
+    count and header stay untouched.
     """
     if len(stock_lang) != LANGUAGE_BYTES or \
             hashlib.sha256(stock_lang).hexdigest() != LANGUAGE_SHA256:
@@ -270,19 +297,21 @@ def language_edits(stock_lang: bytes):
     if table != 0xBFF44784 or (end - table) // 4 != LANGUAGE_PTR_COUNT:
         raise SetupHookError("language row 8 directory changed")
     dir_off = base_off + (table - LANGUAGE_BASE)
-    label_off = base_off + LANGUAGE_TAIL_OFFSET
-    label_len = (len(LABEL_TEXT) + 1) * 2  # UTF-16LE units including NUL
-    if label_off + label_len > base_off + LANGUAGE_ROW_BYTES:
-        raise SetupHookError("borrowed language string exceeds row tail")
-    if any(stock_lang[label_off:base_off + LANGUAGE_ROW_BYTES]):
+    plan = language_plan()
+    tail_start = base_off + LANGUAGE_TAIL_OFFSET
+    if any(stock_lang[tail_start:base_off + LANGUAGE_ROW_BYTES]):
         raise SetupHookError("language row tail is not zero-filled")
 
     def enc(text: str) -> bytes:
         return text.encode("utf-16-le") + b"\x00\x00"
 
-    label_text = enc(LABEL_TEXT)
     edits = []
-    for entry_id, text, text_off in ((LABEL_LANG_ID, label_text, label_off),):
+    for entry in plan["entries"]:
+        entry_id = entry["lang_id"]
+        text = enc(entry["text"])
+        text_off = int(entry["text_offset"], 16)
+        if len(text) != entry["bytes"]:
+            raise SetupHookError("language entry byte count drifted")
         ptr_pos = dir_off + 4 * entry_id
         old_ptr = struct.unpack_from("<I", stock_lang, ptr_pos)[0]
         old_pos = base_off + (old_ptr - LANGUAGE_BASE)
@@ -292,14 +321,10 @@ def language_edits(stock_lang: bytes):
         new_ptr = LANGUAGE_BASE + (text_off - base_off)
         edits.append((ptr_pos, struct.pack("<I", old_ptr), struct.pack("<I", new_ptr)))
         edits.append((text_off, bytes(len(text)), text))
-    # no overlapping edits
     spans = sorted((offset, offset + len(old)) for offset, old, _ in edits)
     for (a, b), (c, d) in zip(spans, spans[1:]):
         if c < b:
             raise SetupHookError("overlapping language edits")
-    plan = language_plan()
-    if plan["entries"][0]["text_offset"] != hex(label_off):
-        raise SetupHookError("language plan offsets drifted")
     return edits, plan
 
 

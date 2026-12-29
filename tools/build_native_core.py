@@ -255,46 +255,6 @@ def v2_api_words(raw,symbols,label):
                 ui_tick=symbols.get('_ui_tick'),ui_entry=0x7e120080)
 
 
-def build_setup_page(out):
-    """Compile the Ticket-06 Setup page blob at its fixed UI-tail address."""
-    elf,flat=out/'setup-page.elf',out/'setup-page.bin'
-    checked([X/'mn10300-elf-gcc','-std=c99','-Os','-mno-am33','-ffreestanding',
-             '-fno-builtin','-fno-pic','-fno-common','-fno-tree-loop-distribute-patterns',
-             '-fno-jump-tables','-Wall','-Wextra','-Werror','-ffunction-sections',
-             '-fdata-sections','-nostdlib','-I',ROOT/'firmware','-I',ROOT/'firmware/core',
-             ROOT/'firmware/setup_page.c',ROOT/'firmware/core/runtime.c',
-             '-T',ROOT/'firmware/core/setup_page.ld','-Wl,--gc-sections,--no-undefined',
-             '-lgcc','-o',elf])
-    symbols={line.split()[-1]:int(line.split()[0],16) for line in
-             checked([X/'mn10300-elf-nm','-n',elf]).splitlines() if len(line.split())==3}
-    plain=checked([X/'mn10300-elf-objdump','-d','-m','mn10300',elf]).splitlines()[3:]
-    am33=checked([X/'mn10300-elf-objdump','-d','-m','am33-2',elf]).splitlines()[3:]
-    if plain!=am33: raise ValueError('non-MN103 instructions in Setup page blob')
-    undefined=checked([X/'mn10300-elf-nm','-u',elf]).strip()
-    if undefined: raise ValueError('Setup page blob has undefined symbols: '+undefined)
-    if symbols.get('_ep5_setup_draw')!=setup_menu_hook.CODE_BASE:
-        raise ValueError('Setup page blob is not at the fixed code base: %#x'
-                         %symbols.get('_ep5_setup_draw',0))
-    end=symbols.get('___ep5_setup_page_end')
-    if end is None or end>setup_menu_hook.CODE_LIMIT:
-        raise ValueError('Setup page blob exceeds the UI tail: %s' %hex(end or 0))
-    if symbols['_ep5_setup_draw']!=setup_menu_hook.CODE_BASE:
-        raise ValueError('Setup page entry moved')
-    checked([X/'mn10300-elf-objcopy','-O','binary',elf,flat])
-    raw=flat.read_bytes()
-    if len(raw)>end-setup_menu_hook.CODE_BASE:
-        raise ValueError('Setup page flat span %d exceeds linked span %d'
-                         %(len(raw),end-setup_menu_hook.CODE_BASE))
-    if len(raw)>setup_menu_hook.CODE_LIMIT-setup_menu_hook.CODE_BASE:
-        raise ValueError('Setup page blob %d B exceeds %d B tail'
-                         %(len(raw),setup_menu_hook.CODE_LIMIT-setup_menu_hook.CODE_BASE))
-    (out/'setup-page.s').write_text('\n'.join(plain)+'\n')
-    return raw,dict(base=hex(setup_menu_hook.CODE_BASE),limit=hex(setup_menu_hook.CODE_LIMIT),
-                    bytes=len(raw),headroom=setup_menu_hook.CODE_LIMIT-end,
-                    sha256=hashlib.sha256(raw).hexdigest(),
-                    elf_sha256=hashlib.sha256(elf.read_bytes()).hexdigest())
-
-
 def visible_calls_match(disassembly):
     """The wrapper must forward every stock id to 0x7e66e7f4, directly or via
     the linker absolute symbol."""
@@ -304,10 +264,13 @@ def visible_calls_match(disassembly):
 
 def check_setup_menu_hook(disassembly,symbols):
     """Fail the build unless the Ticket-06 Setup hook symbols and shapes exist."""
-    for name in ('_ep5_setup_enter','_ep5_setup_visible','_ep5_ui_owner_key'):
+    required=('_ep5_setup_enter','_ep5_setup_visible','_ep5_setup_subpage_event',
+              '_ep5_setup_subpage_destroy','_ep5_setup_factory','_ep5_setup_pop',
+              '_ep5_ui_owner_key')
+    for name in required:
         if name not in symbols:
             raise ValueError('Stage1 is missing the Setup hook symbol: '+name)
-    for name in ('_ep5_setup_enter','_ep5_setup_visible'):
+    for name in required[:3]:
         address=symbols[name]
         if not STAGE1_BASE<=address<STAGE1_LIMIT:
             raise ValueError(f'{name} is outside the Stage1 window: %#x' %address)
@@ -317,6 +280,16 @@ def check_setup_menu_hook(disassembly,symbols):
     bad=[name for name in entry_calls if forbidden.search(name)]
     if bad:
         raise ValueError('_ep5_setup_enter reaches a card/file entry: '+', '.join(bad))
+    impl_calls=calls_of(disassembly,'_ep5_setup_enter_impl') or []
+    bad=[name for name in impl_calls if forbidden.search(name)]
+    if bad:
+        raise ValueError('_ep5_setup_enter reaches a card/file entry: '+', '.join(bad))
+    factory_calls=calls_of(disassembly,'_ep5_setup_factory') or []
+    if '_ep5_native_setup_factory' not in factory_calls and '0x7eabe21a' not in factory_calls:
+        raise ValueError('_ep5_setup_factory does not call the stock page factory 0x7eabe21a')
+    destroy_body='\n'.join(body_lines(disassembly,'_ep5_setup_subpage_destroy') or [])
+    if not ('_ep5_native_setup_destroy' in destroy_body or '0x7eac1a6a' in destroy_body):
+        raise ValueError('Setup subpage destroy does not reach stock 0x7eac1a6a')
     visible_body='\n'.join(body_lines(disassembly,'_ep5_setup_visible') or [])
     stock_text=str(setup_menu_hook.STOCK_VISIBLE)
     if not (visible_calls_match(disassembly) or stock_text in visible_body or
@@ -332,9 +305,16 @@ def check_setup_menu_hook(disassembly,symbols):
                 visibility_symbol='_ep5_setup_visible',
                 visibility_address=symbols['_ep5_setup_visible'],
                 visibility_stock=setup_menu_hook.STOCK_VISIBLE,
+                subpage_event_symbol='_ep5_setup_subpage_event',
+                subpage_event_address=symbols['_ep5_setup_subpage_event'],
+                subpage_destroy_symbol='_ep5_setup_subpage_destroy',
+                subpage_destroy_address=symbols['_ep5_setup_subpage_destroy'],
+                factory_symbol='_ep5_setup_factory',
                 enter_calls=entry_calls,visible_calls=visible_calls,
                 no_file_io_on_setup_entry=True,item_id=setup_menu_hook.NEW_ITEM_ID,
-                label_lang_id=setup_menu_hook.LABEL_LANG_ID)
+                label_lang_id=setup_menu_hook.LABEL_LANG_ID,
+                option_item_ids=[hex(x) for x in setup_menu_hook.OPTION_ITEM_IDS],
+                option_lang_ids=list(setup_menu_hook.OPTION_LANG_IDS))
 
 
 def link_stage1(out):
@@ -400,9 +380,10 @@ def build_stage1(out, stock, ui_static=None):
         raise ValueError('UI initialized image is larger than the safe region')
     (sources,elf,symbols,probe_order,camera_ui_glue,ui_hook_binding,setup_hook,
      initialized,memory,raw) = link_stage1(out)
-    setup_code,setup_code_report = build_setup_page(out)
     setup_cave=setup_menu_hook.build_cave(original,symbols['_ep5_setup_enter'],
-                                          symbols['_ep5_setup_visible'],setup_code)
+                                          symbols['_ep5_setup_visible'],
+                                          symbols['_ep5_setup_subpage_event'],
+                                          symbols['_ep5_setup_subpage_destroy'])
     if setup_menu_hook.CAVE_BASE != UI_BASE + ui['memory_bytes']:
         raise ValueError('Setup cave base is not the end of the UI static image')
     if len(setup_cave) > UI_LIMIT - setup_menu_hook.CAVE_BASE:
@@ -453,7 +434,7 @@ def build_stage1(out, stock, ui_static=None):
     edit(UI_BASE,b'\xff'*len(ui_raw),ui_raw,'W11 UI static module (EP5_UI_BASE)',regions)
     edit(STAGE1_BASE,b'\xff'*len(raw),raw,'Stage1 initialized image and zeroed BSS',regions)
     edit(setup_menu_hook.CAVE_BASE,b'\xff'*len(setup_cave),setup_cave,
-         'Ticket 06 Setup menu hook cave (tables, state, page code)',regions)
+         'Ticket 06 Setup native subpage cave (tables, vtable, state)',regions)
     # Nothing outside the declared edits and regions may differ from stock.
     declared=bytearray(len(stock))
     for entry in (*edits,*regions):
@@ -489,9 +470,12 @@ def build_stage1(out, stock, ui_static=None):
         cave_base=hex(setup_menu_hook.CAVE_BASE),
         cave_limit=hex(setup_menu_hook.CAVE_LIMIT),
         cave_bytes=len(setup_cave),
-        code=setup_code_report,
+        vtable_base=hex(setup_menu_hook.CAVE_BASE + setup_menu_hook.VTABLE_OFFSET),
+        vtable_stock=hex(setup_menu_hook.STOCK_SUBPAGE_VTABLE),
         language=setup_menu_hook.language_plan(),
-        item_id=hex(setup_menu_hook.NEW_ITEM_ID))
+        item_id=hex(setup_menu_hook.NEW_ITEM_ID),
+        option_item_ids=[hex(x) for x in setup_menu_hook.OPTION_ITEM_IDS],
+        option_lang_ids=list(setup_menu_hook.OPTION_LANG_IDS))
     report=dict(base=hex(STAGE1_BASE),initialized_bytes=initialized,memory_bytes=memory,
         memory_limit_bytes=STAGE1_LIMIT-STAGE1_BASE,
         memory_headroom_bytes=(STAGE1_LIMIT-STAGE1_BASE)-memory,
@@ -509,7 +493,6 @@ def build_stage1(out, stock, ui_static=None):
         installable=False,physical_camera_test=False,
         source_sha256={str(p.relative_to(ROOT)):hashlib.sha256(p.read_bytes()).hexdigest() for p in
             [*sources,ROOT/'firmware/core/stage1.ld',*sorted((ROOT/'firmware/core').glob('*.h')),ROOT/'firmware/film.h',ROOT/'firmware/lut.h',Path(__file__),ROOT/'tools/build_ui_static.py',
-             ROOT/'firmware/setup_page.c',ROOT/'firmware/core/setup_page.ld',
              ROOT/'tools/setup_menu_hook.py']})
     (out/'manifest.json').write_text(json.dumps(report,indent=2)+'\n')
     return report

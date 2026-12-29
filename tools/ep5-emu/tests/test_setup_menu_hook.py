@@ -1,11 +1,13 @@
 """Ticket 06 function-level Setup menu hook verification.
 
-Runs the real E-P5 1.8 Setup menu lookup, visibility loop and f12 callback
-dispatch in the offline MN103 model, then (when a candidate build is present)
-executes the delivered Stage1 callback/visibility/key/release code and the
-fixed-address Setup page drawing blob.  This is deliberately function-level:
-owner decision e576 keeps the full cold boot out of scope.  No camera, no SD
-card write, no hardware claim; evidence level is emu-verified.
+Runs the real E-P5 1.8 Setup menu lookup, visibility loop, f12 callback
+dispatch, stock menu screen factory and native 0x7ed9b000 subpage key/event
+lifecycle in the offline MN103 model, then (when a candidate build is present)
+executes the delivered Stage1 factory bridge, visibility wrapper, vtable event/
+destroy hooks and release/capture glue with no self-drawn surface. This is
+deliberately function-level: owner decision e576 keeps the full cold boot out
+of scope. No camera, no SD card write, no hardware claim; evidence level is
+emu-verified.
 """
 from __future__ import annotations
 
@@ -73,6 +75,8 @@ STOCK_MAIN = REPO_ROOT / "data/ep5-decoded/00_0100_402c0020.decoded.bin"
 # synthetic HLE addresses inside mapped DRAM (not proposed E-P5 RAM)
 CB_ADDR = 0x60080000
 VIS_ADDR = 0x60080010
+EVT_ADDR = 0x60080014
+DST_ADDR = 0x60080018
 FN1_ADDR = 0x60080020
 FN2_ADDR = 0x60080024
 FILL_ADDR = 0x60080030
@@ -96,7 +100,7 @@ def patched_harness(callback=CB_ADDR, visibility=VIS_ADDR, cave_code=b""):
         offset = address - stock_identity.MAIN_BASE
         assert stock[offset:offset + len(old)] == old
         harness.write(address, new)
-    cave = hook.build_cave(stock, callback, visibility, cave_code)
+    cave = hook.build_cave(stock, callback, visibility, EVT_ADDR, DST_ADDR)
     # synthetic runs leave the code tail absent but keep the fixed data/state
     harness.write(hook.CAVE_BASE, cave)
     return harness, stock, cave
@@ -123,12 +127,12 @@ class SetupMenuTableHookTests(unittest.TestCase):
         self.assertEqual(struct.unpack("<I", by_addr[0x7ED98C9C][1])[0],
                          hook.CAVE_BASE + hook.F12_OFFSET)
         self.assertEqual(struct.unpack("<H", by_addr[0x7ED98CA0][1])[0], 2)
-        self.assertEqual(struct.unpack("<H", by_addr[0x7EDB6A46][1])[0], 8)
+        self.assertEqual(struct.unpack("<H", by_addr[0x7EDB6A46][1])[0], 12)
         self.assertEqual(struct.unpack("<I", by_addr[0x7EDB6A48][1])[0],
                          hook.CAVE_BASE + hook.LABELS_OFFSET)
         self.assertEqual(struct.unpack("<I", by_addr[0x7E8E3F30][1])[0], VIS_ADDR)
         self.assertNotIn(0x7EDB6A4C, by_addr, "stock help pointer stays untouched")
-        # The adjacent record read when help count becomes 8 is valid in image.
+        # The adjacent record read when help count becomes 12 is valid in image.
         help_extra = hook.STOCK_HELP_ADDR + 7 * 24
         self.assertLessEqual(help_extra + 24,
                              stock_identity.MAIN_BASE + len(self.stock))
@@ -137,14 +141,26 @@ class SetupMenuTableHookTests(unittest.TestCase):
         self.assertNotEqual(key, hook.NEW_ITEM_ID)
         self.assertEqual(lang, 1504)
 
-    def test_cave_copies_stock_records_and_appends_new_label_and_f12_record(self):
-        cave = hook.build_cave(self.stock, CB_ADDR, VIS_ADDR)
+    def test_cave_copies_stock_records_and_appends_labels_f12_vtable(self):
+        cave = hook.build_cave(self.stock, CB_ADDR, VIS_ADDR, EVT_ADDR, DST_ADDR)
         base = hook.STOCK_LABEL_ADDR - stock_identity.MAIN_BASE
         labels = cave[hook.LABELS_OFFSET:hook.LABELS_OFFSET + hook.LABELS_BYTES]
+        self.assertEqual(len(labels), 12 * 24)
         self.assertEqual(labels[:7 * 24], self.stock[base:base + 7 * 24])
         key, lang, pad, kind = hook.RECORD.unpack_from(labels, 7 * 24)
         self.assertEqual((key, lang, pad, kind), (hook.NEW_ITEM_ID, hook.LABEL_LANG_ID,
                                                  b"\x00" * 14, 4))
+        for index, (item_id, lang_id) in enumerate(
+                zip(hook.OPTION_ITEM_IDS, hook.OPTION_LANG_IDS)):
+            key, lang, pad, kind = hook.RECORD.unpack_from(labels, (8 + index) * 24)
+            self.assertEqual((key, lang, pad, kind),
+                             (item_id, lang_id, b"\x00" * 14, 4))
+        vt_off = hook.STOCK_SUBPAGE_VTABLE - stock_identity.MAIN_BASE
+        vt = bytearray(self.stock[vt_off:vt_off + hook.VTABLE_BYTES])
+        vt[hook.DESTRUCTOR_SLOT:hook.DESTRUCTOR_SLOT + 4] = struct.pack("<I", DST_ADDR)
+        vt[hook.EVENT_SLOT:hook.EVENT_SLOT + 4] = struct.pack("<I", EVT_ADDR)
+        self.assertEqual(cave[hook.VTABLE_OFFSET:hook.VTABLE_OFFSET + hook.VTABLE_BYTES],
+                         bytes(vt))
         items = struct.unpack_from("<8H", cave, hook.ITEMS_OFFSET)
         self.assertEqual(items, (*hook.STOCK_SETUP_ITEMS, hook.NEW_ITEM_ID))
         f12 = cave[hook.F12_OFFSET:hook.F12_OFFSET + hook.F12_BYTES]
@@ -154,6 +170,7 @@ class SetupMenuTableHookTests(unittest.TestCase):
                          (0, hook.NEW_ITEM_ID, 0, CB_ADDR))
         self.assertEqual(len(cave), hook.CAVE_BYTES)
         self.assertEqual(cave[hook.STATE_OFFSET:hook.STATE_OFFSET + 4], b"\x00\x00\x00\x00")
+        self.assertEqual(hook.CAVE_BASE + hook.STATE_OFFSET, 0x7E127E6C)
 
     def test_language_row8_empty_slots_get_custom_strings_without_resizing(self):
         lang = STOCK_LANG.read_bytes()
@@ -167,6 +184,7 @@ class SetupMenuTableHookTests(unittest.TestCase):
             self.assertNotEqual(old, new)
             patched[offset:offset + len(new)] = new
         self.assertEqual(len(patched), len(lang))
+        seen_ids = set()
         for entry in report["entries"]:
             ptr_pos = int(entry["pointer_offset"], 16)
             new_ptr = struct.unpack_from("<I", patched, ptr_pos)[0]
@@ -175,6 +193,9 @@ class SetupMenuTableHookTests(unittest.TestCase):
             units = patched[text_pos:text_pos + entry["bytes"]]
             text = units.decode("utf-16-le", errors="strict").rstrip("\x00")
             self.assertEqual(text, entry["text"])
+            seen_ids.add(entry["lang_id"])
+        self.assertEqual(seen_ids, {hook.LABEL_LANG_ID, *hook.OPTION_LANG_IDS})
+        self.assertEqual(set(hook.OPTION_TEXTS), {"Stock", "Warm", "Silver", "Off"})
         # Directory count, row header and row length are untouched.
         base = hook.LANGUAGE_ROW_FILE_OFFSET
         table, end = struct.unpack_from("<II", patched, base)
@@ -292,8 +313,11 @@ class SetupMenuTableHookTests(unittest.TestCase):
 
 @unittest.skipUnless(CANDIDATE_BUILD is not None,
                      "candidate build (build/ticket06 or EP5_CANDIDATE_BUILD) not present")
-class DeliveredSetupPageTests(unittest.TestCase):
-    """Execute the delivered Stage1 callback, wrappers, keys, release and draw."""
+class DeliveredNativeSubpageTests(unittest.TestCase):
+    """Execute the delivered stock page factory and native key lifecycle."""
+
+    DESC_ADDR = 0x60081000
+    SINGLETON_ADDR = 0x60082000
 
     @classmethod
     def setUpClass(cls):
@@ -301,46 +325,211 @@ class DeliveredSetupPageTests(unittest.TestCase):
         cls.overlay = (CANDIDATE_BUILD / "stage1/MAIN.overlay.bin").read_bytes()
         cls.plan = load_stock_plan(LOCAL_IMAGE)
         cls.stock = cls.plan.container.main_block.payload
-        symbols = cls.manifest["symbols"]
-        cls.sym_enter = int(symbols["_ep5_setup_enter"], 16)
-        cls.sym_visible = int(symbols["_ep5_setup_visible"], 16)
-        cls.sym_key = int(symbols["_ep5_ui_owner_key"], 16)
-        cls.sym_surface = int(symbols["_ep5_ui_owner_surface"], 16)
-        cls.sym_release = int(symbols["_ep5_ui_owner_release"], 16)
-        cls.sym_capture = int(symbols["_ep5_ui_owner_capture"], 16)
-        cls.draw_address = hook.CAVE_BASE + hook.CODE_OFFSET
-        cls.state_address = hook.CAVE_BASE + hook.STATE_OFFSET
+        cls.symbols = cls.manifest["symbols"]
+        cls.state_addr = hook.CAVE_BASE + hook.STATE_OFFSET
+        cls.vtable_addr = hook.CAVE_BASE + hook.VTABLE_OFFSET
+
+    def symbol(self, name):
+        if name not in self.symbols:
+            raise AssertionError(f"Stage1 is missing the required stock-binding symbol: {name}")
+        return int(self.symbols[name], 16)
 
     def candidate_harness(self):
         harness = FunctionHarness(self.plan, E_P5_PROFILE)
         harness.apply_bus_diff(self.stock, self.overlay)
-        self.assertEqual(harness.read(self.state_address, 4), b"\x00\x00\x00\x00")
-        return harness
+        # Stock runtime has completed its first UI notify once menus exist; skip
+        # the unrelated async service delay marker in the function-level model.
+        harness.write_u32(0x602BEF28, 1)
+        alloc_next = [0x60050000]
+        calls = {"alloc": [], "free": [], "memcpy": [], "visible": []}
 
-    def write_surface(self, harness):
-        # MN103 32-bit ep5_wheel_surface: ctx, columns, rows, fill, text.
-        harness.write(SURFACE_ADDR, struct.pack("<5I", SURFACE_CTX, 40, 12,
-                                                FILL_ADDR, TEXT_ADDR))
+        def alloc(args):
+            size = args["r"][0]
+            ptr = alloc_next[0]
+            alloc_next[0] = (ptr + size + 15) & ~15
+            calls["alloc"].append((size, ptr))
+            return {"a0": ptr}
+
+        def free(args):
+            ptr = args["r"][4]
+            calls["free"].append(ptr)
+            return {}
+
+        def memcpy(args):
+            dst, src, count = args["r"][4], args["r"][5], args["r"][0]
+            harness.write(dst, harness.read(src, count))
+            calls["memcpy"].append((dst, src, count))
+            return {}
+
+        def singleton(args):
+            # The stock UI singleton vtable slot0 is the patched stock visibility
+            # table slot; point straight at that real table address in RAM.
+            harness.write_u32(self.SINGLETON_ADDR, 0x7E8E3F30)
+            return {"a0": self.SINGLETON_ADDR}
+
+        def stock_visible(args):
+            item = args["r"][0] & 0xFFFF
+            calls["visible"].append(item)
+            return {"d0": 1}
+
+        harness.hook(0x7E8901F3, "alloc_obj", alloc)
+        harness.hook(0x7E8901FB, "alloc_arr", alloc)
+        harness.hook(0x7E89020B, "free", free)
+        harness.hook(0x7E890203, "free_object", free)
+        harness.hook(0x7E10646F, "memcpy", memcpy)
+        harness.hook(0x7E66E78D, "singleton", singleton)
+        harness.hook(0x7E66E7F4, "stock_visible", stock_visible)
+        # Stock async UI notify / delay services are outside function scope.
+        harness.hook(0x7EB1A475, "ui_notify", lambda args: {})
+        harness.hook(0x7EB1A49C, "ui_delay", lambda args: {})
+        harness.hook(0x7E13487F, "irq_lock", lambda args: {"d0": 0})
+        harness.hook(0x7E1348A0, "irq_unlock", lambda args: {})
+        return harness, calls
+
+    def make_setup_menu(self, harness):
+        harness.write_u32(self.DESC_ADDR, 0x37)
+        stop = harness.call(self.symbol("_ep5_setup_factory"),
+                            regs={"d0": self.DESC_ADDR, "d1": 5})
+        self.assertEqual(stop.reason, "returned", stop)
+        self.assertEqual(stop.alignment_traps, [])
+        self.assertEqual(stop.bus_faults, [])
+        return stop.registers[0]
+
+    def menu_event(self, harness, menu, event):
+        stop = harness.call(0x7EABE257, regs={"a0": menu, "d0": event, "d1": 0})
+        self.assertEqual(stop.reason, "returned", stop)
+        self.assertEqual(stop.alignment_traps, [])
+        self.assertEqual(stop.bus_faults, [])
+        return stop
+
+    def test_stock_menu_right_enters_native_subpage_at_plus_88(self):
+        harness, _calls = self.candidate_harness()
+        menu = self.make_setup_menu(harness)
+        self.assertNotEqual(menu, 0)
+        root = harness.read_u32(menu + 84)
+        self.assertNotEqual(root, 0)
+        self.assertEqual(harness.read_u16(root + 60), 8)
+        for _ in range(7):
+            self.menu_event(harness, menu, 0x9006)  # stock DOWN navigation
+        self.assertEqual(harness.read_u16(root + 62), 7)
+        self.menu_event(harness, menu, 0x900A)      # stock RIGHT/enter path
+        self.assertEqual(harness.read_u16(menu + 76), 2)
+        sub = harness.read_u32(menu + 88)
+        self.assertNotEqual(sub, 0, "f12 callback must write a native object to +88")
+        self.assertEqual(harness.read_u32(sub), self.vtable_addr)
+        self.assertEqual(harness.read_u16(sub + 60), 4)
+        self.assertEqual(harness.read_u16(sub + 62), 0)
+        self.assertEqual(harness.read_u16(sub + 72), 0)
+        self.assertEqual(harness.read_u16(sub + 74), 3)
+        items_ptr = harness.read_u32(sub + 68)
+        flags_ptr = harness.read_u32(sub + 64)
+        self.assertEqual(struct.unpack("<4H", harness.read(items_ptr, 8)),
+                         hook.OPTION_ITEM_IDS)
+        self.assertEqual(struct.unpack("<4H", harness.read(flags_ptr, 8)),
+                         (0, 0, 0, 0))
+        self.assertEqual(harness.read(self.state_addr, 4), b"\x01\x00\x00\x00")
+        # The stock Setup page label table now resolves all four option labels.
+        labels = harness.read(hook.CAVE_BASE + hook.LABELS_OFFSET, hook.LABELS_BYTES)
+        for index, (item_id, lang_id) in enumerate(
+                zip(hook.OPTION_ITEM_IDS, hook.OPTION_LANG_IDS)):
+            key, lang, pad, kind = hook.RECORD.unpack_from(labels, (8 + index) * 24)
+            self.assertEqual((key, lang, pad, kind),
+                             (item_id, lang_id, b"\x00" * 14, 4))
+
+    def test_native_subpage_navigation_and_ok_commits_choice(self):
+        harness, _calls = self.candidate_harness()
+        menu = self.make_setup_menu(harness)
+        for _ in range(7):
+            self.menu_event(harness, menu, 0x9006)
+        self.menu_event(harness, menu, 0x900A)
+        sub = harness.read_u32(menu + 88)
+        self.assertNotEqual(sub, 0)
+        self.assertEqual(harness.read_u16(sub + 62), 0)
+        # Stock DOWN/UP move the stock page cursor through the real prev/next slots.
+        self.menu_event(harness, menu, 0x9006)
+        self.assertEqual(harness.read_u16(sub + 62), 1)
+        self.menu_event(harness, menu, 0x9004)
+        self.assertEqual(harness.read_u16(sub + 62), 0)
+        self.menu_event(harness, menu, 0x9006)
+        self.menu_event(harness, menu, 0x9006)
+        self.assertEqual(harness.read_u16(sub + 62), 2)
+        state = harness.read(self.state_addr, 4)
+        self.assertEqual(state[:3], b"\x01\x00\x00", "navigation leaves commit slot untouched before OK")
+        self.menu_event(harness, menu, 0x900C)
+        self.assertEqual(harness.read(self.state_addr, 4), b"\x01\x02\x02\x02")
+        # OK must not have replaced or detached the native subpage object.
+        self.assertEqual(harness.read_u32(menu + 88), sub)
+        self.assertEqual(harness.read_u16(menu + 76), 2)
+
+    def test_native_subpage_can_commit_each_option_choice_0_to_3(self):
+        for choice in range(4):
+            harness, _calls = self.candidate_harness()
+            menu = self.make_setup_menu(harness)
+            for _ in range(7):
+                self.menu_event(harness, menu, 0x9006)
+            self.menu_event(harness, menu, 0x900A)
+            sub = harness.read_u32(menu + 88)
+            self.assertNotEqual(sub, 0)
+            for _ in range(choice):
+                self.menu_event(harness, menu, 0x9006)
+            self.assertEqual(harness.read_u16(sub + 62), choice)
+            self.menu_event(harness, menu, 0x900C)
+            self.assertEqual(harness.read(self.state_addr, 4),
+                             bytes([1, choice, choice, choice]))
+
+    def test_native_subpage_back_pops_depth_clears_open_and_frees_arrays(self):
+        harness, calls = self.candidate_harness()
+        menu = self.make_setup_menu(harness)
+        for _ in range(7):
+            self.menu_event(harness, menu, 0x9006)
+        self.menu_event(harness, menu, 0x900A)
+        sub = harness.read_u32(menu + 88)
+        self.assertNotEqual(sub, 0)
+        items_ptr = harness.read_u32(sub + 68)
+        flags_ptr = harness.read_u32(sub + 64)
+        self.assertEqual(harness.read_u16(menu + 76), 2)
+        self.assertEqual(harness.read(self.state_addr, 1), b"\x01")
+        self.menu_event(harness, menu, 0x9014)  # BACK through stock menu framework
+        self.assertEqual(harness.read_u16(menu + 76), 1)
+        self.assertEqual(harness.read_u32(menu + 88), 0)
+        self.assertEqual(harness.read(self.state_addr, 1), b"\x00")
+        self.assertIn(items_ptr, calls["free"])
+        self.assertIn(flags_ptr, calls["free"])
+        # The root page remains selected on the appended item and can reopen.
+        root = harness.read_u32(menu + 84)
+        self.assertEqual(harness.read_u16(root + 62), 7)
+        self.menu_event(harness, menu, 0x900A)
+        self.assertEqual(harness.read_u16(menu + 76), 2)
+        self.assertNotEqual(harness.read_u32(menu + 88), 0)
+        self.assertEqual(harness.read(self.state_addr, 4), b"\x01\x00\x00\x00")
+
+
 
     def test_stage1_manifest_pins_the_setup_hook_and_capacity_gates(self):
         sh = self.manifest["setup_hook"]
-        self.assertEqual(sh["callback_address"], self.sym_enter)
-        self.assertEqual(sh["visibility_address"], self.sym_visible)
+        self.assertEqual(sh["callback_address"], self.symbol("_ep5_setup_enter"))
+        self.assertEqual(sh["visibility_address"], self.symbol("_ep5_setup_visible"))
+        self.assertEqual(sh["subpage_event_address"], self.symbol("_ep5_setup_subpage_event"))
+        self.assertEqual(sh["subpage_destroy_address"], self.symbol("_ep5_setup_subpage_destroy"))
+        self.assertEqual(sh["factory_symbol"], "_ep5_setup_factory")
         self.assertEqual(sh["item_id"], hex(hook.NEW_ITEM_ID))
+        self.assertEqual(sh["option_item_ids"], [hex(x) for x in hook.OPTION_ITEM_IDS])
         self.assertEqual(sh["language"], hook.language_plan())
         self.assertEqual(sh["cave_base"], hex(hook.CAVE_BASE))
+        self.assertEqual(sh["cave_bytes"], hook.CAVE_BYTES)
+        self.assertEqual(sh["vtable_base"], hex(self.vtable_addr))
+        self.assertEqual(sh["vtable_stock"], hex(hook.STOCK_SUBPAGE_VTABLE))
+        self.assertNotIn("code", sh, "no self-drawn cave code blob")
+        self.assertNotIn("_ep5_setup_draw", self.symbols)
         self.assertEqual(self.manifest["assertions"]["setup_cave_at_ui_end"], True)
+        self.assertEqual(self.manifest["assertions"]["setup_cave_tail_bytes"], hook.CAVE_BYTES)
         self.assertLessEqual(self.manifest["memory_bytes"], self.manifest["memory_limit_bytes"])
         self.assertGreaterEqual(self.manifest["assertions"]["ui_static_region_headroom_bytes"], 0)
-        self.assertEqual(self.manifest["assertions"]["setup_cave_tail_bytes"],
-                         len(self.overlay[hook.CAVE_BASE - stock_identity.MAIN_BASE:
-                                           hook.CAVE_BASE - stock_identity.MAIN_BASE +
-                                           self.manifest["setup_hook"]["cave_bytes"]]))
         self.assertTrue(all(flag is False for flag in (
             self.manifest["installable"], self.manifest["physical_camera_test"])))
 
     def test_visibility_wrapper_enables_new_item_and_forwards_stock_ids(self):
-        harness = self.candidate_harness()
+        harness, _calls = self.candidate_harness()
         seen = []
 
         def stock_visible(args):
@@ -348,150 +537,68 @@ class DeliveredSetupPageTests(unittest.TestCase):
             seen.append(item)
             return {"d0": 1 if item == 0x0014 else 0}
 
-        harness.hook(setup_menu_hook_visible_stock(), "stock_visible", stock_visible)
-        stop = harness.call(self.sym_visible, regs={"d0": hook.NEW_ITEM_ID})
+        harness.hook(0x7E66E7F4, "stock_visible_exact", stock_visible)
+        visible = self.symbol("_ep5_setup_visible")
+        stop = harness.call(visible, regs={"d0": hook.NEW_ITEM_ID})
         self.assertEqual(stop.reason, "returned", stop)
         self.assertEqual(stop.registers[0], 1)
         self.assertEqual(seen, [])
-        stop = harness.call(self.sym_visible, regs={"d0": 0x0014})
+        stop = harness.call(visible, regs={"d0": 0x0014})
         self.assertEqual(stop.reason, "returned", stop)
         self.assertEqual(stop.registers[0], 1)
         self.assertEqual(seen, [0x0014])
-        stop = harness.call(self.sym_visible, regs={"d0": 0x001F})
+        stop = harness.call(visible, regs={"d0": 0x001F})
         self.assertEqual(stop.registers[0], 0)
         self.assertEqual(seen, [0x0014, 0x001F])
 
-    def test_callback_page_keys_and_draw_show_placeholders_and_state(self):
-        harness = self.candidate_harness()
-        self.write_surface(harness)
-        stop = harness.call(self.sym_surface, regs={"d0": SURFACE_ADDR})
-        self.assertEqual(stop.reason, "returned", stop)
-        self.assertEqual(stop.alignment_traps, [])
-        self.assertEqual(stop.bus_faults, [])
+    def test_release_and_capture_clear_native_state_without_surface(self):
+        key = self.symbol("_ep5_ui_owner_key")
+        release = self.symbol("_ep5_ui_owner_release")
+        capture = self.symbol("_ep5_ui_owner_capture")
 
-        stop = harness.call(self.sym_enter, regs={"d0": 0})
-        self.assertEqual(stop.reason, "returned", stop)
-        self.assertEqual(harness.read(self.state_address, 4), b"\x01\x00\x00\x00")
+        def open_native():
+            harness, _calls = self.candidate_harness()
+            menu = self.make_setup_menu(harness)
+            for _ in range(7):
+                self.menu_event(harness, menu, 0x9006)
+            self.menu_event(harness, menu, 0x900A)
+            self.assertEqual(harness.read(self.state_addr, 1), b"\x01")
+            return harness
 
-        # DOWN -> cursor 1, OK -> choice 1, UP -> cursor 0, DOWN x2 -> cursor 2.
-        for event, expected in ((0x9006, (1, 8)), (0x900C, (1, 1 << 16)),
-                                (0x9004, (0, 1 << 16)), (0x9006, (1, 1 << 16)),
-                                (0x9006, (2, 1 << 16))):
-            stop = harness.call(self.sym_key, regs={"d0": event, "d1": 0})
+        for reason in (2, 3, 4):  # half-shutter, playback, power-off
+            harness = open_native()
+            stop = harness.call(release, regs={"d0": reason})
             self.assertEqual(stop.reason, "returned", stop)
             self.assertEqual(stop.alignment_traps, [])
-            self.assertEqual(stop.registers[0], 1, "setup page consumes navigation/OK")
-            state = harness.read(self.state_address, 4)
-            self.assertEqual(state[0], 1)
-            self.assertEqual(state[1], expected[0])
-            self.assertEqual(state[2], expected[1] >> 16)
-
-        # Draw in the delivered blob (fixed address) and decode surface text.
-        state = bytearray(harness.read(self.state_address, 4))
-        state[1] = 1      # cursor = Warm
-        state[2] = 2      # choice = Mono
-        state[3] = 1      # service state = LUT
-        harness.write(self.state_address, bytes(state))
-        fills, texts = [], []
-
-        def fill(args):
-            sp = args["sp"]
-            fills.append(dict(x=args["r"][1], y=harness.read_u32(sp + 12),
-                              w=harness.read_u32(sp + 16), h=harness.read_u32(sp + 20),
-                              rgb=harness.read_u32(sp + 24)))
-            return {}
-
-        def text(args):
-            sp = args["sp"]
-            ptr = harness.read_u32(sp + 16)
-            units = bytearray()
-            for index in range(16):
-                ch = harness.read_u16(ptr + 2 * index)
-                if not ch:
-                    break
-                units += struct.pack("<H", ch)
-            texts.append(dict(x=args["r"][1], y=harness.read_u32(sp + 12),
-                              text=units.decode("utf-16-le"), rgb=harness.read_u32(sp + 20)))
-            return {}
-
-        harness.hook(FILL_ADDR, "surface_fill", fill)
-        harness.hook(TEXT_ADDR, "surface_text", text)
-        stop = harness.call(self.draw_address, regs={"d0": SURFACE_ADDR})
-        self.assertEqual(stop.reason, "returned", stop)
-        self.assertEqual(stop.alignment_traps, [])
-        self.assertEqual(stop.bus_faults, [])
-        self.assertEqual(stop.registers[0], 1)
-        self.assertEqual(fills[0]["w"], 40)
-        self.assertEqual(fills[0]["h"], 12)
-        self.assertIn({"x": 0, "y": 3, "w": 40, "h": 1, "rgb": 0x28506A}, fills[1:])
-        by_y = {entry["y"]: entry["text"] for entry in texts}
-        self.assertEqual(by_y[0], "EP5")
-        self.assertEqual([by_y[2], by_y[3], by_y[4], by_y[5]],
-                         ["Stock", "Warm", "Mono", "Off"])
-        self.assertEqual(texts[[e["y"] for e in texts].index(3)]["rgb"], 0xFFFFFF,
-                         "focused row is highlighted")
-        self.assertEqual(by_y[8], "LUT")
-        self.assertGreaterEqual(len(texts), 6)
-
-    def test_back_half_press_playback_power_off_and_capture_close_cleanly(self):
-        harness = self.candidate_harness()
-        self.write_surface(harness)
-        # IRQ lock/unlock veneers call the stock lock sites; model them as no-op.
-        harness.hook(0x7E13487F, "irq_lock", lambda args: {"d0": 0})
-        harness.hook(0x7E1348A0, "irq_unlock", lambda args: {})
-
-        def open_page():
-            stop = harness.call(self.sym_surface, regs={"d0": SURFACE_ADDR})
+            self.assertEqual(harness.read(self.state_addr, 1), b"\x00")
+            # No self-drawn page or surface: the key hook leaves stock in charge.
+            stop = harness.call(key, regs={"d0": 0x9006, "d1": 0})
             self.assertEqual(stop.reason, "returned", stop)
-            stop = harness.call(self.sym_enter, regs={"d0": 0})
-            self.assertEqual(stop.reason, "returned", stop)
-            self.assertEqual(harness.read(self.state_address, 1), b"\x01")
-
-        # Back closes our page and returns 0 so stock handles the same key.
-        open_page()
-        stop = harness.call(self.sym_key, regs={"d0": 0x9014, "d1": 0})
-        self.assertEqual(stop.reason, "returned", stop)
-        self.assertEqual(stop.registers[0], 0)
-        self.assertEqual(harness.read(self.state_address, 1), b"\x00")
-        self.assertEqual(stop.alignment_traps, [])
-        # After closing, the same surface no longer captures keys for the page.
-        stop = harness.call(self.sym_key, regs={"d0": 0x9006, "d1": 0})
-        self.assertEqual(stop.registers[0], 0)
-
-        # Half-shutter (2), playback (3), power-off (4): release clears the page
-        # synchronously before stock gets the event; key then passes through.
-        for reason in (2, 3, 4):
-            open_page()
-            stop = harness.call(self.sym_release, regs={"d0": reason})
-            self.assertEqual(stop.reason, "returned", stop)
-            self.assertEqual(stop.alignment_traps, [])
-            self.assertEqual(harness.read(self.state_address, 1), b"\x00")
-            stop = harness.call(self.sym_key, regs={"d0": 0x9006, "d1": 0})
             self.assertEqual(stop.registers[0], 0)
-        # Capture (REC send) also revokes the page without doing file work.
-        open_page()
-        stop = harness.call(self.sym_capture, regs={})
+        harness = open_native()
+        stop = harness.call(capture, regs={})
         self.assertEqual(stop.reason, "returned", stop)
         self.assertEqual(stop.alignment_traps, [])
-        self.assertEqual(harness.read(self.state_address, 1), b"\x00")
-        stop = harness.call(self.sym_key, regs={"d0": 0x9006, "d1": 0})
+        self.assertEqual(harness.read(self.state_addr, 1), b"\x00")
+        stop = harness.call(key, regs={"d0": 0x9006, "d1": 0})
         self.assertEqual(stop.registers[0], 0)
 
-    def test_draw_without_a_surface_leaves_stock_visible(self):
-        harness = self.candidate_harness()
-        # no surface bound: key hook must not capture keys, draw returns 0.
-        harness.call(self.sym_enter, regs={"d0": 0})
-        stop = harness.call(self.sym_key, regs={"d0": 0x9006, "d1": 0})
-        self.assertEqual(stop.registers[0], 0, "no surface = stock keeps the keys")
-        harness.write(self.state_address, b"\x01\x00\x00\x00")
-        stop = harness.call(self.draw_address, regs={"d0": 0})
+    def test_native_page_does_not_depend_on_borrowed_surface(self):
+        # Production leaves owner.surface NULL (Disp_LayerCustom stays stock). The
+        # native subpage must work and commit with no surface binding at all.
+        harness, _calls = self.candidate_harness()
+        menu = self.make_setup_menu(harness)
+        for _ in range(7):
+            self.menu_event(harness, menu, 0x9006)
+        self.menu_event(harness, menu, 0x900A)
+        self.assertNotEqual(harness.read_u32(menu + 88), 0)
+        self.menu_event(harness, menu, 0x9006)
+        self.menu_event(harness, menu, 0x900C)
+        self.assertEqual(harness.read(self.state_addr, 4), b"\x01\x01\x01\x01")
+        surface = self.symbol("_ep5_ui_owner_surface")
+        stop = harness.call(surface, regs={"d0": 0})
         self.assertEqual(stop.reason, "returned", stop)
-        self.assertEqual(stop.registers[0], 0, "no surface = no drawing/no black screen")
-
-
-def setup_menu_hook_visible_stock():
-    return hook.STOCK_VISIBLE
-
+        self.assertEqual(stop.alignment_traps, [])
 
 if __name__ == "__main__":
     unittest.main()
